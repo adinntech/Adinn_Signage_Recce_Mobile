@@ -1,4 +1,4 @@
-﻿import 'dart:typed_data';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -158,8 +158,10 @@ void main() {
       expect(created[2].name, startsWith('One-Way Vision'));
       expect(created[0].activeUnits, hasLength(2));
       expect(
-        [for (final u in created[0].activeUnits)
-          SignageCatalog.unitName(created[0], u)],
+        [
+          for (final u in created[0].activeUnits)
+            SignageCatalog.unitName(created[0], u),
+        ],
         ['GSB Single 01', 'GSB Single 02'],
       );
       final ids = {for (final b in created) b.id};
@@ -206,7 +208,9 @@ void main() {
       }
       // Continue needs a selection.
       expect(
-        tester.widget<FilledButton>(find.byKey(const Key('sheet_next'))).onPressed,
+        tester
+            .widget<FilledButton>(find.byKey(const Key('sheet_next')))
+            .onPressed,
         isNull,
       );
     });
@@ -227,7 +231,6 @@ void main() {
       await _tap(tester, 'opt_OWV');
       await _tap(tester, 'sheet_next');
       final res = r.single!;
-      expect(res.selectInEditor, isFalse);
       expect(res.plans.map((p) => p.option.key), [
         'GSB_SINGLE',
         'GSB_DOUBLE',
@@ -236,14 +239,15 @@ void main() {
       expect(res.plans.every((p) => p.quantity == 1), isTrue);
     });
 
-    testWidgets('"Select in editor" skips selection (single board)', (
+    testWidgets('"Select in editor" no longer exists; Cancel / Continue stay', (
       tester,
     ) async {
       _phone(tester, h: 1400);
-      final r = await _openSheet(tester);
-      await _tap(tester, 'sheet_in_editor');
-      expect(r.single!.selectInEditor, isTrue);
-      expect(r.single!.plans, isEmpty);
+      await _openSheet(tester);
+      expect(find.text('Select in editor'), findsNothing);
+      expect(find.byKey(const Key('sheet_in_editor')), findsNothing);
+      expect(find.byKey(const Key('sheet_cancel')), findsOneWidget);
+      expect(find.byKey(const Key('sheet_next')), findsOneWidget);
     });
 
     testWidgets('a subtype already in the shop is not offered again', (
@@ -266,10 +270,15 @@ void main() {
       await tester.tap(find.byKey(const Key('open')));
       await tester.pumpAndSettle();
       expect(find.textContaining('already added'), findsOneWidget);
-      await tester.tap(find.byKey(const Key('opt_ACRYLIC')), warnIfMissed: false);
+      await tester.tap(
+        find.byKey(const Key('opt_ACRYLIC')),
+        warnIfMissed: false,
+      );
       await tester.pumpAndSettle();
       expect(
-        tester.widget<FilledButton>(find.byKey(const Key('sheet_next'))).onPressed,
+        tester
+            .widget<FilledButton>(find.byKey(const Key('sheet_next')))
+            .onPressed,
         isNull,
         reason: 'not selectable',
       );
@@ -277,8 +286,9 @@ void main() {
 
     test('existing subtype detection', () async {
       final c = await _vendor();
-      final b = c.addMediaGroups(_shop, [MediaGroupPlan(_o('GSB_DOUBLE'), 1)])
-          .single;
+      final b = c.addMediaGroups(_shop, [
+        MediaGroupPlan(_o('GSB_DOUBLE'), 1),
+      ]).single;
       final keys = existingMediaKeys(c.shop(_shop)!);
       expect(keys, contains('GSB_DOUBLE'));
       expect(keys, isNot(contains('GSB_SINGLE')));
@@ -349,7 +359,10 @@ void main() {
       await tester.tap(next, warnIfMissed: false);
       await tester.pumpAndSettle();
       expect(s.boards, hasLength(3));
-      expect(first.map((b) => b.id), everyElement(isIn(s.boards.map((b) => b.id))));
+      expect(
+        first.map((b) => b.id),
+        everyElement(isIn(s.boards.map((b) => b.id))),
+      );
       // The new media is open and the tabs include it.
       expect(find.textContaining('GSB Double'), findsWidgets);
     });
@@ -413,20 +426,14 @@ void main() {
       await _tap(tester, 'draft_stay');
       expect(find.text(gsb.name), findsWidgets);
       expect(
-        find.descendant(
-          of: find.byType(AppBar),
-          matching: find.text(gsb.name),
-        ),
+        find.descendant(of: find.byType(AppBar), matching: find.text(gsb.name)),
         findsOneWidget,
       );
 
       await _tap(tester, 'media_tab_${acr.id}');
       await _tap(tester, 'draft_save');
       expect(
-        find.descendant(
-          of: find.byType(AppBar),
-          matching: find.text(acr.name),
-        ),
+        find.descendant(of: find.byType(AppBar), matching: find.text(acr.name)),
         findsOneWidget,
       );
       expect(c.isDraftSaved(gsb), isTrue);
@@ -526,7 +533,8 @@ void main() {
           SignageCatalog.questionSection(b, q),
       };
       expect(sections, contains('Common Site Questions'));
-      expect(sections, contains('Installation-Specific Questions'));
+      // Final vendor whitelist: GSB asks only the four common questions.
+      expect(sections, {'Common Site Questions'});
     });
   });
 
@@ -587,10 +595,7 @@ void main() {
         c.shop(_shop)!,
         now: DateTime(2026, 11, 24),
       );
-      expect(
-        (all.data['groups'] as List).length,
-        c.shop(_shop)!.boards.length,
-      );
+      expect((all.data['groups'] as List).length, c.shop(_shop)!.boards.length);
     });
 
     test('every board gets front + opposite-side 3D views', () async {
@@ -604,20 +609,20 @@ void main() {
         ..height = 3;
       await service.generate(c, _shop, groupIds: {g.id});
       expect(models.calls.where((e) => e.startsWith('3d:')), hasLength(2));
-      expect(
-        models.calls.where((e) => e.startsWith('3d-rear:')),
-        hasLength(2),
-      );
+      expect(models.calls.where((e) => e.startsWith('3d-rear:')), hasLength(2));
       final build = buildReportData(
         c,
         c.shop(_shop)!,
         now: DateTime(2026, 11, 24),
         groupIds: {g.id},
       );
-      for (final it in ((build.data['groups'] as List).single as Map)['items']
-          as List) {
+      for (final it
+          in ((build.data['groups'] as List).single as Map)['items'] as List) {
         final sheet = (it as Map)['sheet'] as Map;
-        expect(sheet.keys, containsAll(['front', 'side', 'model', 'model_rear']));
+        expect(
+          sheet.keys,
+          containsAll(['front', 'side', 'model', 'model_rear']),
+        );
       }
     });
   });

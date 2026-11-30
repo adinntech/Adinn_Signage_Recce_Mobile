@@ -58,9 +58,10 @@ void main() {
     };
     expect(front['width']!.valueMm, closeTo(3048, 1e-9));
     expect(front['height']!.valueMm, closeTo(1219.2, 1e-9));
-    expect(front['pole_spacing']!.valueMm, 2000);
+    // 10 ft Double Pole -> 3 poles, automatic spacing 4.5 ft; the recorded
+    // legacy pole_spacing is history only.
+    expect(front['pole_spacing']!.valueMm, closeTo(4.5 * 304.8, 1e-6));
     expect(front['mounting']!.valueMm, 2743.2);
-    expect(spec.sources[SpecField.poleSpacing], SpecSource.recorded);
     expect(spec.isAssumed(SpecField.poleEmbedment), isTrue);
   });
 

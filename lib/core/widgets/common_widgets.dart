@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../data/models/enums.dart';
+import '../branding/adinn_brand.dart';
 import '../../l10n/l10n.dart';
 import '../theme/app_theme.dart';
 
-/// Text-based Adinn wordmark (no image assets needed).
+/// The supplied Adinn logo (English / Tamil by locale). [light] = shown on a
+/// coloured (red) background, so the logo sits on a compact white plate.
 class AdinnLogo extends StatelessWidget {
   const AdinnLogo({super.key, this.size = 34, this.light = false});
 
@@ -13,40 +15,11 @@ class AdinnLogo extends StatelessWidget {
   final bool light;
 
   @override
-  Widget build(BuildContext context) {
-    final fg = light ? Colors.white : AdinnColors.red;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          width: size * 1.05,
-          height: size * 1.05,
-          decoration: BoxDecoration(
-            color: light ? Colors.white : AdinnColors.red,
-            borderRadius: BorderRadius.circular(size * 0.28),
-          ),
-          alignment: Alignment.center,
-          child: Text(context.ui('a'),
-            style: TextStyle(
-              color: light ? AdinnColors.red : Colors.white,
-              fontSize: size * 0.78,
-              fontWeight: FontWeight.w900,
-              height: 1.0,
-            ),
-          ),
-        ),
-        SizedBox(width: size * 0.25),
-        Text(context.ui('adinn'),
-          style: TextStyle(
-            color: fg,
-            fontSize: size * 0.9,
-            fontWeight: FontWeight.w900,
-            letterSpacing: -0.5,
-          ),
-        ),
-      ],
-    );
-  }
+  Widget build(BuildContext context) => AdinnLogoImage(
+    key: const Key('adinn_logo'),
+    height: light ? size * 1.3 : size * 1.6,
+    plate: light,
+  );
 }
 
 class StatusChip extends StatelessWidget {

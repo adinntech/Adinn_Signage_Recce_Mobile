@@ -26,7 +26,12 @@ class ReportInput {
     this.compress = true,
     this.tamil = false,
     this.taImages = const {},
+    this.logo,
   });
+
+  /// The supplied Adinn logo of the report language (opaque PNG, original
+  /// aspect ratio). Null = no logo (tests without assets).
+  final ReportImage? logo;
 
   /// Tamil report: fixed vocabulary is shaped by Flutter's text engine in
   /// the main isolate ([taImages], see [collectTamilRequests]) and embedded
@@ -44,7 +49,14 @@ class ReportInput {
 
 /// One Tamil text block that needs shaping.
 class TaRequest {
-  const TaRequest(this.text, this.size, this.bold, this.color, this.maxW);
+  const TaRequest(
+    this.text,
+    this.size,
+    this.bold,
+    this.color,
+    this.maxW, [
+    this.bg = 0xFFFFFFFF,
+  ]);
 
   final String text;
   final double size;
@@ -52,7 +64,12 @@ class TaRequest {
   final int color;
   final double maxW;
 
-  String get key => '$size|$bold|$color|$maxW|$text';
+  /// Opaque background the text sits on. Text images are NOT transparent:
+  /// soft-masked images render as black / coloured patches in several PDF
+  /// viewers (e.g. Android's PdfRenderer).
+  final int bg;
+
+  String get key => '$size|$bold|$color|$maxW|$bg|$text';
 }
 
 /// Pixel scale the text images are rendered at (image px / 2 = PDF pt).
@@ -136,6 +153,7 @@ pw.Widget _txt(
   int? maxLines,
   bool translate = false,
   pw.TextAlign? align,
+  PdfColor? bg,
 }) {
   pw.Widget plain() => pw.Text(
     upper ? pdfSafe(text).toUpperCase() : pdfSafe(text),
@@ -166,6 +184,7 @@ pw.Widget _txt(
       style.fontWeight == pw.FontWeight.bold,
       (style.color ?? _ink).toInt(),
       maxW,
+      (bg ?? PdfColors.white).toInt(),
     );
     final collect = ta.collect;
     if (collect != null) {
@@ -201,6 +220,7 @@ pw.Widget reportTxt(
   bool translate = false,
   int? maxLines,
   pw.TextAlign? align,
+  PdfColor? bg,
 }) => _txt(
   text,
   style,
@@ -208,6 +228,7 @@ pw.Widget reportTxt(
   translate: translate,
   maxLines: maxLines,
   align: align,
+  bg: bg,
 );
 
 Future<List<TaRequest>> collectTamilRequests(ReportInput input) async {
@@ -247,8 +268,27 @@ const kReportPageFormat = PdfPageFormat.a4;
 const kReportMargin = 32.0;
 double get kReportContentWidth => kReportPageFormat.width - 2 * kReportMargin;
 
+const kReportDisclaimer =
+    'Measurements, checklist answers and electrical / obstruction '
+    'details are as recorded on site by recce staff. This report is '
+    'not a structural, electrical or municipal compliance '
+    'certification. Before / Proposed images are visual proposals, '
+    'not as-built photographs.';
+
 /// Longest table cell text (longer remarks continue as paragraphs).
 const kMaxCellChars = 900;
+
+/// Page number label in the report language (Tamil: shaped "பக்கம்").
+pw.Widget reportPageWidget(int page, int count, pw.TextStyle style) {
+  if (_ta == null) return pw.Text(reportPageLabel(page, count), style: style);
+  return pw.Row(
+    mainAxisSize: pw.MainAxisSize.min,
+    children: [
+      _txt('Page', style, maxW: 60, translate: true),
+      pw.Text(' $page / $count', style: style),
+    ],
+  );
+}
 
 /// Footer page label.
 String reportPageLabel(int page, int count) => 'Page $page of $count';
@@ -332,6 +372,8 @@ Future<ReportOutput> _buildReportPdf(ReportInput input) async {
     author: 'Adinn Signage Recce',
     subject: pdfSafe('${header['shopName']} – v${header['version']}'),
   );
+  // One image object for the whole document (embedded once).
+  final logo = input.logo == null ? null : pw.MemoryImage(input.logo!.bytes);
   final theme = pw.ThemeData.withFont(
     base: pw.Font.helvetica(),
     bold: pw.Font.helveticaBold(),
@@ -427,6 +469,7 @@ Future<ReportOutput> _buildReportPdf(ReportInput input) async {
                     'Page',
                     const pw.TextStyle(fontSize: 8, color: _ink),
                     maxW: 60,
+                    translate: true,
                   ),
                   pw.Text(
                     ' ${ctx.pageNumber} / ${ctx.pagesCount}',
@@ -438,24 +481,21 @@ Future<ReportOutput> _buildReportPdf(ReportInput input) async {
         ),
       ),
       build: (ctx) => [
-        ..._cover(d, header, banner, draft),
+        ..._cover(d, header, banner, draft, logo),
         ..._overview(_map(d['overview'])),
+        // Review information follows the overview (same report data, same
+        // content). A short review block placed after the LAST photos was
+        // pushed onto its own nearly empty page whenever those photos filled
+        // the page (MultiPage moves a block that does not fit, and offers no
+        // way to ask how much room is left).
+        ..._review(_map(d['review'])),
         for (final g in (d['groups'] as List? ?? const []))
           ..._group(_map(g), input.images),
-        ..._review(_map(d['review'])),
         if (d['imageLimitReached'] == true)
           _note(
             'Picture limit reached: only the first pictures are included to '
             'keep the PDF small. All pictures remain in the app.',
           ),
-        pw.SizedBox(height: 10),
-        _note(
-          'Measurements, checklist answers and electrical / obstruction '
-          'details are as recorded on site by recce staff. This report is '
-          'not a structural, electrical or municipal compliance '
-          'certification. Before / Proposed images are visual proposals, '
-          'not as-built photographs.',
-        ),
       ],
     ),
   );
@@ -473,6 +513,10 @@ Future<ReportOutput> _buildReportPdf(ReportInput input) async {
           item: item,
           images: input.images,
           theme: theme,
+          logo: logo,
+          logoAspect: input.logo == null
+              ? 1
+              : input.logo!.width / input.logo!.height,
         ),
       );
     }
@@ -507,6 +551,7 @@ pw.Widget _heading(String text) => pw.Container(
     maxW: 500,
     upper: true,
     translate: true,
+    bg: _ink,
   ),
 );
 
@@ -536,6 +581,7 @@ pw.Widget _subheading(String text, {String? trailing}) => pw.Container(
           trailing,
           const pw.TextStyle(fontSize: 8, color: _muted),
           maxW: 200,
+          translate: true,
         ),
     ],
   ),
@@ -567,10 +613,12 @@ pw.Widget _kv(List<List<String>> rows, {double keyFlex = 1.1}) => pw.Table(
             rows[i].isEmpty ? '' : rows[i][0],
             bold: true,
             maxW: kReportContentWidth * keyFlex / (keyFlex + 2) - 8,
+            bg: i.isEven ? PdfColors.white : _grey,
           ),
           _td(
             rows[i].length > 1 ? rows[i][1] : '',
             maxW: kReportContentWidth * 2 / (keyFlex + 2) - 8,
+            bg: i.isEven ? PdfColors.white : _grey,
           ),
         ],
       ),
@@ -582,6 +630,8 @@ pw.Widget _td(
   bool bold = false,
   PdfColor? color,
   double? maxW,
+  PdfColor? bg,
+  bool userText = false,
 }) => pw.Padding(
   padding: const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 3),
   child: _txt(
@@ -594,7 +644,12 @@ pw.Widget _td(
     maxW: maxW ?? (bold ? 180 : 330),
     // Keys / header cells are the report's own wording; values are data
     // (user text is never translated).
-    translate: bold || TamilReport.isFixedStatus(_cell(text)),
+    translate:
+        bold ||
+        (!userText &&
+            (TamilReport.isFixedStatus(_cell(text)) ||
+                TamilReport.isPredefined(_cell(text)))),
+    bg: bg,
   ),
 );
 
@@ -627,6 +682,7 @@ pw.Widget _table(
             bold: true,
             color: PdfColors.white,
             maxW: _colW(flex, headers.length, j),
+            bg: _red,
           ),
       ],
     ),
@@ -638,6 +694,18 @@ pw.Widget _table(
             _td(
               j < rows[i].length ? rows[i][j] : '',
               maxW: _colW(flex, headers.length, j),
+              bg: i.isEven ? PdfColors.white : _grey,
+              // Free-text / measured columns are never translated.
+              userText: const {
+                'Remarks',
+                'Comment',
+                'Notes',
+                'Photo',
+                'Reviewer',
+                'Version',
+                'Value',
+                'Code',
+              }.contains(headers[j]),
             ),
         ],
       ),
@@ -666,7 +734,19 @@ List<pw.Widget> _cover(
   Map<String, dynamic> h,
   Map<String, dynamic> banner,
   bool draft,
+  pw.MemoryImage? logo,
 ) => [
+  if (logo != null) ...[
+    // Supplied logo, original aspect ratio (contain), never stretched.
+    pw.Align(
+      alignment: pw.Alignment.centerLeft,
+      child: pw.SizedBox(
+        height: 46,
+        child: pw.Image(logo, fit: pw.BoxFit.contain),
+      ),
+    ),
+    pw.SizedBox(height: 6),
+  ],
   pw.Container(
     padding: const pw.EdgeInsets.symmetric(horizontal: 12, vertical: 10),
     color: _red,
@@ -677,6 +757,7 @@ List<pw.Widget> _cover(
             '${d['title']}',
             maxW: 440,
             translate: true,
+            bg: _red,
             pw.TextStyle(
               color: PdfColors.white,
               fontSize: 16,
@@ -710,6 +791,7 @@ List<pw.Widget> _cover(
           '${banner['text']}',
           maxW: 480,
           translate: true,
+          bg: draft ? _redLight : _greenLight,
           pw.TextStyle(
             fontSize: 12,
             fontWeight: pw.FontWeight.bold,
@@ -722,11 +804,16 @@ List<pw.Widget> _cover(
           const pw.TextStyle(fontSize: 8.5, color: _ink),
           maxW: 480,
           translate: true,
+          bg: draft ? _redLight : _greenLight,
         ),
       ],
     ),
   ),
-  pw.SizedBox(height: 8),
+  pw.SizedBox(height: 4),
+  // Disclaimer sits with the report's opening block (it applies to the whole
+  // report) so it can never be stranded alone on a nearly empty last page.
+  _note(kReportDisclaimer),
+  pw.SizedBox(height: 6),
   _kv([
     [
       'Project',
@@ -919,32 +1006,7 @@ pw.Widget _picture(Map<String, dynamic> p, Map<String, ReportImage> images) {
   final img = images['${p['key']}'];
   final maxW = kReportContentWidth;
   const maxH = 300.0;
-  final pw.Widget body;
-  if (img == null) {
-    body = pw.Container(
-      width: maxW,
-      height: 60,
-      alignment: pw.Alignment.center,
-      decoration: pw.BoxDecoration(
-        color: _grey,
-        border: pw.Border.all(color: _line),
-      ),
-      child: reportTxt(
-        'Image not available on this device',
-        const pw.TextStyle(fontSize: 9, color: _muted),
-        translate: true,
-      ),
-    );
-  } else {
-    final (w, h) = reportImageBox(img.width, img.height, maxW, maxH);
-    body = pw.Image(
-      pw.MemoryImage(img.bytes),
-      width: w,
-      height: h,
-      fit: pw.BoxFit.contain,
-    );
-  }
-  return pw.Container(
+  pw.Widget frame(pw.Widget body) => pw.Container(
     margin: const pw.EdgeInsets.only(top: 6, bottom: 4),
     child: pw.Column(
       children: [
@@ -963,6 +1025,28 @@ pw.Widget _picture(Map<String, dynamic> p, Map<String, ReportImage> images) {
       ],
     ),
   );
+  if (img == null) {
+    return frame(
+      pw.Container(
+      width: maxW,
+      height: 60,
+      alignment: pw.Alignment.center,
+      decoration: pw.BoxDecoration(
+        color: _grey,
+        border: pw.Border.all(color: _line),
+      ),
+      child: reportTxt(
+        'Image not available on this device',
+        const pw.TextStyle(fontSize: 9, color: _muted),
+        translate: true,
+      ),
+      ),
+    );
+  }
+  final (w, h) = reportImageBox(img.width, img.height, maxW, maxH);
+  return frame(
+    pw.Image(pw.MemoryImage(img.bytes), width: w, height: h, fit: pw.BoxFit.contain),
+  );
 }
 
 List<pw.Widget> _review(Map<String, dynamic> r) => [
@@ -975,6 +1059,9 @@ List<pw.Widget> _review(Map<String, dynamic> r) => [
     ['Operations review', '${r['ops']}'],
     if ('${r['vendorRemarks']}'.isNotEmpty)
       ['Vendor remarks', '${r['vendorRemarks']}'],
+    // One row of the review table (not a separate trailing block).
+    if (_rows(r['comments']).isEmpty)
+      ['Review comments', 'No outstanding review comments.'],
   ]),
   for (final rej in (r['rejections'] as List? ?? const [])) ...[
     _label(
@@ -1006,15 +1093,7 @@ List<pw.Widget> _review(Map<String, dynamic> r) => [
       _rows(r['comments']),
       flex: [0.6, 0.6, 1.2, 2.6, 0.8, 1],
     ),
-  ] else
-    pw.Padding(
-      padding: const pw.EdgeInsets.only(top: 4),
-      child: reportTxt(
-        'No outstanding review comments.',
-        const pw.TextStyle(fontSize: 8, color: _muted),
-        translate: true,
-      ),
-    ),
+  ],
 ];
 
 // ---------------------------------------------------------------------------

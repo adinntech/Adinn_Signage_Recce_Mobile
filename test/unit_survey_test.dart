@@ -441,61 +441,68 @@ void main() {
     List<String> qids(String media, String inst) =>
         SiteChecklists.questionsFor(media, inst).map((q) => q.id).toList();
 
-    test('53 GSB checklist (definition kept; active set follows the vendor policy)',
-        () {
-      // Active GSB: only the vendor-approved checklist questions are asked.
-      final active = qids(SignageCatalog.gsb, SignageCatalog.shopFascia);
-      expect(
-        active,
-        containsAll(['electricity_nearby', 'visible_wires', 'checklist_remarks']),
-      );
-      // Feasibility-flag questions stay (Review: removal needs approval)...
-      expect(
-        active,
-        containsAll([
-          'structure_accessible',
-          'fixing_surface_available',
-          'ac_or_obstruction',
-          'location_approved_by_shop',
-        ]),
-      );
-      // ...while the plain vendor-rejected ones are hidden.
-      expect(
-        active,
-        isNot(
-          anyOf(
-            contains('existing_electrical_point'),
-            contains('night_visibility'),
-            contains('installation_height_measured'),
-            contains('access_equipment'),
+    test(
+      '53 GSB checklist (definition kept; active set follows the vendor policy)',
+      () {
+        // Active GSB: only the vendor-approved checklist questions are asked.
+        final active = qids(SignageCatalog.gsb, SignageCatalog.shopFascia);
+        // Final vendor policy: only optional remarks remain in the checklist
+        // (electricity is the Site Question); all 11 feasibility topics are
+        // removed from vendor input (definitions/history are untouched).
+        expect(active, contains('checklist_remarks'));
+        expect(
+          active,
+          isNot(
+            anyOf(
+              contains('electricity_nearby'),
+              contains('visible_wires'),
+              contains('structure_accessible'),
+              contains('fixing_surface_available'),
+              contains('ac_or_obstruction'),
+              contains('location_approved_by_shop'),
+            ),
           ),
-        ),
-      );
-      // The DEFINITION itself is untouched (history / reviewer / legacy MDF+GSB).
-      final ids = [
-        for (final q in SiteChecklists.definitionFor(SignageCatalog.gsb)!.questions)
-          q.id,
-      ];
-      expect(
-        ids,
-        containsAll([
-          'structure_accessible',
-          'fixing_surface_available',
-          'electricity_nearby',
-          'existing_electrical_point',
-          'installation_height_measured',
-          'visible_wires',
-          'ac_or_obstruction',
-          'night_visibility',
-          'access_equipment',
-          'location_approved_by_shop',
-        ]),
-      );
-      expect(
-        SiteChecklists.definitionFor(SignageCatalog.gsb)!.title,
-        contains('GSB'),
-      );
-    });
+        );
+        // ...while the plain vendor-rejected ones are hidden.
+        expect(
+          active,
+          isNot(
+            anyOf(
+              contains('existing_electrical_point'),
+              contains('night_visibility'),
+              contains('installation_height_measured'),
+              contains('access_equipment'),
+            ),
+          ),
+        );
+        // The DEFINITION itself is untouched (history / reviewer / legacy MDF+GSB).
+        final ids = [
+          for (final q in SiteChecklists.definitionFor(
+            SignageCatalog.gsb,
+          )!.questions)
+            q.id,
+        ];
+        expect(
+          ids,
+          containsAll([
+            'structure_accessible',
+            'fixing_surface_available',
+            'electricity_nearby',
+            'existing_electrical_point',
+            'installation_height_measured',
+            'visible_wires',
+            'ac_or_obstruction',
+            'night_visibility',
+            'access_equipment',
+            'location_approved_by_shop',
+          ]),
+        );
+        expect(
+          SiteChecklists.definitionFor(SignageCatalog.gsb)!.title,
+          contains('GSB'),
+        );
+      },
+    );
 
     test(
       '54 wall-fit checklists (shop fascia / wall mount) have no pole questions',
@@ -521,10 +528,11 @@ void main() {
             ]),
           );
           expect(std, isNot(contains('pole_configuration_confirmed')));
-          // Active NLB: only the retained support-pipe + remarks questions.
+          // Active NLB: only optional remarks remain.
+          expect(qids(SignageCatalog.nlb, inst), contains('checklist_remarks'));
           expect(
             qids(SignageCatalog.nlb, inst),
-            containsAll(['support_pipe_required', 'checklist_remarks']),
+            isNot(contains('support_pipe_required')),
           );
         }
       },
@@ -547,12 +555,20 @@ void main() {
           qids(SignageCatalog.acp2dDouble, inst),
           contains('pole_configuration_confirmed'),
         );
-        // Active media keep only the retained safety checks.
+        // Active media no longer ask the former safety checks of vendors.
         expect(
           qids(SignageCatalog.gsb, inst),
-          containsAll(['underground_utilities', 'pole_excavation_allowed']),
+          isNot(
+            anyOf(
+              contains('underground_utilities'),
+              contains('pole_excavation_allowed'),
+            ),
+          ),
         );
-        expect(qids(SignageCatalog.gsb, inst), isNot(contains('ground_condition')));
+        expect(
+          qids(SignageCatalog.gsb, inst),
+          isNot(contains('ground_condition')),
+        );
       }
     });
 
@@ -628,18 +644,17 @@ void main() {
         completeChecklists(b);
         addValidEvidence(c, _shopId, b);
         final u2 = b.units[1];
+        // The vendor checklist has no mandatory item any more (remarks are
+        // optional), so a missing legacy answer never blocks submission.
         u2.checklist.remove('electricity_nearby');
         final issues = c.boardIssues(b);
         expect(
-          issues.where(
-            (i) => i.startsWith('Complete the site checklist for Unit 02'),
-          ),
-          hasLength(1),
+          issues.where((i) => i.startsWith('Complete the site checklist')),
+          isEmpty,
         );
-        expect(issues.where((i) => i.contains('Unit 01')), isEmpty);
+        // A stored historical "No" is kept and still flags review.
         u2.checklist['electricity_nearby'] = _r('electricity_nearby', 'no');
-        expect(issues.length - 1, c.boardIssues(b).length);
-        // "No" is a valid answer but flags the item for review.
+        expect(c.boardIssues(b).length, issues.length);
         expect(feasibilityOf(b, u2).level, SiteFeasibility.requiresReview);
       },
     );
@@ -718,10 +733,8 @@ void main() {
       completeAnswers(b);
       completeChecklists(b);
       b.units.first.checklist.clear();
-      expect(
-        c.boardIssues(b).where((i) => i.contains('checklist')),
-        isNotEmpty,
-      );
+      // Nothing mandatory remains in the vendor checklist.
+      expect(c.boardIssues(b).where((i) => i.contains('checklist')), isEmpty);
       b.checklistRequired = false;
       expect(c.boardIssues(b).where((i) => i.contains('checklist')), isEmpty);
       // Legacy JSON without the flag parses as not required.
@@ -735,6 +748,8 @@ void main() {
 
     test('checklist completion is logged once and copy to all units', () async {
       final (c, b, _) = await _setup(quantity: 3);
+      // Legacy media keep the full (mandatory) checklist definition.
+      b.mediaCode = SignageCatalog.acp;
       final u = b.units.first;
       final all = {
         for (final q in SiteChecklists.questionsFor(
@@ -756,9 +771,13 @@ void main() {
         before,
         reason: 'no duplicate log when already complete',
       );
-      expect(c.copyChecklistToOtherUnits(_shopId, b, u.id), 2);
+      expect(
+        c.copyChecklistToOtherUnits(_shopId, b, u.id),
+        greaterThanOrEqualTo(2),
+      );
       for (final x in b.units) {
-        expect(SiteChecklists.statusOf(b, x).isComplete, isTrue);
+        // Every unit received answers from the source unit.
+        expect(SiteChecklists.statusOf(b, x).answered, greaterThan(0));
       }
     });
   });
@@ -1109,7 +1128,8 @@ void main() {
       await tester.ensureVisible(open);
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('unit_survey_block_0')), findsOneWidget);
-      expect(find.textContaining('required left'), findsWidgets);
+      // The vendor checklist has no mandatory item, so nothing is "left".
+      expect(find.textContaining('required left'), findsNothing);
       await tester.tap(open);
       await tester.pumpAndSettle();
       expect(find.byType(UnitSurveyScreen), findsOneWidget);

@@ -29,7 +29,9 @@ Future<void> _toTamil(WidgetTester t) async {
 }
 
 void main() {
-  testWidgets('dashboard predefined + dynamic content is Tamil', (tester) async {
+  testWidgets('dashboard predefined + dynamic content is Tamil', (
+    tester,
+  ) async {
     _phone(tester);
     final c = await _vendor();
     await tester.pumpWidget(AdinnRecceApp(controller: c));
@@ -40,7 +42,7 @@ void main() {
     await _toTamil(tester);
 
     expect(find.textContaining('வணக்கம்,'), findsOneWidget);
-    expect(find.text('ஒதுக்கப்பட்ட கடைகள்'), findsOneWidget);
+    expect(find.text('ஒதுக்கப்பட்ட தள ஆய்வுக் கடைகள்'), findsOneWidget);
     expect(find.text('நடைபெறுகிறது'), findsWidgets);
     expect(find.text('ஒப்புதல் நிலுவையில்'), findsOneWidget);
     expect(find.text('ஒப்புதல் பெற்றவை'), findsWidgets);
@@ -59,7 +61,9 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('projects list: status, counts and deadline in Tamil', (tester) async {
+  testWidgets('projects list: status, counts and deadline in Tamil', (
+    tester,
+  ) async {
     _phone(tester);
     final c = await _vendor();
     await tester.pumpWidget(AdinnRecceApp(controller: c));
@@ -83,7 +87,9 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('project details: headings, labels and date range', (tester) async {
+  testWidgets('project details: headings, labels and date range', (
+    tester,
+  ) async {
     _phone(tester);
     final c = await _vendor();
     await tester.pumpWidget(AdinnRecceApp(controller: c));
@@ -91,9 +97,11 @@ void main() {
     await _toTamil(tester);
 
     final nav = tester.state<NavigatorState>(find.byType(Navigator).first);
-    nav.push(MaterialPageRoute<void>(
-      builder: (_) => const ProjectDetailScreen(projectId: 'p_asian'),
-    ));
+    nav.push(
+      MaterialPageRoute<void>(
+        builder: (_) => const ProjectDetailScreen(projectId: 'p_asian'),
+      ),
+    );
     await tester.pumpAndSettle();
 
     expect(find.text('திட்ட விவரங்கள்'), findsOneWidget);
@@ -120,7 +128,9 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('task details: priority, filters, counts and Add Shop', (tester) async {
+  testWidgets('task details: priority, filters, counts and Add Shop', (
+    tester,
+  ) async {
     _phone(tester);
     final c = await _vendor();
     await tester.pumpWidget(AdinnRecceApp(controller: c));
@@ -128,9 +138,11 @@ void main() {
     await _toTamil(tester);
 
     final nav = tester.state<NavigatorState>(find.byType(Navigator).first);
-    nav.push(MaterialPageRoute<void>(
-      builder: (_) => const TaskDetailScreen(taskId: 't_srirangam'),
-    ));
+    nav.push(
+      MaterialPageRoute<void>(
+        builder: (_) => const TaskDetailScreen(taskId: 't_srirangam'),
+      ),
+    );
     await tester.pumpAndSettle();
 
     expect(find.text('அதிக முன்னுரிமை'), findsOneWidget);
@@ -148,21 +160,31 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('bottom navigation fits at 320/360/400dp in Tamil', (tester) async {
+  testWidgets('bottom navigation fits at 320/360/400dp in Tamil', (
+    tester,
+  ) async {
     for (final width in <int>[320, 360, 400]) {
       _phone(tester, width: width);
       final c = await _vendor();
       await tester.pumpWidget(AdinnRecceApp(controller: c));
       await tester.pumpAndSettle();
       await _toTamil(tester);
-      for (final label in ['முகப்பு', 'திட்டங்கள்', 'சமர்ப்பிப்பு', 'செயல்பாடு', 'சுயவிவரம்']) {
+      for (final label in [
+        'முகப்பு',
+        'திட்டங்கள்',
+        'சமர்ப்பிப்பு',
+        'செயல்பாடு',
+        'சுயவிவரம்',
+      ]) {
         expect(find.text(label), findsWidgets, reason: '$width dp: $label');
       }
       expect(tester.takeException(), isNull, reason: '$width dp overflow');
     }
   });
 
-  testWidgets('language switch keeps typed input and navigation state', (tester) async {
+  testWidgets('language switch keeps typed input and navigation state', (
+    tester,
+  ) async {
     _phone(tester);
     final c = await _vendor();
     await tester.pumpWidget(AdinnRecceApp(controller: c));
@@ -175,57 +197,72 @@ void main() {
     await tester.pump();
     await _toTamil(tester);
     expect(
-      tester.widget<EditableText>(find.byType(EditableText).first).controller.text,
+      tester
+          .widget<EditableText>(find.byType(EditableText).first)
+          .controller
+          .text,
       'Ramco',
     );
     // Still on the Projects tab after the switch.
-    expect(find.text('திட்டம், குறியீடு அல்லது பகுதியைத் தேடுக'), findsOneWidget);
+    expect(
+      find.text('திட்டம், குறியீடு அல்லது பகுதியைத் தேடுக'),
+      findsOneWidget,
+    );
     await _toTamil(tester);
     expect(find.text('ENG'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('status labels, unknown fallback and dates use the active locale',
-      (tester) async {
-    Widget probe(Locale locale) => MaterialApp(
-      locale: locale,
-      supportedLocales: AppLocalizations.supportedLocales,
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
-      home: Builder(builder: (context) => Text(
-        '${context.statusLabel(RecceStatus.approved)}|'
-        '${context.statusShortLabel(RecceStatus.rejectedOps)}|'
-        '${context.statusPlural('Approved')}|'
-        '${context.statusSingular('Approved')}|'
-        '${context.statusPlural('UNKNOWN_STATUS')}|'
-        '${context.fmtDateL(DateTime(2026, 11, 27))}|'
-        '${context.shopsSubmittedSummary(0, 1, 'In Progress')}|'
-        '${context.boardCount(1)}',
-      )),
-    );
+  testWidgets(
+    'status labels, unknown fallback and dates use the active locale',
+    (tester) async {
+      Widget probe(Locale locale) => MaterialApp(
+        locale: locale,
+        supportedLocales: AppLocalizations.supportedLocales,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        home: Builder(
+          builder: (context) => Text(
+            '${context.statusLabel(RecceStatus.approved)}|'
+            '${context.statusShortLabel(RecceStatus.rejectedOps)}|'
+            '${context.statusPlural('Approved')}|'
+            '${context.statusSingular('Approved')}|'
+            '${context.statusPlural('UNKNOWN_STATUS')}|'
+            '${context.fmtDateL(DateTime(2026, 11, 27))}|'
+            '${context.shopsSubmittedSummary(0, 1, 'In Progress')}|'
+            '${context.boardCount(1)}',
+          ),
+        ),
+      );
 
-    await tester.pumpWidget(probe(const Locale('en')));
-    expect(
-      find.text('Approved|Rejected|Approved|Approved|UNKNOWN_STATUS|'
-          '27 Nov 2026|0/1 shops submitted • In Progress|1 board'),
-      findsOneWidget,
-    );
-    await tester.pumpWidget(probe(const Locale('ta')));
-    expect(
-      find.text('ஒப்புதல் பெற்றது|நிராகரிக்கப்பட்டது|ஒப்புதல் பெற்றவை|'
+      await tester.pumpWidget(probe(const Locale('en')));
+      expect(
+        find.text(
+          'Approved|Rejected|Approved|Approved|UNKNOWN_STATUS|'
+          '27 Nov 2026|0/1 shops submitted • In Progress|1 board',
+        ),
+        findsOneWidget,
+      );
+      await tester.pumpWidget(probe(const Locale('ta')));
+      expect(
+        find.text(
+          'ஒப்புதல் பெற்றது|நிராகரிக்கப்பட்டது|ஒப்புதல் பெற்றவை|'
           'ஒப்புதல் பெற்றது|UNKNOWN_STATUS|27 நவம்பர் 2026|'
-          '1 கடையில் 0 கடைகள் சமர்ப்பிக்கப்பட்டுள்ளன • நடைபெறுகிறது|1 பலகை'),
-      findsOneWidget,
-    );
-  });
+          '1 கடையில் 0 கடைகள் சமர்ப்பிக்கப்பட்டுள்ளன • நடைபெறுகிறது|1 பலகை',
+        ),
+        findsOneWidget,
+      );
+    },
+  );
 
   test('count helpers handle zero, one and many without changing values', () {
     // Pure checks of the canonical templates used by the helpers.
     expect(TaUi.tr('{0} task(s)'), '{0} பணிகள்');
-    expect(TaUi.tr('{0}/{1} shops approved'),
-        '{1} கடைகளில் {0} கடைகளுக்கு ஒப்புதல்');
+    expect(
+      TaUi.tr('{0}/{1} shops approved'),
+      '{1} கடைகளில் {0} கடைகளுக்கு ஒப்புதல்',
+    );
     expect(TaUi.tr('Ends {0}'), 'முடிவு நாள்: {0}');
     expect(TaUi.tr('Due {0}'), 'கடைசி நாள்: {0}');
-    expect(TaUi.tr('{0} shop(s) need field work'),
-        '{0} கடைகளில் களப்பணி தேவை');
+    expect(TaUi.tr('{0} shop(s) need field work'), '{0} கடைகளில் களப்பணி தேவை');
   });
 }

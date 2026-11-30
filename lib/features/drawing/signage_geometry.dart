@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import '../../data/catalog/signage_catalog.dart';
 import '../../data/models/models.dart';
+import '../../data/models/installation_poles.dart';
 import '../model3d/signage_spec.dart';
 
 double? _num(Object? v) {
@@ -41,6 +42,7 @@ class SignageGeometry {
     this.gsbLedRear = false,
     this.nlbBoxFrame = false,
     this.nlbSingleFrame = false,
+    this.poles = InstallationPoles.noneValue,
   });
 
   static const defaultWidthFt = 10.0;
@@ -62,6 +64,23 @@ class SignageGeometry {
 
   /// Centre-to-centre pole distance (double pole only, otherwise 0).
   final double poleGapFt;
+
+  /// Authoritative INSTALLATION pole plan for this physical board. Separate
+  /// from internal fabrication frame pipes.
+  final InstallationPoles poles;
+
+  /// Derives the pole plan when a caller built the geometry directly instead
+  /// of through the recce parser (older tests / tools).
+  InstallationPoles get effectivePoles =>
+      poles.applicable ||
+          (installationCode != SignageCatalog.doublePole &&
+              installationCode != SignageCatalog.singlePole)
+      ? poles
+      : InstallationPoles(
+          installationCode: installationCode,
+          widthFt: widthFt,
+          heightFt: heightFt,
+        );
 
   /// Gap between wall and board (flange bracket only, otherwise 0).
   final double projectionFt;
@@ -202,7 +221,8 @@ class SignageGeometry {
     var inst = mu != null ? b.installationOf(mu) : b.installationCode;
     final installationSelected =
         inst != null && SignageCatalog.installation(inst) != null;
-    if (!installationSelected) inst = media.installations.isEmpty
+    if (!installationSelected)
+      inst = media.installations.isEmpty
           ? SignageCatalog.shopFascia
           : media.installations.first;
     final installation = inst;
@@ -227,6 +247,19 @@ class SignageGeometry {
         : 0.0;
     final buildingH = floors * 10;
 
+    // ONE authoritative ground-pole calculation (board top = pole top).
+    final rawEmbedment = recFt('pole_embedment') ?? _num(a['foundation_depth']);
+    final poles = InstallationPoles(
+      installationCode: installation,
+      widthFt: w,
+      heightFt: h,
+      embedmentFt: rawEmbedment,
+      totalLengthFt: recFt('pole_length_total'),
+    );
+    final autoClearance = poles.applicable && poles.boardBottomClearanceFt > 0
+        ? poles.boardBottomClearanceFt
+        : null;
+
     final key = clearanceKey(installation);
     final recBottom = recFt('bottom_height');
     final recClearance = recBottom == null
@@ -240,17 +273,14 @@ class SignageGeometry {
         (clearanceFt ??
                 recClearance ??
                 (key == null ? null : _num(a[key])) ??
+                autoClearance ??
                 defaultClearance(installation))
             .clamp(0.0, 500.0)
             .toDouble();
     final bottom =
         bottomFt ?? bottomFor(installation, clearance, buildingH.toDouble());
 
-    final poleGap = installation == SignageCatalog.doublePole
-        ? (recFt('pole_spacing') ?? _num(a['pole_gap']) ?? w * 0.7)
-              .clamp(w < 0.5 ? w : 0.5, w)
-              .toDouble()
-        : 0.0;
+    final poleGap = poles.applicable ? poles.spacingFt : 0.0;
 
     final projection = installation == SignageCatalog.flangeBracket
         ? (_num(a['projection']) ?? 1.0).clamp(0.0, 20.0).toDouble()
@@ -275,6 +305,7 @@ class SignageGeometry {
       bottomFt: bottom,
       buildingHeightFt: buildingH.toDouble(),
       poleGapFt: poleGap,
+      poles: poles,
       projectionFt: projection,
       doubleSided: SignageCatalog.isDoubleSided(b),
       gsbLedRear: b.gsbLedOnRear,
@@ -285,10 +316,11 @@ class SignageGeometry {
       mediaSelected: selectedMedia != null,
       installationSelected: installationSelected,
       quantity: b.quantity < 1 ? 1 : b.quantity,
-      foundationDepthFt:
-          (recFt('pole_embedment') ?? _num(a['foundation_depth']) ?? 3)
-              .clamp(0.5, 20.0)
-              .toDouble(),
+      foundationDepthFt: poles.applicable
+          ? poles.embedmentFt
+          : (recFt('pole_embedment') ?? _num(a['foundation_depth']) ?? 3)
+                .clamp(0.5, 20.0)
+                .toDouble(),
       letterHeightFt: letterIn == null || letterIn <= 0 ? null : letterIn / 12,
       panelCount: panels.clamp(1, 12),
       acpColour: a['acp_colour'] as String?,

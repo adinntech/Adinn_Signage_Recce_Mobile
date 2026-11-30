@@ -104,6 +104,7 @@ class _TechnicalDrawingScreenState extends State<TechnicalDrawingScreen> {
                       spec: spec,
                       view: _view,
                       showDimensions: _dims,
+                      tamil: context.isTamil,
                     ),
                   ),
                 ),
@@ -138,9 +139,12 @@ class _TechnicalDrawingScreenState extends State<TechnicalDrawingScreen> {
                     ],
                   ),
                 const SizedBox(height: 6),
-                Text(context.ui('Illustrative schematic generated from the recce '
-                  'measurements – not a fabrication-certified structural '
-                  'drawing.'),
+                Text(
+                  context.ui(
+                    'Illustrative schematic generated from the recce '
+                    'measurements – not a fabrication-certified structural '
+                    'drawing.',
+                  ),
                   style: TextStyle(fontSize: 11, color: AdinnColors.muted),
                 ),
               ],

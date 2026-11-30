@@ -384,7 +384,7 @@ class _StatsGrid extends StatelessWidget {
           ]
         : [
             _Stat(
-              'Assigned shops',
+              'Assigned recce shops',
               summary.total,
               Icons.storefront,
               AdinnColors.ink,

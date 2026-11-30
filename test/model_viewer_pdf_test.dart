@@ -97,24 +97,25 @@ void main() {
       await tester.ensureVisible(find.byKey(const Key('comp_poles')));
       await tester.tap(find.byKey(const Key('comp_poles')));
       await tester.pumpAndSettle();
-      final plus = find.byKey(const Key('spec_poleSpacing_plus'));
+      // Spacing / count are derived from the width: never editable.
+      expect(find.byKey(const Key('spec_poleSpacing_plus')), findsNothing);
+      final plus = find.byKey(const Key('spec_poleEmbedment_plus'));
       await tester.ensureVisible(plus);
       await tester.pumpAndSettle();
-      final before = SignageModelSpec.of(b, u)[SpecField.poleSpacing];
+      final before = SignageModelSpec.of(b, u)[SpecField.poleEmbedment];
       await tester.tap(plus);
       await tester.tap(plus);
       await tester.pumpAndSettle();
       // Not committed yet: the recce still has the old value.
-      expect(u.measurements.mm('pole_spacing'), isNull);
+      expect(u.measurements.mm('pole_embedment'), isNull);
 
       await tester.tap(find.byKey(const Key('model_save')));
       await tester.pumpAndSettle();
       expect(
-        u.measurements.mm('pole_spacing'),
+        u.measurements.mm('pole_embedment'),
         closeTo(before + 2 * 25.4, 1e-9),
       );
-      expect(b.answers['pole_gap'], isNotNull, reason: 'site answer mirrored');
-      expect(b.width, 8, reason: 'pole spacing never resizes the board');
+      expect(b.width, 8, reason: 'pole fields never resize the board');
     });
 
     testWidgets('67 + 69 cancel reverts; zoom never changes measurements', (

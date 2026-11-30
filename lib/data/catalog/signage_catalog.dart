@@ -978,7 +978,11 @@ class SignageCatalog {
     if (only != null) return only;
     final m = media(b.mediaCode);
     if (m == null) return const [];
-    final hidden = _hiddenForNew[b.mediaCode] ?? const <String>{};
+    // Standalone Support Pipe is retired; additional poles are calculated.
+    final hidden = <String>{
+      ..._hiddenForNew[b.mediaCode] ?? const <String>{},
+      supportPipe,
+    };
     return [for (final c in m.installations) if (!hidden.contains(c)) c];
   }
 
@@ -1082,11 +1086,18 @@ class SignageCatalog {
       showIfValue: true,
     ),
     SiteQuestion(
+      id: 'electricity_nearby',
+      label: 'Is electricity available nearby?',
+      type: QuestionType.yesNo,
+    ),
+    SiteQuestion(
       id: 'access_method',
       label: 'Access method for installation',
       type: QuestionType.choice,
       options: ['Ladder', 'Scaffolding', 'Crane / Hydra', 'Direct reach'],
     ),
+    // Legacy definition retained for historical records; hidden from new
+    // vendor input by VendorQuestionPolicy.
     SiteQuestion(
       id: 'owner_permission',
       label: 'Shop owner permission obtained?',
@@ -1668,7 +1679,11 @@ class SignageCatalog {
     void addAll(Iterable<SiteQuestion> qs) {
       for (final q in qs) {
         if (seen.add(q.id) &&
-            VendorQuestionPolicy.siteActive(mediaCode, q.id)) {
+            VendorQuestionPolicy.siteActive(
+              mediaCode,
+              q.id,
+              installationCode: installationCode,
+            )) {
           result.add(q);
         }
       }

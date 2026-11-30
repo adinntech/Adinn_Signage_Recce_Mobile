@@ -81,39 +81,44 @@ Future<void> _tap(WidgetTester tester, String key) async {
   await tester.pumpAndSettle();
 }
 
-int _step(WidgetTester t) => t.widget<Stepper>(find.byType(Stepper)).currentStep;
+int _step(WidgetTester t) =>
+    t.widget<Stepper>(find.byType(Stepper)).currentStep;
 
 String _title(WidgetTester t) => t
     .widget<Text>(
-      find.descendant(of: find.byType(AppBar), matching: find.byType(Text)).first,
+      find
+          .descendant(of: find.byType(AppBar), matching: find.byType(Text))
+          .first,
     )
     .data!;
 
 void main() {
   group('Drawing readiness uses each board\'s own installation', () {
-    test('screenshot scenario: Shop Fascia + Wall Mount, group code empty', () async {
-      final c = await _vendor();
-      final b = c.addMediaGroups(_shop, [
-        MediaGroupPlan(_o('GSB_SINGLE'), 2),
-      ]).single;
-      c.setSizeMode(_shop, b, SizeMode.different);
-      c.setUnitSize(_shop, b, b.units[0], width: 5, height: 3);
-      c.setUnitSize(_shop, b, b.units[1], width: 6, height: 4);
-      c.setUnitInstallation(_shop, b, b.units[0], 'shop_fascia');
-      c.setUnitInstallation(_shop, b, b.units[1], 'wall_mount');
-      expect(b.installationCode, isNull, reason: 'group level is empty');
-      expect(SignageCatalog.installationSummary(b), contains('Mixed'));
-      expect(SignageCatalog.drawingReadyUnits(b), hasLength(2));
-      expect(SignageCatalog.unitDrawingBlocker(b, b.units[0]), isNull);
-    });
+    test(
+      'screenshot scenario: Shop Fascia + Wall Mount, group code empty',
+      () async {
+        final c = await _vendor();
+        final b = c.addMediaGroups(_shop, [
+          MediaGroupPlan(_o('GSB_SINGLE'), 2),
+        ]).single;
+        c.setSizeMode(_shop, b, SizeMode.different);
+        c.setUnitSize(_shop, b, b.units[0], width: 5, height: 3);
+        c.setUnitSize(_shop, b, b.units[1], width: 6, height: 4);
+        c.setUnitInstallation(_shop, b, b.units[0], 'shop_fascia');
+        c.setUnitInstallation(_shop, b, b.units[1], 'wall_mount');
+        expect(b.installationCode, isNull, reason: 'group level is empty');
+        expect(SignageCatalog.installationSummary(b), contains('Mixed'));
+        expect(SignageCatalog.drawingReadyUnits(b), hasLength(2));
+        expect(SignageCatalog.unitDrawingBlocker(b, b.units[0]), isNull);
+      },
+    );
 
     test('blockers are per board and name the actual reason', () async {
       final c = await _vendor();
-      final b = c.addMediaGroups(_shop, [
-        MediaGroupPlan(_o('GSB_SINGLE'), 2),
-      ]).single
-        ..width = 6
-        ..height = 3;
+      final b =
+          c.addMediaGroups(_shop, [MediaGroupPlan(_o('GSB_SINGLE'), 2)]).single
+            ..width = 6
+            ..height = 3;
       c.setUnitInstallation(_shop, b, b.units[0], 'wall_mount');
       expect(SignageCatalog.unitDrawingBlocker(b, b.units[0]), isNull);
       expect(
@@ -124,8 +129,10 @@ void main() {
       // Missing size blocks only that board.
       c.setSizeMode(_shop, b, SizeMode.different);
       c.setUnitSize(_shop, b, b.units[0], width: null, height: null);
-      expect(SignageCatalog.unitDrawingBlocker(b, b.units[0]),
-          contains('width and height'));
+      expect(
+        SignageCatalog.unitDrawingBlocker(b, b.units[0]),
+        contains('width and height'),
+      );
     });
 
     test('questions / suggestions never block drawing', () async {
@@ -140,11 +147,10 @@ void main() {
     ) async {
       _phone(tester);
       final c = await _vendor();
-      final b = c.addMediaGroups(_shop, [
-        MediaGroupPlan(_o('GSB_SINGLE'), 2),
-      ]).single
-        ..width = 5
-        ..height = 3;
+      final b =
+          c.addMediaGroups(_shop, [MediaGroupPlan(_o('GSB_SINGLE'), 2)]).single
+            ..width = 5
+            ..height = 3;
       c.setUnitInstallation(_shop, b, b.units[0], 'shop_fascia');
       c.setUnitInstallation(_shop, b, b.units[1], 'wall_mount');
       await tester.pumpWidget(
@@ -175,11 +181,10 @@ void main() {
     ) async {
       _phone(tester);
       final c = await _vendor();
-      final b = c.addMediaGroups(_shop, [
-        MediaGroupPlan(_o('GSB_SINGLE'), 2),
-      ]).single
-        ..width = 5
-        ..height = 3;
+      final b =
+          c.addMediaGroups(_shop, [MediaGroupPlan(_o('GSB_SINGLE'), 2)]).single
+            ..width = 5
+            ..height = 3;
       await tester.pumpWidget(
         _host(
           c,
@@ -303,7 +308,10 @@ void main() {
       await openEditor(tester, c, b);
       await _tap(tester, 'open_3d');
       expect(find.text('Select Boards for 3D Preview'), findsOneWidget);
-      expect(find.textContaining('select the installation type'), findsOneWidget);
+      expect(
+        find.textContaining('select the installation type'),
+        findsOneWidget,
+      );
       expect(
         tester
             .widget<RadioListTile<String>>(find.byKey(const Key('pick_all')))
@@ -325,12 +333,11 @@ void main() {
         'no All option', (tester) async {
       _phone(tester);
       final c = await _vendor();
-      final b = c.addMediaGroups(_shop, [
-        MediaGroupPlan(_o('GSB_SINGLE'), 3),
-      ]).single
-        ..width = 5
-        ..height = 3
-        ..installationCode = 'wall_mount';
+      final b =
+          c.addMediaGroups(_shop, [MediaGroupPlan(_o('GSB_SINGLE'), 3)]).single
+            ..width = 5
+            ..height = 3
+            ..installationCode = 'wall_mount';
       await openEditor(tester, c, b);
       await _tap(tester, 'open_2d');
       for (final n in ['GSB Single 01', 'GSB Single 02', 'GSB Single 03']) {
@@ -345,28 +352,34 @@ void main() {
   });
 
   group('Unified Site Questions', () {
-    test('every verified rule is active for some media / installation', () async {
-      final c = await _vendor();
-      final active = <String>{};
-      for (final m in SignageCatalog.allMediaTypes) {
-        for (final inst in SignageCatalog.installationTypes) {
-          final b = Board(
-            id: 'x${m.code}${inst.code}',
-            name: 'x',
-            mediaCode: m.code,
-            installationCode: inst.code,
-          );
-          for (final p in QuestionEquivalence.pairsFor(b, b.units.first)) {
-            active.add('${p.site.id}>${p.checklist.id}');
+    test(
+      'every verified rule is active for some media / installation',
+      () async {
+        final c = await _vendor();
+        final active = <String>{};
+        for (final m in SignageCatalog.allMediaTypes) {
+          for (final inst in SignageCatalog.installationTypes) {
+            final b = Board(
+              id: 'x${m.code}${inst.code}',
+              name: 'x',
+              mediaCode: m.code,
+              installationCode: inst.code,
+            );
+            for (final p in QuestionEquivalence.pairsFor(b, b.units.first)) {
+              active.add('${p.site.id}>${p.checklist.id}');
+            }
           }
         }
-      }
-      for (final r in QuestionEquivalence.rules) {
-        expect(active, contains('${r.siteId}>${r.checklistId}'),
-            reason: 'rule ${r.siteId} is never active');
-      }
-      expect(c, isNotNull);
-    });
+        for (final r in QuestionEquivalence.rules) {
+          expect(
+            active,
+            contains('${r.siteId}>${r.checklistId}'),
+            reason: 'rule ${r.siteId} is never active',
+          );
+        }
+        expect(c, isNotNull);
+      },
+    );
 
     test('answer once: equivalent question counted and stored once', () async {
       final c = await _vendor();
@@ -389,28 +402,32 @@ void main() {
       expect(u.checklist.containsKey('ground_condition'), isFalse);
     });
 
-    test('similar wording but different meaning stays separate (GSB)', () async {
-      final c = await _vendor();
-      final b = _legacy(c, SignageCatalog.mdfGsb, 'wall_mount');
-      final u = b.units.first;
-      final mapped = QuestionEquivalence.mappedChecklistIds(b, u);
-      expect(mapped, isNot(contains('electricity_nearby')));
-      expect(mapped, isNot(contains('existing_electrical_point')));
-      final siteIds = SignageCatalog.questionsForUnit(b, u).map((q) => q.id);
-      expect(siteIds, contains('power_available'));
-      expect(
-        SiteChecklists.uniqueMissing(b, u).map((q) => q.id),
-        containsAll(['electricity_nearby', 'existing_electrical_point']),
-      );
-    });
+    test(
+      'similar wording but different meaning stays separate (GSB)',
+      () async {
+        final c = await _vendor();
+        final b = _legacy(c, SignageCatalog.mdfGsb, 'wall_mount');
+        final u = b.units.first;
+        final mapped = QuestionEquivalence.mappedChecklistIds(b, u);
+        expect(mapped, isNot(contains('electricity_nearby')));
+        expect(mapped, isNot(contains('existing_electrical_point')));
+        final siteIds = SignageCatalog.questionsForUnit(b, u).map((q) => q.id);
+        expect(siteIds, contains('power_available'));
+        expect(
+          SiteChecklists.uniqueMissing(b, u).map((q) => q.id),
+          containsAll(['electricity_nearby', 'existing_electrical_point']),
+        );
+      },
+    );
 
     test('No / false answers are valid and reach the checklist', () async {
       final c = await _vendor();
       final b = _single(c, 'NLB_SINGLE_FRAME', inst: 'double_pole');
       final u = b.units.first;
-      // Retained (review) safety question: still synced to its checklist twin.
+      // Retired vendor question (excavation permission): a stored historical
+      // answer is kept untouched and never becomes a pending/hidden check.
       c.setUnitAnswer(_shop, b, u, 'excavation_permission', false);
-      expect(u.checklist['pole_excavation_allowed']?.value, 'no');
+      expect(SignageCatalog.answersOf(b, u)['excavation_permission'], false);
       expect(
         SignageCatalog.missingAnswersFor(b, u).map((q) => q.id),
         isNot(contains('excavation_permission')),
@@ -436,8 +453,11 @@ void main() {
       SignageCatalog.answersOf(b, u)['ground_type'] = 'Concrete';
       final cf = QuestionEquivalence.conflicts(b, u);
       expect(cf, hasLength(1));
-      expect(u.checklist['ground_condition']!.value, 'Soil',
-          reason: 'nothing rewritten silently');
+      expect(
+        u.checklist['ground_condition']!.value,
+        'Soil',
+        reason: 'nothing rewritten silently',
+      );
       // An explicit edit makes both agree.
       c.setUnitAnswer(_shop, b, u, 'ground_type', 'Concrete');
       expect(QuestionEquivalence.conflicts(b, u), isEmpty);
@@ -450,9 +470,14 @@ void main() {
         _legacy(c, SignageCatalog.acp, 'wall_mount').units.first,
       ).map((p) => p.site.id);
       final poleBoard = _legacy(c, SignageCatalog.acp2dDouble, 'single_pole');
-      final pole = QuestionEquivalence.pairsFor(poleBoard, poleBoard.units.first)
-          .map((p) => p.site.id);
-      expect(wall, containsAll(['access_method', 'wall_type', 'wall_condition']));
+      final pole = QuestionEquivalence.pairsFor(
+        poleBoard,
+        poleBoard.units.first,
+      ).map((p) => p.site.id);
+      expect(
+        wall,
+        containsAll(['access_method', 'wall_type', 'wall_condition']),
+      );
       expect(wall, isNot(contains('ground_type')));
       expect(pole, contains('ground_type'));
       expect(pole, isNot(contains('wall_type')));
@@ -478,65 +503,86 @@ void main() {
         value: 'no',
       );
       c.copyChecklistToOtherUnits(_shop, b, b.units[0].id);
-      expect(b.units[1].checklist.containsKey('underground_utilities'), isFalse,
-          reason: 'pole question does not apply to a wall board');
-      expect(b.units[1].checklist['installation_height_measured']!.value, 'no',
-          reason: 'existing answer kept');
-    });
-
-    test('common checklist-only answers are copied via Copy Common Answers', () async {
-      final c = await _vendor();
-      final b = _legacy(c, SignageCatalog.mdfGsb, 'wall_mount', qty: 2);
-      c.setUnitInstallation(_shop, b, b.units[0], 'shop_fascia');
-      c.setUnitInstallation(_shop, b, b.units[1], 'wall_mount');
-      b.units[0].checklist['night_visibility'] = ChecklistResponse(
-        questionId: 'night_visibility',
-        value: 'yes',
-      );
-      final plan = SignageCatalog.planUnitAnswers(
-        b, b.units[0], b, b.units[1],
-      );
-      expect(plan.toCopyChecklist.map((q) => q.id), contains('night_visibility'));
       expect(
-        plan.toCopyChecklist.map((q) => q.id),
-        isNot(contains('site_evidence_photo')),
+        b.units[1].checklist.containsKey('underground_utilities'),
+        isFalse,
+        reason: 'pole question does not apply to a wall board',
       );
-      c.copyCommonAnswers(
-        _shop, b, b,
-        sourceUnit: b.units[0],
-        targetUnit: b.units[1],
+      expect(
+        b.units[1].checklist['installation_height_measured']!.value,
+        'no',
+        reason: 'existing answer kept',
       );
-      expect(b.units[1].checklist['night_visibility']!.value, 'yes');
     });
 
-    testWidgets('one form: no second checklist, no evidence photo, remarks kept', (
-      tester,
-    ) async {
-      _phone(tester);
-      final c = await _vendor();
-      final b = _legacy(c, SignageCatalog.acp2dDouble, 'single_pole');
-      await tester.pumpWidget(
-        _host(
-          c,
-          BoardEditorScreen(
-            shopId: _shop,
-            boardId: b.id,
-            initialStep: BoardEditorScreen.siteQuestionsStep,
+    test(
+      'common checklist-only answers are copied via Copy Common Answers',
+      () async {
+        final c = await _vendor();
+        final b = _legacy(c, SignageCatalog.mdfGsb, 'wall_mount', qty: 2);
+        c.setUnitInstallation(_shop, b, b.units[0], 'shop_fascia');
+        c.setUnitInstallation(_shop, b, b.units[1], 'wall_mount');
+        b.units[0].checklist['night_visibility'] = ChecklistResponse(
+          questionId: 'night_visibility',
+          value: 'yes',
+        );
+        final plan = SignageCatalog.planUnitAnswers(
+          b,
+          b.units[0],
+          b,
+          b.units[1],
+        );
+        expect(
+          plan.toCopyChecklist.map((q) => q.id),
+          contains('night_visibility'),
+        );
+        expect(
+          plan.toCopyChecklist.map((q) => q.id),
+          isNot(contains('site_evidence_photo')),
+        );
+        c.copyCommonAnswers(
+          _shop,
+          b,
+          b,
+          sourceUnit: b.units[0],
+          targetUnit: b.units[1],
+        );
+        expect(b.units[1].checklist['night_visibility']!.value, 'yes');
+      },
+    );
+
+    testWidgets(
+      'one form: no second checklist, no evidence photo, remarks kept',
+      (tester) async {
+        _phone(tester);
+        final c = await _vendor();
+        final b = _legacy(c, SignageCatalog.acp2dDouble, 'single_pole');
+        await tester.pumpWidget(
+          _host(
+            c,
+            BoardEditorScreen(
+              shopId: _shop,
+              boardId: b.id,
+              initialStep: BoardEditorScreen.siteQuestionsStep,
+            ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('Board Checklist Questions'), findsNothing);
-      expect(find.text('GSB site checklist'), findsNothing);
-      // Equivalent checklist question is not shown a second time.
-      expect(find.byKey(const Key('cl_ground_condition')), findsNothing);
-      expect(find.byKey(const Key('q_ground_type_Soil')), findsOneWidget);
-      // Evidence photos are collected in Site Photos & Annotation only.
-      expect(find.byKey(const Key('cl_site_evidence_photo_photos')), findsNothing);
-      // Additional Site Remarks stays.
-      expect(find.text('Additional Site Remarks'), findsOneWidget);
-      expect(find.byKey(const Key('cl_q_checklist_remarks')), findsOneWidget);
-    });
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Board Checklist Questions'), findsNothing);
+        expect(find.text('GSB site checklist'), findsNothing);
+        // Equivalent checklist question is not shown a second time.
+        expect(find.byKey(const Key('cl_ground_condition')), findsNothing);
+        expect(find.byKey(const Key('q_ground_type_Soil')), findsOneWidget);
+        // Evidence photos are collected in Site Photos & Annotation only.
+        expect(
+          find.byKey(const Key('cl_site_evidence_photo_photos')),
+          findsNothing,
+        );
+        // Additional Site Remarks stays.
+        expect(find.text('Additional Site Remarks'), findsOneWidget);
+        expect(find.byKey(const Key('cl_q_checklist_remarks')), findsOneWidget);
+      },
+    );
   });
 
   group('Shop-level requirements for PDFs', () {
@@ -609,7 +655,10 @@ void main() {
       await pump(tester, c, b);
       await _tap(tester, 'step_next_6');
       expect(find.byKey(const Key('done_pending_sheet')), findsOneWidget);
-      expect(find.textContaining('GSB Single 01 is not complete'), findsOneWidget);
+      expect(
+        find.textContaining('GSB Single 01 is not complete'),
+        findsOneWidget,
+      );
       expect(find.byType(BoardEditorScreen), findsOneWidget);
     });
 
@@ -639,7 +688,10 @@ void main() {
       await answerThroughUi(tester, c, b, b.units[1]);
       expect(c.boardIssues(b), isEmpty);
       for (var i = 0; i < 3; i++) {
-        await _tap(tester, 'step_next_${BoardEditorScreen.siteQuestionsStep + i}');
+        await _tap(
+          tester,
+          'step_next_${BoardEditorScreen.siteQuestionsStep + i}',
+        );
       }
       final done = find.byKey(const Key('step_next_6'));
       await tester.ensureVisible(done);
@@ -655,12 +707,11 @@ void main() {
         'skipped', (tester) async {
       _phone(tester);
       final c = await _vendor();
-      final b = c.addMediaGroups(_shop, [
-        MediaGroupPlan(_o('GSB_SINGLE'), 3),
-      ]).single
-        ..width = 5
-        ..height = 3
-        ..installationCode = 'wall_mount';
+      final b =
+          c.addMediaGroups(_shop, [MediaGroupPlan(_o('GSB_SINGLE'), 3)]).single
+            ..width = 5
+            ..height = 3
+            ..installationCode = 'wall_mount';
       addValidEvidence(c, _shop, b);
       completeAnswers(b);
       b.units[2].siteAnswers.clear();
@@ -679,12 +730,11 @@ void main() {
       final c = AppController(store: store);
       await c.init();
       c.loginWithPin(DemoAccounts.vendorPin);
-      final b = c.addMediaGroups(_shop, [
-        MediaGroupPlan(_o('GSB_SINGLE'), 1),
-      ]).single
-        ..width = 5
-        ..height = 3
-        ..installationCode = 'wall_mount';
+      final b =
+          c.addMediaGroups(_shop, [MediaGroupPlan(_o('GSB_SINGLE'), 1)]).single
+            ..width = 5
+            ..height = 3
+            ..installationCode = 'wall_mount';
       addValidEvidence(c, _shop, b);
       completeAnswers(b);
       await c.flush();
@@ -749,8 +799,11 @@ void main() {
         await tester.drag(find.byType(Stepper), const Offset(0, 300));
         await tester.pumpAndSettle();
       }
-      expect(tester.getRect(chip).top, greaterThanOrEqualTo(area.top),
-          reason: 'the unit chip must be reachable by scrolling');
+      expect(
+        tester.getRect(chip).top,
+        greaterThanOrEqualTo(area.top),
+        reason: 'the unit chip must be reachable by scrolling',
+      );
       // The chips row scrolls sideways: swipe it until the chip is on screen.
       final row = find
           .ancestor(of: chip, matching: find.byType(SingleChildScrollView))
@@ -763,7 +816,10 @@ void main() {
       await tester.pumpAndSettle();
       await answerThroughUi(tester, c, b, b.units[1]);
       expect(c.siteQuestionsPending(b), 0);
-      expect(find.byKey(const Key('cl_site_evidence_photo_photos')), findsNothing);
+      expect(
+        find.byKey(const Key('cl_site_evidence_photo_photos')),
+        findsNothing,
+      );
 
       // 3. Qualifying site evidence (supported flow: Site Photos).
       addValidEvidence(c, _shop, b);
@@ -772,7 +828,10 @@ void main() {
 
       // 4. Drawings step: buttons enabled, board selection popup.
       for (var i = 0; i < 3; i++) {
-        await _tap(tester, 'step_next_${BoardEditorScreen.siteQuestionsStep + i}');
+        await _tap(
+          tester,
+          'step_next_${BoardEditorScreen.siteQuestionsStep + i}',
+        );
       }
       expect(
         tester

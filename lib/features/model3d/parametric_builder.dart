@@ -136,10 +136,14 @@ class ParametricModelBuilder {
     if (g.media.depthFt >= 0.05) mm['board_depth'] = g.depthFt * kMmPerFoot;
     switch (g.installationCode) {
       case SignageCatalog.doublePole:
-        mm['pole_spacing'] = g.poleGapFt * kMmPerFoot;
-        mm['pole_embedment'] = g.foundationDepthFt * kMmPerFoot;
+        mm['pole_spacing'] = g.effectivePoles.spacingFt * kMmPerFoot;
+        mm['pole_embedment'] = g.effectivePoles.embedmentFt * kMmPerFoot;
+        mm['pole_height'] = g.effectivePoles.aboveGroundFt * kMmPerFoot;
+        mm['pole_count'] = g.effectivePoles.totalPoles.toDouble();
       case SignageCatalog.singlePole:
-        mm['pole_embedment'] = g.foundationDepthFt * kMmPerFoot;
+        mm['pole_embedment'] = g.effectivePoles.embedmentFt * kMmPerFoot;
+        mm['pole_height'] = g.effectivePoles.aboveGroundFt * kMmPerFoot;
+        mm['pole_count'] = 1;
       case SignageCatalog.rooftop:
         mm['rooftop_frame_height'] = g.clearanceFt * kMmPerFoot;
       case SignageCatalog.freeStanding:
@@ -256,9 +260,9 @@ const _componentFields = <String, List<SpecField>>{
   _C.rearSupports: [SpecField.depth],
   _C.wallBrackets: [SpecField.mountingHeight],
   _C.standoffs: [SpecField.standoff],
+  // Pole count and centre spacing are DERIVED from the board width by the
+  // installation pole rule, so they are not editable fields.
   _C.poles: [
-    SpecField.poleCount,
-    SpecField.poleSpacing,
     SpecField.poleHeight,
     SpecField.poleEmbedment,
     SpecField.mountingHeight,

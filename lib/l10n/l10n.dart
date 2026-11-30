@@ -103,7 +103,7 @@ extension AppStringsX on BuildContext {
     'Not Started': 'தொடங்கவில்லை',
     'Completed': 'நிறைவடைந்தது',
     'Action required': 'நடவடிக்கை தேவை',
-    'Assigned shops': 'ஒதுக்கப்பட்ட கடைகள்',
+    'Assigned recce shops': 'ஒதுக்கப்பட்ட தள ஆய்வுக் கடைகள்',
     'Projects': 'திட்டங்கள்',
     'Submitted': 'சமர்ப்பிக்கப்பட்டவை',
     'To do': 'செய்ய வேண்டியவை',

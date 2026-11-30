@@ -2,6 +2,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/painting.dart';
+import 'package:image/image.dart' as img;
 
 import '../../l10n/ta_catalog.dart';
 import 'report_pdf.dart';
@@ -41,7 +42,24 @@ class TamilSummary {
   /// "10 ft" -> keeps the number and unit, translating plain words only.
   static String value(String en) => word(en);
 
-  /// One Tamil text block (transparent background, tight width) for the
+  /// PNG with 3 channels (no alpha): the PDF then embeds a plain RGB image,
+  /// no soft mask (soft masks render as black patches in some viewers).
+  static Future<ReportImage> _opaquePng(ui.Image image) async {
+    final rgba = await image.toByteData(
+      format: ui.ImageByteFormat.rawStraightRgba,
+    );
+    final w = image.width, h = image.height;
+    final src = img.Image.fromBytes(
+      width: w,
+      height: h,
+      bytes: Uint8List.fromList(rgba!.buffer.asUint8List()).buffer,
+      numChannels: 4,
+    );
+    final rgb = src.convert(numChannels: 3);
+    return ReportImage(Uint8List.fromList(img.encodePng(rgb)), w, h);
+  }
+
+  /// One Tamil text block (opaque background, tight width) for the
   /// report: shaped by the text engine, drawn at [kTaImageScale].
   static Future<ReportImage> renderText(TaRequest r) async {
     final p = TextPainter(
@@ -61,15 +79,20 @@ class TamilSummary {
     final w = (p.width + 1).ceilToDouble(), h = p.height.ceilToDouble();
     final rec = ui.PictureRecorder();
     final canvas = ui.Canvas(rec)..scale(kTaImageScale);
+    // Opaque background (matching the cell / bar behind the text): alpha
+    // PNGs show up as black / coloured patches in some PDF viewers.
+    canvas.drawRect(
+      Rect.fromLTWH(0, 0, w, h),
+      Paint()..color = Color(r.bg),
+    );
     p.paint(canvas, Offset.zero);
-    final img = await rec.endRecording().toImage(
+    final image = await rec.endRecording().toImage(
       (w * kTaImageScale).ceil(),
       (h * kTaImageScale).ceil(),
     );
-    final bytes = await img.toByteData(format: ui.ImageByteFormat.png);
-    final iw = img.width, ih = img.height;
-    img.dispose();
-    return ReportImage(Uint8List.view(bytes!.buffer), iw, ih);
+    final out = await _opaquePng(image);
+    image.dispose();
+    return out;
   }
 
   /// Renders [title] and [rows] (label, answer) as one PNG panel of [width]
@@ -133,13 +156,12 @@ class TamilSummary {
       y += h;
     }
     canvas.drawLine(Offset(0, y), Offset(width, y), line);
-    final img = await rec.endRecording().toImage(
+    final image = await rec.endRecording().toImage(
       (width * scale).ceil(),
       (height * scale).ceil(),
     );
-    final bytes = await img.toByteData(format: ui.ImageByteFormat.png);
-    final w = img.width, h = img.height;
-    img.dispose();
-    return ReportImage(Uint8List.view(bytes!.buffer), w, h);
+    final out = await _opaquePng(image);
+    image.dispose();
+    return out;
   }
 }

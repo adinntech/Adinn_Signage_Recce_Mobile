@@ -1,6 +1,9 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+
+import 'drawing_labels.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
@@ -20,7 +23,13 @@ class DrawingInfo {
     this.statusLabel = '',
     this.notes = const [],
     this.summaryTitle = 'SITE DETAILS SUMMARY',
+    this.mediaText,
+    this.installationText,
   });
+
+  /// Localized media / installation display text (null = English default).
+  final String? mediaText;
+  final String? installationText;
 
   /// Heading of the notes column (Tamil in Tamil mode).
   final String summaryTitle;
@@ -75,7 +84,19 @@ class _Frame {
 /// Auto-generated technical drawing (front + side elevation, title block and
 /// site notes) on a fixed 1400 × 990 logical sheet.
 class Drawing2DPainter extends CustomPainter {
-  Drawing2DPainter({required this.geo, required this.info, this.brand = ''});
+  Drawing2DPainter({
+    required this.geo,
+    required this.info,
+    this.brand = '',
+    this.labels = DrawingLabels.english,
+    this.logo,
+  });
+
+  /// Language of the fixed sheet wording.
+  final DrawingLabels labels;
+
+  /// Supplied Adinn logo for the current language (null while loading).
+  final ui.Image? logo;
 
   static const sheet = Size(1400, 990);
 
@@ -127,11 +148,11 @@ class Drawing2DPainter extends CustomPainter {
       _paintSide(canvas);
     }
     canvas.restore();
-    _caption(canvas, _frontRect, 'FRONT ELEVATION');
+    _caption(canvas, _frontRect, labels.front);
     _caption(
       canvas,
       _sideRect,
-      geo.isFlangeBracket ? 'SIDE ELEVATION (FROM STREET)' : 'SIDE ELEVATION',
+      geo.isFlangeBracket ? labels.sideStreet : labels.side,
     );
     _paintTitleBlock(canvas);
     _paintNotes(canvas);
@@ -155,7 +176,7 @@ class Drawing2DPainter extends CustomPainter {
     canvas.drawRect(const Rect.fromLTWH(20, 20, 1360, 950), thin);
     _text(
       canvas,
-      'ADINN · SIGNAGE RECCE',
+      labels.brandLine,
       const Offset(36, 30),
       size: 18,
       color: _red,
@@ -163,7 +184,7 @@ class Drawing2DPainter extends CustomPainter {
     );
     _text(
       canvas,
-      'DEFAULT 2D DRAWING – ${info.boardName.toUpperCase()}',
+      labels.title(info.boardName.toUpperCase()),
       const Offset(700, 32),
       size: 15,
       weight: FontWeight.w800,
@@ -172,7 +193,7 @@ class Drawing2DPainter extends CustomPainter {
     );
     _text(
       canvas,
-      'Dimensions in ${geo.unit.label} · Not to scale',
+      labels.dimensions(geo.unit.label),
       const Offset(1364, 34),
       size: 12,
       color: _muted,
@@ -266,7 +287,7 @@ class Drawing2DPainter extends CustomPainter {
       boardRect.topLeft,
       boardRect.topRight,
       widthLineY,
-      'W ${_len(w)}',
+      '${labels.w} ${_len(w)}',
     );
     final hx = boardRect.right + 28;
     _dimV(
@@ -274,7 +295,7 @@ class Drawing2DPainter extends CustomPainter {
       boardRect.topRight,
       boardRect.bottomRight,
       hx,
-      'H ${_len(geo.heightFt)}',
+      '${labels.h} ${_len(geo.heightFt)}',
     );
     final base = geo.baseLevelFt;
     if (b - base > 0.05) {
@@ -284,11 +305,11 @@ class Drawing2DPainter extends CustomPainter {
         f.p(-w / 2, base),
         boardRect.bottomLeft,
         clx,
-        'Clr ${_len(b - base)}',
+        '${labels.clearance} ${_len(b - base)}',
       );
     }
     final overallX = math.max(hx + 36, f.x(half) + 26);
-    _dimV(canvas, f.p(half, 0), f.p(w / 2, t), overallX, 'Overall ${_len(t)}');
+    _dimV(canvas, f.p(half, 0), f.p(w / 2, t), overallX, '${labels.overall} ${_len(t)}');
     if (geo.installationCode == SignageCatalog.rooftop) {
       final bx = f.x(-half) - 62;
       _dimV(
@@ -296,7 +317,7 @@ class Drawing2DPainter extends CustomPainter {
         f.p(-half, 0),
         f.p(-half, geo.buildingHeightFt),
         bx,
-        'Bldg ${_len(geo.buildingHeightFt)}',
+        '${labels.building} ${_len(geo.buildingHeightFt)}',
       );
     }
     if (geo.installationCode == SignageCatalog.doublePole) {
@@ -306,7 +327,7 @@ class Drawing2DPainter extends CustomPainter {
         f.p(-gap / 2, b),
         f.p(gap / 2, b),
         boardRect.bottom + 26,
-        'Pole c/c ${_len(gap)}',
+        '${labels.poleSpacing} ${_len(gap)}',
         fromBelow: true,
       );
     }
@@ -342,17 +363,22 @@ class Drawing2DPainter extends CustomPainter {
           }
         }
       case SignageCatalog.doublePole:
-        for (final x in [-geo.poleGapFt / 2, geo.poleGapFt / 2]) {
+        // Authoritative installation poles (including calculated intermediate
+        // supports). Never the internal fabrication frame pipes.
+        final xs = geo.effectivePoles.centredPositionsFt;
+        for (final x in xs) {
           _pole(canvas, f, x, 0.22, t);
           _footing(canvas, f, x, 0.7);
         }
-        for (final y in [b + 0.3, t - 0.3]) {
-          _fillStroke(
-            canvas,
-            f.r(-geo.poleGapFt / 2, y - 0.08, geo.poleGapFt / 2, y + 0.08),
-            _structure,
-            _structure,
-          );
+        if (xs.isNotEmpty) {
+          for (final y in [b + 0.3, t - 0.3]) {
+            _fillStroke(
+              canvas,
+              f.r(xs.first, y - 0.08, xs.last, y + 0.08),
+              _structure,
+              _structure,
+            );
+          }
         }
       case SignageCatalog.singlePole:
         _pole(canvas, f, 0, 0.3, t - 0.15);
@@ -510,7 +536,7 @@ class Drawing2DPainter extends CustomPainter {
           f.p(zp - 0.7, 0),
           f.p(zp - 0.7, -geo.foundationDepthFt),
           f.x(zp - 0.7) - 20,
-          'Fdn ${_len(geo.foundationDepthFt)}',
+          '${labels.foundation} ${_len(geo.foundationDepthFt)}',
         );
       case SignageCatalog.wallMount:
         _wall(canvas, f, f.r(-d - 0.75, 0, -d, _wallTop));
@@ -566,7 +592,7 @@ class Drawing2DPainter extends CustomPainter {
         boardRect.topLeft,
         boardRect.topRight,
         math.min(boardRect.top, f.y(_structureTop)) - 26,
-        'D ${_len(d)}',
+        '${labels.d} ${_len(d)}',
       );
     }
     final cx = math.max(boardRect.right, f.x(zMax - 1.0)) + 26;
@@ -575,7 +601,7 @@ class Drawing2DPainter extends CustomPainter {
       boardRect.topRight,
       boardRect.bottomRight,
       cx,
-      'H ${_len(geo.heightFt)}',
+      '${labels.h} ${_len(geo.heightFt)}',
     );
     final base = geo.baseLevelFt;
     if (b - base > 0.05) {
@@ -584,12 +610,12 @@ class Drawing2DPainter extends CustomPainter {
         f.p(0, base),
         boardRect.bottomRight,
         cx,
-        'Clr ${_len(b - base)}',
+        '${labels.clearance} ${_len(b - base)}',
       );
     }
     _text(
       canvas,
-      'STREET →',
+      labels.street,
       Offset(_sideRect.right - 12, f.gy + 12),
       size: 10,
       color: _muted,
@@ -632,7 +658,7 @@ class Drawing2DPainter extends CustomPainter {
       boardRect.topLeft,
       boardRect.topRight,
       f.y(t + 1.5) - 26,
-      'W ${_len(w)}',
+      '${labels.w} ${_len(w)}',
     );
     final hx = boardRect.right + 28;
     _dimV(
@@ -640,10 +666,10 @@ class Drawing2DPainter extends CustomPainter {
       boardRect.topRight,
       boardRect.bottomRight,
       hx,
-      'H ${_len(geo.heightFt)}',
+      '${labels.h} ${_len(geo.heightFt)}',
     );
     if (b > 0.05) {
-      _dimV(canvas, f.p(p + w, 0), boardRect.bottomRight, hx, 'Clr ${_len(b)}');
+      _dimV(canvas, f.p(p + w, 0), boardRect.bottomRight, hx, '${labels.clearance} ${_len(b)}');
     }
     if (p > 0.05) {
       _dimH(
@@ -651,11 +677,11 @@ class Drawing2DPainter extends CustomPainter {
         f.p(0, b),
         f.p(p, b),
         boardRect.bottom + 26,
-        'Proj ${_len(p)}',
+        '${labels.projection} ${_len(p)}',
         fromBelow: true,
       );
     }
-    _dimV(canvas, f.p(p + w, 0), f.p(p + w, t), hx + 40, 'Overall ${_len(t)}');
+    _dimV(canvas, f.p(p + w, 0), f.p(p + w, t), hx + 40, '${labels.overall} ${_len(t)}');
   }
 
   void _paintFlangeSide(Canvas canvas) {
@@ -684,7 +710,7 @@ class Drawing2DPainter extends CustomPainter {
       boardRect.topLeft,
       boardRect.topRight,
       boardRect.top - 26,
-      'T ${_len(d)}',
+      '${labels.t} ${_len(d)}',
     );
     final x = boardRect.right + 40;
     _dimV(
@@ -692,10 +718,10 @@ class Drawing2DPainter extends CustomPainter {
       boardRect.topRight,
       boardRect.bottomRight,
       x,
-      'H ${_len(geo.heightFt)}',
+      '${labels.h} ${_len(geo.heightFt)}',
     );
     if (b > 0.05) {
-      _dimV(canvas, f.p(d / 2, 0), boardRect.bottomRight, x, 'Clr ${_len(b)}');
+      _dimV(canvas, f.p(d / 2, 0), boardRect.bottomRight, x, '${labels.clearance} ${_len(b)}');
     }
   }
 
@@ -774,7 +800,7 @@ class Drawing2DPainter extends CustomPainter {
     if (showSub) {
       _text(
         canvas,
-        '${geo.media.shortName}${geo.media.illuminated ? ' · LIT' : ''}',
+        '${geo.media.shortName}${geo.media.illuminated ? ' · ${labels.lit}' : ''}',
         Offset(r.center.dx, top + fs * 1.25),
         size: math.max(5, fs * 0.42),
         color: color.withValues(alpha: 0.85),
@@ -803,7 +829,7 @@ class Drawing2DPainter extends CustomPainter {
     }
     _text(
       canvas,
-      'GL ±0',
+      labels.ground,
       Offset(x0 + 2, y - 16),
       size: 10,
       color: _muted,
@@ -1040,39 +1066,35 @@ class Drawing2DPainter extends CustomPainter {
 
   void _paintTitleBlock(Canvas canvas) {
     final r = _titleRect;
-    // Wordmark
-    final logo = RRect.fromRectAndRadius(
-      Rect.fromLTWH(r.left + 14, r.top + 18, 46, 46),
-      const Radius.circular(12),
-    );
-    canvas.drawRRect(logo, Paint()..color = _red);
+    // Supplied logo, aspect-ratio preserved (contain) inside its box.
+    final img = logo;
+    if (img != null) {
+      final box = Rect.fromLTWH(r.left + 14, r.top + 6, 168, 64);
+      final src = Rect.fromLTWH(
+        0,
+        0,
+        img.width.toDouble(),
+        img.height.toDouble(),
+      );
+      final fit = applyBoxFit(BoxFit.contain, src.size, box.size);
+      final dst = Alignment.centerLeft.inscribe(fit.destination, box);
+      canvas.drawImageRect(
+        img,
+        src,
+        dst,
+        Paint()..filterQuality = FilterQuality.high,
+      );
+    }
     _text(
       canvas,
-      'a',
-      logo.center,
-      size: 34,
-      color: Colors.white,
-      weight: FontWeight.w900,
-      align: Alignment.center,
-    );
-    _text(
-      canvas,
-      'adinn',
-      Offset(r.left + 70, r.top + 18),
-      size: 32,
-      color: _red,
-      weight: FontWeight.w900,
-    );
-    _text(
-      canvas,
-      'Signage Board Recce',
+      labels.signageBoardRecce,
       Offset(r.left + 14, r.top + 76),
       size: 13,
       weight: FontWeight.w700,
     );
     _text(
       canvas,
-      'Auto-generated default drawing',
+      labels.autoGenerated,
       Offset(r.left + 14, r.top + 96),
       size: 11,
       color: _muted,
@@ -1080,7 +1102,7 @@ class Drawing2DPainter extends CustomPainter {
     if (info.statusLabel.isNotEmpty) {
       _text(
         canvas,
-        'Status: ${info.statusLabel}',
+        labels.status(info.statusLabel),
         Offset(r.left + 14, r.top + 118),
         size: 11,
         color: _muted,
@@ -1101,20 +1123,26 @@ class Drawing2DPainter extends CustomPainter {
     final area =
         '${fmtNum(geo.areaSqFt)} sq ft${geo.quantity > 1 ? ' × ${geo.quantity} = ${fmtNum(geo.areaSqFt * geo.quantity)} sq ft' : ''}';
     final col1 = [
-      ('PROJECT', info.projectName),
-      ('SHOP', info.shopName),
-      ('ADDRESS', info.shopAddress),
-      ('BOARD', info.boardName),
-      ('MEDIA', '${geo.media.shortName} – ${geo.media.name}'),
-      ('INSTALLATION', geo.installation.name),
+      (labels.project, info.projectName),
+      (labels.shop, info.shopName),
+      (labels.address, info.shopAddress),
+      (labels.board, info.boardName),
+      (
+        labels.media,
+        info.mediaText ?? '${geo.media.shortName} – ${geo.media.name}',
+      ),
+      (labels.installation, info.installationText ?? geo.installation.name),
     ];
     final col2 = [
-      ('SIZE (W × H)', geo.usingDefaults ? '$size (default)' : size),
-      ('AREA', area),
-      ('BOARD BOTTOM FROM GL', _len(geo.bottomFt)),
-      ('DEPTH', _len(geo.depthFt)),
-      ('DATE', info.date),
-      ('DRAWN BY', info.drawnBy),
+      (
+        labels.size,
+        geo.usingDefaults ? '$size (${labels.defaultWord})' : size,
+      ),
+      (labels.area, area),
+      (labels.bottomFromGl, _len(geo.bottomFt)),
+      (labels.depth, _len(geo.depthFt)),
+      (labels.date, info.date),
+      (labels.drawnBy, info.drawnBy),
     ];
     void column(List<(String, String)> rows, double x, double width) {
       for (var i = 0; i < rows.length; i++) {
@@ -1166,15 +1194,19 @@ class Drawing2DPainter extends CustomPainter {
       weight: FontWeight.w800,
     );
     final lines = <(String, Color)>[
-      if (!geo.mediaSelected) ('Media type not selected – GSB assumed', _red),
+      if (!geo.mediaSelected) (labels.mediaNotSelected, _red),
       if (!geo.installationSelected)
-        ('Installation not selected – ${geo.installation.name} assumed', _red),
-      if (geo.usingDefaults)
-        ('Board size not entered – default 10 × 4 ft shown', _red),
+        (
+          labels.installationNotSelected(
+            info.installationText ?? geo.installation.name,
+          ),
+          _red,
+        ),
+      if (geo.usingDefaults) (labels.sizeNotEntered, _red),
       for (final n in info.notes) (n, _ink),
     ];
     if (lines.isEmpty) {
-      lines.add(('No site answers recorded yet.', _muted));
+      lines.add((labels.noAnswers, _muted));
     }
     const maxLines = 11;
     var y = r.top + 18;
@@ -1183,7 +1215,7 @@ class Drawing2DPainter extends CustomPainter {
       _text(
         canvas,
         last
-            ? '… +${lines.length - maxLines + 1} more (full list below the sheet)'
+            ? labels.more(lines.length - maxLines + 1)
             : '• ${lines[i].$1}',
         Offset(r.left + 4, y),
         size: 11,
@@ -1235,5 +1267,9 @@ class Drawing2DPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant Drawing2DPainter old) =>
-      old.geo != geo || !identical(old.info, info) || old.brand != brand;
+      old.geo != geo ||
+      !identical(old.info, info) ||
+      old.brand != brand ||
+      old.labels != labels ||
+      !identical(old.logo, logo);
 }

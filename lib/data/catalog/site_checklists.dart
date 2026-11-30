@@ -584,7 +584,11 @@ class SiteChecklists {
           .where(
             (q) =>
                 q.appliesTo(installationCode) &&
-                VendorQuestionPolicy.checklistActive(mediaCode, q.id),
+                VendorQuestionPolicy.checklistActive(
+                  mediaCode,
+                  q.id,
+                  installationCode: installationCode,
+                ),
           )
           .toList() ??
       const [];
@@ -639,7 +643,13 @@ class SiteChecklists {
   /// Answers that flag the item for technical review ("question → answer").
   static List<String> reviewFlags(Board b, SignageUnit u) {
     final out = <String>[];
-    for (final q in questionsFor(b.mediaCode, b.installationOf(u))) {
+    // Walk the FULL definition (not only the vendor-active questions): a
+    // stored adverse answer on a question that is no longer asked must still
+    // raise a review flag. Nothing is ever inferred from unanswered ones.
+    final inst = b.installationOf(u);
+    final all = definitionFor(b.mediaCode)?.questions ?? const [];
+    for (final q in all) {
+      if (q.installations != null && !q.installations!.contains(inst)) continue;
       final r = u.checklist[q.id];
       if (r == null) continue;
       if ((q.reviewIfYes && r.value == 'yes') ||

@@ -84,12 +84,17 @@ void main() {
     expect(find.textContaining('ஈரோடு'), findsWidgets);
     expect(find.textContaining('மத்திய தமிழ்நாட்டில்'), findsOneWidget);
     expect(find.textContaining('விற்பனையாளர் பலகைகளை'), findsOneWidget);
-    expect(find.textContaining('கடைகளின் விளம்பரத் தெரிவுநிலையை'), findsOneWidget);
+    expect(
+      find.textContaining('கடைகளின் விளம்பரத் தெரிவுநிலையை'),
+      findsOneWidget,
+    );
 
     // Stored values are untouched.
     expect(c.project('p_asian')!.name, 'Asian Paints');
-    expect(c.project('p_sakthi')!.description,
-        'Retail visibility – flange boards and shutter vinyl.');
+    expect(
+      c.project('p_sakthi')!.description,
+      'Retail visibility – flange boards and shutter vinyl.',
+    );
     expect(c.project('p_ramco')!.code, 'RC-MDU-2026');
 
     await _toTamil(tester); // back to English
@@ -183,11 +188,7 @@ void main() {
     await _toTamil(tester);
     await _open(
       tester,
-      BoardEditorScreen(
-        shopId: 's_lakshmi',
-        boardId: gsb.id,
-        initialStep: 2,
-      ),
+      BoardEditorScreen(shopId: 's_lakshmi', boardId: gsb.id, initialStep: 2),
     );
 
     await _showTab(tester, find.text('GSB ஒற்றைப் பக்கம் (2)'));
@@ -200,7 +201,9 @@ void main() {
     expect(find.text('GSB ஒற்றைப் பக்கம் 01'), findsWidgets);
     expect(find.text('GSB ஒற்றைப் பக்கம் 02'), findsWidgets);
     expect(
-      find.textContaining('கலப்பு (கடை முகப்புப் பொருத்தம் / சுவரில் பொருத்துதல்)'),
+      find.textContaining(
+        'கலப்பு (கடை முகப்புப் பொருத்தம் / சுவரில் பொருத்துதல்)',
+      ),
       findsOneWidget,
     );
     expect(find.textContaining('கடை முகப்புப் பொருத்தம்'), findsWidgets);
@@ -225,10 +228,7 @@ void main() {
     await tester.pumpWidget(AdinnRecceApp(controller: c));
     await tester.pumpAndSettle();
     await _toTamil(tester);
-    await _open(
-      tester,
-      BoardEditorScreen(shopId: 's_lakshmi', boardId: b.id),
-    );
+    await _open(tester, BoardEditorScreen(shopId: 's_lakshmi', boardId: b.id));
     expect(find.text('Front'), findsWidgets);
     await _toTamil(tester); // English
     await _toTamil(tester); // Tamil again
@@ -241,15 +241,19 @@ void main() {
     tester,
   ) async {
     late String rendered;
-    await tester.pumpWidget(MaterialApp(
-      locale: const Locale('ta'),
-      supportedLocales: AppLocalizations.supportedLocales,
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
-      home: Builder(builder: (context) {
-        rendered = context.uf('Submitted by {0}', ['User {1} literal']);
-        return const SizedBox.shrink();
-      }),
-    ));
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('ta'),
+        supportedLocales: AppLocalizations.supportedLocales,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        home: Builder(
+          builder: (context) {
+            rendered = context.uf('Submitted by {0}', ['User {1} literal']);
+            return const SizedBox.shrink();
+          },
+        ),
+      ),
+    );
     expect(rendered, 'User {1} literal சமர்ப்பித்தார்');
   });
 
@@ -268,10 +272,7 @@ void main() {
       await _toTamil(tester);
       await _open(tester, const ShopDetailScreen(shopId: 's_lakshmi'));
       // Force the lazily built lower cards to render before checking layout.
-      await tester.drag(
-        find.byType(ListView).first,
-        const Offset(0, -700),
-      );
+      await tester.drag(find.byType(ListView).first, const Offset(0, -700));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull, reason: 'shop $width');
 
@@ -288,26 +289,32 @@ void main() {
     tester,
   ) async {
     final labels = <String>[];
-    await tester.pumpWidget(MaterialApp(
-      locale: const Locale('ta'),
-      supportedLocales: AppLocalizations.supportedLocales,
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
-      home: Builder(builder: (context) {
-        labels.addAll([
-          'Shop Fascia',
-          'Wall Mount',
-          'Double Pole',
-          'Single Pole',
-          'Rooftop',
-          'Support Pipe',
-          'Projecting Mount',
-          'Hanging Mount',
-          'Direct on Wall',
-          'Other',
-        ].map(context.installationLabel));
-        return const SizedBox.shrink();
-      }),
-    ));
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('ta'),
+        supportedLocales: AppLocalizations.supportedLocales,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        home: Builder(
+          builder: (context) {
+            labels.addAll(
+              [
+                'Shop Fascia',
+                'Wall Mount',
+                'Double Pole',
+                'Single Pole',
+                'Rooftop',
+                'Support Pipe',
+                'Projecting Mount',
+                'Hanging Mount',
+                'Direct on Wall',
+                'Other',
+              ].map(context.installationLabel),
+            );
+            return const SizedBox.shrink();
+          },
+        ),
+      ),
+    );
     for (final value in labels) {
       expect(value.contains(RegExp(r'[஀-௿]')), isTrue, reason: value);
     }
@@ -316,9 +323,6 @@ void main() {
   test('display helpers use ids and verified originals only', () {
     expect(TaDisplay.projects['p_sakthi']!.nameTa, 'சக்தி மசாலா');
     expect(TaDisplay.media['GSB Single'], 'GSB ஒற்றைப் பக்கம்');
-    expect(
-      TaDisplay.installations['Shop Fascia'],
-      'கடை முகப்புப் பொருத்தம்',
-    );
+    expect(TaDisplay.installations['Shop Fascia'], 'கடை முகப்புப் பொருத்தம்');
   });
 }

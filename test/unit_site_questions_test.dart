@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import 'package:signage_recce/core/theme/app_theme.dart';
 import 'package:signage_recce/data/catalog/signage_catalog.dart';
 import 'package:signage_recce/data/catalog/site_checklists.dart';
+import 'package:signage_recce/data/catalog/vendor_question_policy.dart';
 import 'package:signage_recce/data/mock/mock_seed.dart';
 import 'package:signage_recce/data/models/models.dart';
 import 'package:signage_recce/data/storage/local_store.dart';
@@ -89,7 +90,10 @@ void main() {
         b,
         b.units[1],
       ).map((q) => q.id);
-      expect(q1.toSet(), isNot(q2.toSet()), reason: 'own installation each');
+      // Final vendor whitelist: the same four common questions for every
+      // GSB installation; each board still answers them independently.
+      expect(q1.toSet(), q2.toSet());
+      expect(q1.toSet(), VendorQuestionPolicy.commonSite);
       expect(c.siteQuestionsPendingFor(b, b.units[0]), greaterThan(0));
       expect(c.siteQuestionsPendingFor(b, b.units[1]), greaterThan(0));
     });
@@ -106,10 +110,10 @@ void main() {
             .where((i) => i.section == IssueSection.questions)
             .length;
         expect(listed, greaterThan(0));
+        // Optional remarks are the only checklist item: no checklist issue.
         expect(
           c.boardIssues(b).where((i) => i.contains('site checklist')),
-          hasLength(2),
-          reason: 'one checklist issue per physical board',
+          isEmpty,
         );
       },
     );
@@ -192,7 +196,7 @@ void main() {
             ..height = 3
             ..installationCode = 'single_pole';
       expect(c.siteQuestionsPending(b), greaterThan(0));
-      expect(c.boardIssues(b).any((i) => i.contains('site checklist')), isTrue);
+      // Remarks are optional, so the checklist adds no separate pending item.
       _answerUnit(b, b.units.first);
       expect(c.siteQuestionsPending(b), 0);
       expect(
@@ -211,24 +215,24 @@ void main() {
         identical(SignageCatalog.answersOf(b, u2), u2.siteAnswers),
         isTrue,
       );
-      c.setUnitAnswer(_shop, b, u2, 'power_available', true);
-      expect(SignageCatalog.answersOf(b, u2)['power_available'], true);
+      c.setUnitAnswer(_shop, b, u2, 'electricity_nearby', true);
+      expect(SignageCatalog.answersOf(b, u2)['electricity_nearby'], true);
       expect(
-        SignageCatalog.answersOf(b, u1).containsKey('power_available'),
+        SignageCatalog.answersOf(b, u1).containsKey('electricity_nearby'),
         isFalse,
       );
-      c.setUnitAnswer(_shop, b, u1, 'power_available', false);
-      expect(SignageCatalog.answersOf(b, u2)['power_available'], true);
+      c.setUnitAnswer(_shop, b, u1, 'electricity_nearby', false);
+      expect(SignageCatalog.answersOf(b, u2)['electricity_nearby'], true);
     });
 
     test('false and zero are valid answers', () async {
       final (c, b) = await _gsbTwo();
       final u = b.units[1];
-      c.setUnitAnswer(_shop, b, u, 'power_available', false);
+      c.setUnitAnswer(_shop, b, u, 'electricity_nearby', false);
       final q = SignageCatalog.questionsForUnit(
         b,
         u,
-      ).firstWhere((x) => x.id == 'power_available');
+      ).firstWhere((x) => x.id == 'electricity_nearby');
       expect(q.isAnswered(SignageCatalog.answersOf(b, u)), isTrue);
     });
 
@@ -281,11 +285,11 @@ void main() {
 
     test('removing the first board hands its answers to the next', () async {
       final (c, b) = await _gsbTwo();
-      c.setUnitAnswer(_shop, b, b.units[1], 'power_available', true);
+      c.setUnitAnswer(_shop, b, b.units[1], 'electricity_nearby', true);
       final id0 = b.units[0].id;
       await c.removeUnit(_shop, b, id0);
       expect(b.units.first.id, isNot(id0));
-      expect(b.answers['power_available'], true);
+      expect(b.answers['electricity_nearby'], true);
     });
   });
 
@@ -294,10 +298,10 @@ void main() {
       final (c, b) = await _gsbTwo();
       final u1 = b.units[0], u2 = b.units[1];
       c.setUnitAnswer(_shop, b, u1, 'wall_type', 'Brick');
-      c.setUnitAnswer(_shop, b, u1, 'power_available', true);
+      c.setUnitAnswer(_shop, b, u1, 'electricity_nearby', true);
       final plan = SignageCatalog.planUnitAnswers(b, u1, b, u2);
       final ids = plan.toCopy.map((q) => q.id);
-      expect(ids, contains('power_available'));
+      expect(ids, contains('electricity_nearby'));
       expect(ids, isNot(contains('wall_type')));
       final n = c.copyCommonAnswers(
         _shop,
@@ -307,11 +311,11 @@ void main() {
         targetUnit: u2,
       );
       expect(n, greaterThan(0));
-      expect(u2.siteAnswers['power_available'], true);
+      expect(u2.siteAnswers['electricity_nearby'], true);
       expect(u2.siteAnswers.containsKey('wall_type'), isFalse);
       // Independent afterwards.
-      c.setUnitAnswer(_shop, b, u2, 'power_available', false);
-      expect(b.answers['power_available'], true);
+      c.setUnitAnswer(_shop, b, u2, 'electricity_nearby', false);
+      expect(b.answers['electricity_nearby'], true);
     });
 
     test(
@@ -319,10 +323,10 @@ void main() {
       () async {
         final (c, b) = await _gsbTwo();
         final u1 = b.units[0], u2 = b.units[1];
-        c.setUnitAnswer(_shop, b, u1, 'power_available', true);
-        c.setUnitAnswer(_shop, b, u2, 'power_available', false);
+        c.setUnitAnswer(_shop, b, u1, 'electricity_nearby', true);
+        c.setUnitAnswer(_shop, b, u2, 'electricity_nearby', false);
         c.copyCommonAnswers(_shop, b, b, sourceUnit: u1, targetUnit: u2);
-        expect(u2.siteAnswers['power_available'], false);
+        expect(u2.siteAnswers['electricity_nearby'], false);
         expect(c.siteQuestionsPendingFor(b, u2), greaterThan(0));
       },
     );

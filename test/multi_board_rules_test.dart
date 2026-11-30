@@ -60,10 +60,7 @@ void main() {
         'NLB Double',
       );
       expect(SignageCatalog.mediaNameLabel(_group(c, 'ACRYLIC')), 'Acrylic');
-      expect(
-        SignageCatalog.mediaNameLabel(_group(c, 'OWV')),
-        'One-Way Vision',
-      );
+      expect(SignageCatalog.mediaNameLabel(_group(c, 'OWV')), 'One-Way Vision');
       expect(SignageCatalog.mediaNameLabel(_group(c, 'MDF')), 'MDF');
     });
 
@@ -83,18 +80,21 @@ void main() {
       expect(ids, hasLength(5));
     });
 
-    test('auto name replaces generic names only; manual names survive', () async {
-      final c = await _vendor();
-      final b = _group(c, 'ACRYLIC');
-      expect(SignageCatalog.isAutoBoardName(b.name), isTrue);
-      c.autoNameBoard(_shop, b);
-      expect(b.name, 'Acrylic 01');
+    test(
+      'auto name replaces generic names only; manual names survive',
+      () async {
+        final c = await _vendor();
+        final b = _group(c, 'ACRYLIC');
+        expect(SignageCatalog.isAutoBoardName(b.name), isTrue);
+        c.autoNameBoard(_shop, b);
+        expect(b.name, 'Acrylic 01');
 
-      b.name = 'Front fascia board';
-      b.mediaCode = 'OWV';
-      c.autoNameBoard(_shop, b);
-      expect(b.name, 'Front fascia board');
-    });
+        b.name = 'Front fascia board';
+        b.mediaCode = 'OWV';
+        c.autoNameBoard(_shop, b);
+        expect(b.name, 'Front fascia board');
+      },
+    );
 
     test('no duplicate default names inside a shop', () async {
       final c = await _vendor();
@@ -123,8 +123,14 @@ void main() {
       final b = _group(c, 'GSB', dbl: false, qty: 2);
       final u1 = b.activeUnits[0];
       final u2 = b.activeUnits[1];
-      expect(c.setUnitInstallation(_shop, b, u1, SignageCatalog.wallMount), isTrue);
-      expect(c.setUnitInstallation(_shop, b, u2, SignageCatalog.doublePole), isTrue);
+      expect(
+        c.setUnitInstallation(_shop, b, u1, SignageCatalog.wallMount),
+        isTrue,
+      );
+      expect(
+        c.setUnitInstallation(_shop, b, u2, SignageCatalog.doublePole),
+        isTrue,
+      );
       expect(b.installationCode, isNull);
       expect(b.installationOf(u1), SignageCatalog.wallMount);
       expect(b.installationOf(u2), SignageCatalog.doublePole);
@@ -160,21 +166,24 @@ void main() {
       expect(copy.installationCode, isNull);
     });
 
-    test('board issues name only the unit still missing an installation', () async {
-      final c = await _vendor();
-      final b = _group(c, 'GSB', dbl: false, qty: 2);
-      c.setUnitInstallation(_shop, b, b.activeUnits[0], 'wall_mount');
-      final issue = c
-          .boardIssues(b)
-          .firstWhere((i) => i.startsWith('Select an installation type'));
-      expect(issue, contains('GSB Single 02'));
-      expect(issue, isNot(contains('GSB Single 01')));
-      c.setUnitInstallation(_shop, b, b.activeUnits[1], 'rooftop');
-      expect(
-        c.boardIssues(b).where((i) => i.contains('installation type')),
-        isEmpty,
-      );
-    });
+    test(
+      'board issues name only the unit still missing an installation',
+      () async {
+        final c = await _vendor();
+        final b = _group(c, 'GSB', dbl: false, qty: 2);
+        c.setUnitInstallation(_shop, b, b.activeUnits[0], 'wall_mount');
+        final issue = c
+            .boardIssues(b)
+            .firstWhere((i) => i.startsWith('Select an installation type'));
+        expect(issue, contains('GSB Single 02'));
+        expect(issue, isNot(contains('GSB Single 01')));
+        c.setUnitInstallation(_shop, b, b.activeUnits[1], 'rooftop');
+        expect(
+          c.boardIssues(b).where((i) => i.contains('installation type')),
+          isEmpty,
+        );
+      },
+    );
 
     test('Same Installation clears overrides explicitly', () async {
       final c = await _vendor();
@@ -230,7 +239,11 @@ void main() {
         type: QuestionType.choice,
         options: ['A', 'C'],
       );
-      const t = SiteQuestion(id: 'q', label: 'Same words', type: QuestionType.number);
+      const t = SiteQuestion(
+        id: 'q',
+        label: 'Same words',
+        type: QuestionType.number,
+      );
       expect(SignageCatalog.sameQuestionDefinition(a, a), isTrue);
       expect(SignageCatalog.sameQuestionDefinition(a, b), isFalse);
       expect(SignageCatalog.sameQuestionDefinition(a, t), isFalse);

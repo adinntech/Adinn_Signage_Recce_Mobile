@@ -181,16 +181,16 @@ void main() {
       expect(f.reasons.single, contains('not assessed'));
     });
 
-    test('safety checks share one Installation Safety section', () {
+    test('former safety questions are not part of the vendor form', () {
       final b = _board();
-      final q = SignageCatalog.questionsForUnit(
+      final ids = SignageCatalog.questionsForUnit(
         b,
         b.units.first,
-      ).firstWhere((e) => e.id == 'excavation_permission');
-      expect(
-        SignageCatalog.questionSectionFor(b, b.units.first, q),
-        'Installation Safety',
-      );
+      ).map((e) => e.id);
+      // Vendor questionnaire visibility only: stored answers, reviewer and
+      // engineering validation remain independent of this form.
+      expect(ids, isNot(contains('excavation_permission')));
+      expect(ids, isNot(contains('underground_utilities')));
     });
   });
 }

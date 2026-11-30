@@ -50,7 +50,9 @@ void main() {
       expect(g.clearanceFt, 12);
       expect(g.bottomFt, 12);
       expect(g.topFt, 16);
-      expect(g.poleGapFt, 10, reason: 'gap cannot exceed board width');
+      // 10 ft Double Pole: 3 poles, automatic spacing (10-1)/2 = 4.5 ft;
+      // the obsolete pole_gap answer never overrides it.
+      expect(g.poleGapFt, closeTo(4.5, 1e-9));
       expect(g.depthFt, closeTo(8 / 12, 1e-12)); // GSB 8-in box (rulebook)
       expect(g.usingDefaults, isFalse);
     });
@@ -64,8 +66,10 @@ void main() {
           installation: inst,
         ),
       ).bottomFt;
-      expect(bottom(SignageCatalog.doublePole), 9);
-      expect(bottom(SignageCatalog.singlePole), 9);
+      // Ground poles: board top aligns with the 7.5 ft pole top, so the
+      // default 10 x 4 ft board sits 3.5 ft above the ground.
+      expect(bottom(SignageCatalog.doublePole), 3.5);
+      expect(bottom(SignageCatalog.singlePole), 3.5);
       expect(bottom(SignageCatalog.wallMount), 8);
       expect(bottom(SignageCatalog.flangeBracket), 9);
       expect(bottom(SignageCatalog.directWall), 3);

@@ -71,7 +71,8 @@ void main() {
     expect(find.text('Placement location (Optional)'), findsNothing);
     expect(find.text('Notes for this board (Optional)'), findsNothing);
     expect(find.byKey(const Key('gst_shop')), findsOneWidget);
-    expect(find.textContaining('Installation Measurements'), findsWidgets);
+    // Wall Mount has no automatic ground-pole summary.
+    expect(find.textContaining('Total poles'), findsNothing);
     expect(u.placement, 'Old placement');
     expect(u.notes, 'Old note');
 

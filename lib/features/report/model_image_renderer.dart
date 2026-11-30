@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -66,7 +67,13 @@ class OffscreenModelImageRenderer implements ModelImageRenderer {
 
   @override
   Future<ReportImage?> drawing(SignageModelSpec spec, DrawingView view) => _png(
-    (c) => TechnicalDrawingPainter(spec: spec, view: view).paint(c, size),
+    // Report language comes from the zone of the report being built, so two
+    // overlapping English / Tamil reports never share it.
+    (c) => TechnicalDrawingPainter(
+      spec: spec,
+      view: view,
+      tamil: Zone.current[#reportTamil] == true,
+    ).paint(c, size),
   );
 
   @override

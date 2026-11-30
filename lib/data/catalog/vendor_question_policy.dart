@@ -1,10 +1,8 @@
-/// Active vendor question policy (derived from the vendor-reviewed
-/// Recce-form.xlsx plus explicit business overrides).
+/// Active vendor question policy — FINAL whitelist approved by the vendor.
 ///
 /// Question DEFINITIONS are never deleted: this policy only decides which
-/// questions are asked for NEW work on the active media types. Stored
-/// answers of hidden questions stay untouched, and legacy media types keep
-/// every question they had.
+/// questions are asked for new work. Stored answers, historical submissions,
+/// reports and legacy media types are untouched.
 class VendorQuestionPolicy {
   VendorQuestionPolicy._();
 
@@ -17,41 +15,71 @@ class VendorQuestionPolicy {
     'OWV',
     'PLAIN_VINYL',
     'MDF',
-    'OTHER', // custom media: common + remarks only
+    'OTHER',
   };
 
-  /// Site Question ids marked Needed in App (or overridden to stay).
-  static const retainedSite = {
+  /// Four mandatory common Site Questions (order defined in the catalog).
+  static const commonSite = {
     'existing_board',
     'remove_existing',
-    'power_available',
-    'power_distance',
-    'shutter_height',
-    'fascia_material',
-    'wall_type',
-    'terrace_access',
-    'pipe_count',
-    'pipe_length',
-    'panel_count',
+    'electricity_nearby',
+    'access_method',
   };
 
-  /// Kept TEMPORARILY although the vendor marked them Not Needed: they feed
-  /// the 2D / 3D / AR geometry or a site-safety review flag and no
-  /// replacement collection point has been approved yet.
-  static const reviewRetainedSite = {
-    'pole_height',
-    'pole_gap',
-    'foundation_depth',
-    'mount_height',
-    'structure_height',
-    'building_floors',
-    'projection',
-    'excavation_permission',
-  };
+  /// Only mandatory common checklist item. The former 11 feasibility-review
+  /// questions and all red-crossed items are removed from active vendor input.
+  /// Electricity is asked ONCE, as the Site Question `electricity_nearby`;
+  /// the legacy checklist copy stays defined (history) but is not active.
+  static const commonChecklist = {'checklist_remarks'};
 
-  /// Geometry-only inputs. They are NOT shown in the Site Questions form:
-  /// the Installation Type step shows them as "Installation Measurements"
-  /// (same answer keys, same measurement mirrors, same 2D / 3D / AR input).
+  static bool appliesTo(String? mediaCode) => mediaCodes.contains(mediaCode);
+
+  static bool _wallMount(String? installation) =>
+      installation == 'wall_mount';
+
+  static bool _glassPasting(String? installation) =>
+      installation == 'glass_pasting';
+
+  /// Site Question visibility for a media + installation combination.
+  static bool siteActive(
+    String? mediaCode,
+    String id, {
+    String? installationCode,
+  }) {
+    if (!appliesTo(mediaCode)) return true; // legacy media keep every question
+    if (commonSite.contains(id)) return true;
+    if (id == 'wall_type' &&
+        (mediaCode == 'FOAM_VINYL' || mediaCode == 'ACRYLIC') &&
+        _wallMount(installationCode)) {
+      return true;
+    }
+    if (id == 'existing_stickers' &&
+        mediaCode == 'OWV' &&
+        _glassPasting(installationCode)) {
+      return true;
+    }
+    return false;
+  }
+
+  /// Checklist visibility (electricity is a universal mandatory question).
+  static bool checklistActive(
+    String? mediaCode,
+    String id, {
+    String? installationCode,
+  }) {
+    if (!appliesTo(mediaCode)) return true;
+    if (commonChecklist.contains(id)) return true;
+    if (id == 'existing_stickers' &&
+        mediaCode == 'OWV' &&
+        _glassPasting(installationCode)) {
+      return true;
+    }
+    return false;
+  }
+
+  // Kept as explicit empty sets so old call sites that still reference the
+  // previous geometry-only / safety groupings remain source-compatible.
+  /// Geometry-only inputs shown as Installation Measurements, not questions.
   static const measurementIds = {
     'mount_height',
     'pole_height',
@@ -62,56 +90,13 @@ class VendorQuestionPolicy {
     'projection',
   };
 
+  static const Set<String> retainedSite = {};
+  static const Set<String> reviewRetainedSite = {};
+  static const Set<String> retainedChecklist = {};
+  static const Set<String> reviewRetainedChecklist = {};
+  static const Set<String> safetyIds = {};
+
   static bool isMeasurement(String? mediaCode, String id) =>
       appliesTo(mediaCode) && measurementIds.contains(id);
-
-  /// Checklist ids (not already a Site Question) that stay.
-  static const retainedChecklist = {
-    'checklist_remarks',
-    'electricity_nearby',
-    'visible_wires',
-    'support_pipe_required',
-    'existing_stickers',
-    // Evidence photos are collected in Site Photos & Annotation.
-    'site_evidence_photo',
-  };
-
-  /// Checklist questions that raise a site-feasibility review flag. The
-  /// vendor marked them Not Needed, but they stay in the form (and required)
-  /// until the business explicitly approves their removal: hiding them would
-  /// make an unassessed site look "No Known Obstruction".
-  static const reviewRetainedChecklist = {
-    'underground_utilities',
-    'pole_excavation_allowed',
-    'structure_accessible',
-    'fixing_surface_available',
-    'ac_or_obstruction',
-    'location_approved_by_shop',
-    'area_free_of_obstruction',
-    'pole_configuration_confirmed',
-    'door_opening_clearance',
-    'moisture_exposure',
-  };
-
-  /// Shown together in a compact "Installation Safety" subsection.
-  static const safetyIds = {
-    'excavation_permission',
-    'underground_utilities',
-    'pole_excavation_allowed',
-  };
-
-  static bool isSafety(String? mediaCode, String id) =>
-      appliesTo(mediaCode) && safetyIds.contains(id);
-
-  static bool appliesTo(String? mediaCode) => mediaCodes.contains(mediaCode);
-
-  static bool siteActive(String? mediaCode, String id) =>
-      !appliesTo(mediaCode) ||
-      retainedSite.contains(id) ||
-      reviewRetainedSite.contains(id);
-
-  static bool checklistActive(String? mediaCode, String id) =>
-      !appliesTo(mediaCode) ||
-      retainedChecklist.contains(id) ||
-      reviewRetainedChecklist.contains(id);
+  static bool isSafety(String? mediaCode, String id) => false;
 }

@@ -1,4 +1,5 @@
 import 'ta_catalog.dart';
+import 'ta_ui.dart';
 
 /// Tamil wording of the PDF report's fixed vocabulary (headings, labels,
 /// header / footer, status). Pure Dart (usable inside the PDF isolate).
@@ -82,6 +83,62 @@ class TamilReport {
     'Illustrative parametric model and schematic drawings from recorded measurements - not fabrication-certified.':
         'பதிவு செய்த அளவுகளிலிருந்து உருவாக்கிய விளக்கப் படங்கள் - தயாரிப்புச் சான்றிதழ் அல்ல.',
     'Page': 'பக்கம்',
+    // Measurement sheet / cover wording.
+    'Address': 'முகவரி',
+    'Media': 'மீடியா',
+    'Sidedness': 'பக்கங்கள்',
+    'Installation': 'பொருத்துதல்',
+    'Single-sided': 'ஒரு பக்கம்',
+    'Double-sided': 'இரு பக்கம்',
+    'Signage Item ID': 'பலகை அடையாளம்',
+    'Pending': 'நிலுவையில்',
+    'None': 'இல்லை',
+    'Review comments': 'மதிப்பாய்வுக் கருத்துகள்',
+    'Current draft (not yet submitted)':
+        'தற்போதைய வரைவு (இன்னும் சமர்ப்பிக்கவில்லை)',
+    'Recorded': 'பதிவு செய்தது',
+    'Site answer': 'தள பதில்',
+    'Not measured (illustrative)': 'அளக்கப்படவில்லை (விளக்கம்)',
+    'Board width': 'பலகை அகலம்',
+    'Board height': 'பலகை உயரம்',
+    'Board depth': 'பலகை ஆழம்',
+    'Mounting height (ground clearance)':
+        'பொருத்தும் உயரம் (தரை இடைவெளி)',
+    'Pole height above ground': 'தரைக்கு மேல் கம்ப உயரம்',
+    'Pole embedment depth': 'கம்பம் புதைக்கும் ஆழம்',
+    'Pole spacing': 'கம்ப இடைவெளி',
+    'Pole count': 'கம்பங்களின் எண்ணிக்கை',
+    'Support pipe count': 'தாங்கு குழாய் எண்ணிக்கை',
+    'Support pipe length': 'தாங்கு குழாய் நீளம்',
+    'Support pipe spacing': 'தாங்கு குழாய் இடைவெளி',
+    'Frame thickness': 'சட்ட தடிமன்',
+    'Material thickness': 'பொருள் தடிமன்',
+    'Standoff offset': 'சுவரிலிருந்து நீட்சி',
+    'Letter projection (front)': 'எழுத்து நீட்சி (முன்)',
+    'Letter projection (rear)': 'எழுத்து நீட்சி (பின்)',
+    'MDF thickness': 'MDF தடிமன்',
+    'GSB panel width': 'GSB பேனல் அகலம்',
+    'GSB panel height': 'GSB பேனல் உயரம்',
+    'GSB box depth': 'GSB பெட்டி ஆழம்',
+    'Opening angle': 'திறக்கும் கோணம்',
+    'Rooftop frame height': 'மேற்கூரை சட்ட உயரம்',
+    'Base width': 'அடித்தள அகலம்',
+    'Base depth': 'அடித்தள ஆழம்',
+    'Overall height': 'மொத்த உயரம்',
+    'Measurements, checklist answers and electrical / obstruction '
+            'details are as recorded on site by recce staff. This report is '
+            'not a structural, electrical or municipal compliance '
+            'certification. Before / Proposed images are visual proposals, '
+            'not as-built photographs.':
+        'அளவீடுகள், சரிபார்ப்புப் பட்டியல் பதில்கள், மின்சார / தடை விவரங்கள் '
+        'ஆகியவை ரெக்கி பணியாளர்களால் தளத்தில் பதிவு செய்யப்பட்டவை. இந்த அறிக்கை '
+        'கட்டமைப்பு, மின்சாரம் அல்லது நகராட்சி இணக்கச் சான்றிதழ் அல்ல. '
+        'முன் / முன்மொழியப்பட்ட படங்கள் காட்சி முன்மொழிவுகளே, '
+        'கட்டி முடிக்கப்பட்ட நிலையின் புகைப்படங்கள் அல்ல.',
+    'Picture limit reached: only the first pictures are included to '
+            'keep the PDF small. All pictures remain in the app.':
+        'பட வரம்பு எட்டப்பட்டது: PDF சிறியதாக இருக்க முதல் படங்கள் '
+        'மட்டுமே சேர்க்கப்பட்டுள்ளன. அனைத்துப் படங்களும் செயலியில் உள்ளன.',
     'Draft - not approved for fabrication.':
         'வரைவு - தயாரிப்புக்கு ஒப்புதல் இல்லை.',
     // Remaining report captions / table headers.
@@ -175,6 +232,8 @@ class TamilReport {
         TaCatalog.media[t] ??
         TaCatalog.installations[t];
     if (direct != null) return direct;
+    final pat = _pattern(t);
+    if (pat != null) return pat;
     final grp = RegExp(
       r'^Media group: (.+) - (.+) \(qty (\d+)\)$',
     ).firstMatch(t);
@@ -253,6 +312,53 @@ class TamilReport {
     if (perspective != null) {
       return 'கோணப் பலகை இடம் வரையப்பட்டது: ${perspective.group(1)}';
     }
+    final gen2 = RegExp(r'^Generated (.+)$').firstMatch(t);
+    if (gen2 != null) return 'உருவாக்கப்பட்டது ${gen2.group(1)}';
+    // Shared UI vocabulary (labels such as "Frame thickness").
+    return TaUi.tr(t);
+  }
+
+  /// Generated fixed forms (counts / unit numbers); the numbers are kept.
+  static String? _pattern(String t) {
+    var m = RegExp(r'^(.+) - (\d+) Units?$').firstMatch(t);
+    if (m != null) {
+      return '${_direct(m.group(1)!) ?? m.group(1)} - ${m.group(2)} பலகை';
+    }
+    m = RegExp(r'^Unit (\d+)$').firstMatch(t);
+    if (m != null) return 'பலகை ${m.group(1)}';
+    m = RegExp(
+      r'^Unit (\d+) of (\d+) [-–] (same size|individual size)$',
+    ).firstMatch(t);
+    if (m != null) {
+      final kind = m.group(3) == 'same size' ? 'ஒரே அளவு' : 'தனி அளவு';
+      return 'பலகை ${m.group(1)} / ${m.group(2)} - $kind';
+    }
+    m = RegExp(r'^(\d+) - (Same size|Different sizes)$').firstMatch(t);
+    if (m != null) return '${m.group(1)} - ${_vocab[m.group(2)!]}';
+    m = RegExp(
+      r'^(\d+)% \((\d+) of (\d+) units with size and complete checklist\)$',
+    ).firstMatch(t);
+    if (m != null) {
+      return '${m.group(1)}% (${m.group(3)} பலகைகளில் ${m.group(2)} '
+          'அளவும் முழுமையான பட்டியலும்)';
+    }
+    m = RegExp(r'^Signage Item ID: (.+)$').firstMatch(t);
+    if (m != null) return 'பலகை அடையாளம்: ${m.group(1)}';
     return null;
+  }
+
+  static String? _direct(String t) =>
+      _vocab[t] ??
+      TaCatalog.questions[t] ??
+      TaCatalog.options[t] ??
+      TaCatalog.media[t] ??
+      TaCatalog.installations[t];
+
+  /// Table / key-value CELL text that is the report's own wording (exact,
+  /// case-sensitive match) - never user text.
+  static bool isPredefined(String value) {
+    final t = value.trim();
+    if (t.isEmpty) return false;
+    return _direct(t) != null || _pattern(t) != null;
   }
 }

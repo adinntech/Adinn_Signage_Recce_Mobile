@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import '../models/installation_poles.dart';
 import '../models/models.dart';
 import 'signage_catalog.dart';
 
@@ -761,14 +762,19 @@ class MeasurementCatalog {
     }
     final poles = n('pole_count');
     if (poles != null && poles >= 1) {
-      final expected = c.installationCode == SignageCatalog.doublePole ? 2 : 1;
+      // Double Pole count follows the automatic width rule.
+      final expected = c.installationCode == SignageCatalog.doublePole
+          ? (wMm != null
+                ? InstallationPoles.totalForWidthFt(wMm / 304.8)
+                : 2)
+          : 1;
       if (poles != expected) {
         issues.add(
           MeasurementIssue(
             MeasureIssueLevel.review,
-            '${poles.toInt()} pole(s) recorded for a '
-            '${expected == 2 ? 'double' : 'single'}-pole installation – '
-            'please confirm',
+            '${poles.toInt()} pole(s) recorded; $expected expected for this '
+            '${c.installationCode == SignageCatalog.doublePole ? 'double' : 'single'}-pole '
+            'width – please confirm',
             fieldId: 'pole_count',
           ),
         );
