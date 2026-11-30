@@ -1,11 +1,10 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 
 import '../../../data/models/models.dart';
 import '../../../state/app_controller.dart';
 import '../../../state/live_link.dart';
-import '../presentation/add_boards_screen.dart';
 import '../data/recce_api.dart';
 import '../data/recce_controllers.dart';
 import '../data/recce_models.dart';
@@ -256,25 +255,6 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink {
   Future<String?> saveDraft() async {
     _debounce?.cancel();
     return _push();
-  }
-
-  @override
-  Future<List<String>> addBoardsFlow(BuildContext context) async {
-    if (_disposed || !ctrl.canEdit) return const [];
-    // What was typed so far goes to the server first, so the new boards are added to the same list.
-    _debounce?.cancel();
-    if (_localPending) {
-      final err = await _push();
-      if (err != null || _disposed || !context.mounted) return const [];
-    }
-    final d = ctrl.detail;
-    if (d != null) ctrl.boards.removeWhere((b) => _isSeed(d, b)); // the blank placeholder is not saved with the new boards
-    final before = ctrl.boards.map((b) => b.key).toSet();
-    final added = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => AddBoardsScreen(ctrl: ctrl)));
-    if (added != true || _disposed) return const [];
-    _hydratedFor = null; // show the boards the server now holds
-    hydrate();
-    return [for (final b in ctrl.boards) if (!before.contains(b.key)) b.key];
   }
 
   /// Copies the local boards into the controller's boards, hands new photos to the upload queue and saves the draft.

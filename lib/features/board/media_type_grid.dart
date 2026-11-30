@@ -38,6 +38,7 @@ class MediaTypeGrid extends StatelessWidget {
           MediaTypeCard(
             media: m,
             selected: selectedCodes != null ? selectedCodes!.contains(m.code) : m.code == selected,
+            multi: selectedCodes != null,
             onTap: enabled ? () => onSelect(m) : null,
           ),
       ],
@@ -46,10 +47,13 @@ class MediaTypeGrid extends StatelessWidget {
 }
 
 class MediaTypeCard extends StatelessWidget {
-  const MediaTypeCard({super.key, required this.media, required this.selected, this.onTap});
+  const MediaTypeCard({super.key, required this.media, required this.selected, this.onTap, this.multi = false});
 
   final MediaType media;
   final bool selected;
+
+  /// Several cards can be ticked: every card shows a checkbox (ticked or empty).
+  final bool multi;
   final VoidCallback? onTap;
 
   @override
@@ -74,7 +78,10 @@ class MediaTypeCard extends StatelessWidget {
                 children: [
                   Icon(media.icon, color: media.color),
                   const Spacer(),
-                  if (selected) const Icon(Icons.check_circle, color: AdinnColors.red, size: 18),
+                  if (multi)
+                    Icon(selected ? Icons.check_box : Icons.check_box_outline_blank, key: Key('check_${media.code}'), color: selected ? AdinnColors.red : AdinnColors.muted, size: 22)
+                  else if (selected)
+                    const Icon(Icons.check_circle, color: AdinnColors.red, size: 18),
                 ],
               ),
               const SizedBox(height: 6),

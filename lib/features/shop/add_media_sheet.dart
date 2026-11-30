@@ -74,12 +74,6 @@ Future<List<Board>> runAddMedia(
 ) async {
   final shop = c.shop(shopId);
   if (shop == null || !c.canEdit(shop)) return const [];
-  // A shop from the server: the multi-select "Add boards" screen (size, quantity, numbering, saved on the server).
-  final link = c.liveLink(shopId);
-  if (link != null) {
-    final ids = await link.addBoardsFlow(context);
-    return [for (final id in ids) ?c.board(shopId, id)];
-  }
   final result = await showAddMediaSheet(
     context,
     existing: existingMediaKeys(shop),
