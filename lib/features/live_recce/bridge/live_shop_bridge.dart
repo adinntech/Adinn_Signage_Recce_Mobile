@@ -1,10 +1,11 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 
 import '../../../data/models/models.dart';
 import '../../../state/app_controller.dart';
 import '../../../state/live_link.dart';
+import '../presentation/add_boards_screen.dart';
 import '../data/recce_api.dart';
 import '../data/recce_controllers.dart';
 import '../data/recce_models.dart';
@@ -104,8 +105,44 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink {
     notifyListeners();
   }
 
+  /// A fresh shop (nothing saved yet) comes with one blank placeholder board from the server. It is not shown: the shop starts with
+  /// "No signage added" and the person adds the real media types.
+  static bool _isSeed(ShopDetail d, BoardItem b) => d.status == 'NOT_STARTED' && b.mediaCode.isEmpty;
+
+  /// The site checklist, electrical survey and per-board answers are kept on this phone only (the server draft does not carry them).
+  /// A fresh read of the shop builds new boards, so what was answered is copied over from the boards shown until now; otherwise every
+  /// save would make the answered questions "pending" again.
+  static void _keepLocalAnswers(Shop? old, List<Board> fresh) {
+    if (old == null) return;
+    for (final b in fresh) {
+      final before = old.boards.where((x) => x.id == b.id).firstOrNull;
+      if (before == null) continue;
+      // Markings drawn on a photo (the board marked on it) stay with the same photo.
+      for (final p in b.photos) {
+        final was = before.photos.where((x) => x.id == p.id).firstOrNull;
+        if (was == null) continue;
+        p.annotations = List.of(was.annotations);
+        p.markup = was.markup;
+        p.unitIds = List.of(was.unitIds);
+      }
+      for (final u in b.units) {
+        final was = before.units.where((x) => x.id == u.id).firstOrNull;
+        if (was == null) continue;
+        u.checklist = Map.of(was.checklist);
+        u.electrical = was.electrical;
+        u.siteAnswers = Map.of(was.siteAnswers);
+        u.measurements = was.measurements;
+        u.installationDetails = was.installationDetails;
+        u.notes = was.notes;
+        u.customInstallation ??= was.customInstallation;
+        u.installationCode ??= was.installationCode;
+      }
+    }
+  }
+
   Shop _shopFrom(ShopDetail d) {
-    final boards = [for (final b in d.mediaItems) _boardFrom(d, b)];
+    final boards = [for (final b in d.mediaItems) if (!_isSeed(d, b)) _boardFrom(d, b)];
+    _keepLocalAnswers(app.shop(siteId), boards);
     final firstFix = boards.expand((b) => b.photos).map((p) => p.geo).whereType<GeoFix>().firstOrNull;
     return Shop(
       id: siteId,
@@ -219,6 +256,25 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink {
   Future<String?> saveDraft() async {
     _debounce?.cancel();
     return _push();
+  }
+
+  @override
+  Future<List<String>> addBoardsFlow(BuildContext context) async {
+    if (_disposed || !ctrl.canEdit) return const [];
+    // What was typed so far goes to the server first, so the new boards are added to the same list.
+    _debounce?.cancel();
+    if (_localPending) {
+      final err = await _push();
+      if (err != null || _disposed || !context.mounted) return const [];
+    }
+    final d = ctrl.detail;
+    if (d != null) ctrl.boards.removeWhere((b) => _isSeed(d, b)); // the blank placeholder is not saved with the new boards
+    final before = ctrl.boards.map((b) => b.key).toSet();
+    final added = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => AddBoardsScreen(ctrl: ctrl)));
+    if (added != true || _disposed) return const [];
+    _hydratedFor = null; // show the boards the server now holds
+    hydrate();
+    return [for (final b in ctrl.boards) if (!before.contains(b.key)) b.key];
   }
 
   /// Copies the local boards into the controller's boards, hands new photos to the upload queue and saves the draft.

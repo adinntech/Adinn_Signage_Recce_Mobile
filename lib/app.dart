@@ -1,3 +1,4 @@
+import 'l10n/l10n.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -63,11 +64,20 @@ class _AdinnRecceAppState extends State<AdinnRecceApp> {
           ChangeNotifierProvider<CatalogController>.value(value: widget.live!.catalog),
         ],
       ],
-      child: MaterialApp(
-        title: 'Adinn Recce',
-        debugShowCheckedModeBanner: false,
-        theme: AppTheme.light(),
-        home: RootGate(live: widget.live != null),
+      // Rebuild the app shell only when the LANGUAGE changes (never on every
+      // data change).
+      child: Selector<AppController, String>(
+        selector: (_, c) => c.locale.languageCode,
+        builder: (context, lang, _) => MaterialApp(
+          title: 'Adinn Recce',
+          debugShowCheckedModeBanner: false,
+          theme: AppTheme.light(),
+          // English by default; the saved preference restores on restart.
+          locale: Locale(lang),
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: RootGate(live: widget.live != null),
+        ),
       ),
     );
   }
@@ -122,7 +132,7 @@ class _OfflineDemoLogin extends StatelessWidget {
               child: TextButton.icon(
                 onPressed: context.read<LiveAuthController>().leaveOfflineDemo,
                 icon: const Icon(Icons.cloud_outlined, size: 18),
-                label: const Text('Online sign in'),
+                label: Text(context.ui('Online sign in')),
               ),
             ),
           ),

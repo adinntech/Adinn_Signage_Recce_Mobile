@@ -1,9 +1,10 @@
+import '../../l10n/l10n.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/theme/app_theme.dart';
-import '../../core/utils/formatters.dart';
 import '../../core/widgets/common_widgets.dart';
+import '../../core/widgets/language_switcher.dart';
 import '../../data/models/models.dart';
 import '../../state/app_controller.dart';
 import '../history/activity_screen.dart';
@@ -58,8 +59,10 @@ class DashboardScreen extends StatelessWidget {
               greeting: _greeting(),
               user: user,
               subtitle: reviewer
-                  ? '${c.pendingReviews.length} recce(s) awaiting your approval'
-                  : '${sum.notStarted + sum.inProgress + sum.rejected} shop(s) need field work',
+                  ? context.reccesAwaitApproval(c.pendingReviews.length)
+                  : context.shopsNeedFieldWork(
+                      sum.notStarted + sum.inProgress + sum.rejected,
+                    ),
             ),
           ),
           SliverPadding(
@@ -69,8 +72,8 @@ class DashboardScreen extends StatelessWidget {
                 child: ListTile(
                   key: const Key('dashboard_search'),
                   leading: const Icon(Icons.search),
-                  title: const Text(
-                    'Search shops, owners, areas, projects',
+                  title: Text(
+                    context.ui('Search shops, owners, areas, projects'),
                     style: TextStyle(color: AdinnColors.muted, fontSize: 14),
                   ),
                   onTap: () => showSearch<void>(
@@ -84,7 +87,7 @@ class DashboardScreen extends StatelessWidget {
           // Only what needs the person's attention, in this order: Needs rework (Awaiting your approval for a reviewer), Continue where
           // you left off (only when something is pending), My tasks, Recent activity. A section with nothing in it is not drawn.
           if (attention.isNotEmpty) ...[
-            _sectionTitle(
+            _sectionTitle(context, 
               reviewer ? 'Awaiting your approval' : 'Needs rework',
               action: 'View all',
               onAction: () => onOpenTab(2),
@@ -92,15 +95,15 @@ class DashboardScreen extends StatelessWidget {
             _list(attention.length.clamp(0, _maxShops), (i) => ShopTile(shop: attention[i], showProject: true, compact: true)),
           ],
           if (drafts.isNotEmpty) ...[
-            _sectionTitle('Continue where you left off', key: const Key('continue_drafts')),
+            _sectionTitle(context, 'Continue where you left off', key: const Key('continue_drafts')),
             _list(drafts.length.clamp(0, _maxShops), (i) => ShopTile(shop: drafts[i], showProject: true, compact: true)),
           ],
           if (!reviewer && tasks.isNotEmpty) ...[
-            _sectionTitle('My tasks', action: tasks.length > _maxTasks ? 'View all' : null, onAction: () => onOpenTab(1)),
+            _sectionTitle(context, 'My tasks', action: tasks.length > _maxTasks ? 'View all' : null, onAction: () => onOpenTab(1)),
             _list(tasks.length.clamp(0, _maxTasks), (i) => _TaskCard(task: tasks[i])),
           ],
           if (recent.isNotEmpty) ...[
-            _sectionTitle('Recent activity', action: 'Timeline', onAction: () => onOpenTab(3)),
+            _sectionTitle(context, 'Recent activity', action: 'Timeline', onAction: () => onOpenTab(3)),
             SliverPadding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
               sliver: SliverToBoxAdapter(
@@ -115,13 +118,13 @@ class DashboardScreen extends StatelessWidget {
             ),
           ],
           if (attention.isEmpty && drafts.isEmpty && (reviewer || tasks.isEmpty) && recent.isEmpty)
-            const SliverToBoxAdapter(
+            SliverToBoxAdapter(
               child: Padding(
-                padding: EdgeInsets.fromLTRB(16, 16, 16, 0),
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
                 child: Card(
                   child: ListTile(
-                    leading: Icon(Icons.check_circle_outline, color: AdinnColors.success),
-                    title: Text('All caught up'),
+                    leading: const Icon(Icons.check_circle_outline, color: AdinnColors.success),
+                    title: Text(context.ui('All caught up')),
                   ),
                 ),
               ),
@@ -136,9 +139,9 @@ class DashboardScreen extends StatelessWidget {
   static const _maxShops = 2;
   static const _maxTasks = 3;
 
-  static Widget _sectionTitle(String text, {Key? key, String? action, VoidCallback? onAction}) => SliverPadding(
+  static Widget _sectionTitle(BuildContext context, String text, {Key? key, String? action, VoidCallback? onAction}) => SliverPadding(
     padding: const EdgeInsets.fromLTRB(16, 16, 16, 6),
-    sliver: SliverToBoxAdapter(child: _SectionTitle(text, key: key, action: action, onAction: onAction)),
+    sliver: SliverToBoxAdapter(child: _SectionTitle(context.ui(text), key: key, action: action == null ? null : context.ui(action), onAction: onAction)),
   );
 
   static Widget _list(int count, Widget Function(int) item) => SliverPadding(
@@ -192,7 +195,7 @@ class _Header extends StatelessWidget {
                         borderRadius: BorderRadius.circular(20),
                       ),
                       child: Text(
-                        user.role.label,
+                        context.ui(user.role.label),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -203,6 +206,8 @@ class _Header extends StatelessWidget {
                       ),
                     ),
                   ),
+                  const SizedBox(width: 6),
+                  const LanguageSwitcher(light: true),
                 ],
               ),
               const SizedBox(height: 22),
@@ -215,7 +220,7 @@ class _Header extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          '$greeting,',
+                          '${context.ui(greeting)},',
                           style: TextStyle(
                             color: Colors.white.withValues(alpha: 0.85),
                           ),
@@ -235,7 +240,7 @@ class _Header extends StatelessWidget {
               ),
               const SizedBox(height: 12),
               Text(
-                '${fmtDate(DateTime.now())} • $subtitle',
+                '${context.fmtDateL(DateTime.now())} • $subtitle',
                 style: TextStyle(color: Colors.white.withValues(alpha: 0.9)),
               ),
             ],
@@ -304,7 +309,7 @@ class _TaskCard extends StatelessWidget {
                 children: [
                   Expanded(
                     child: Text(
-                      task.title,
+                      context.taskTitle(task),
                       style: const TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w700,
@@ -312,7 +317,7 @@ class _TaskCard extends StatelessWidget {
                     ),
                   ),
                   TagChip(
-                    task.priority,
+                    context.priorityLabel(task.priority),
                     color: task.priority == 'High'
                         ? AdinnColors.red
                         : AdinnColors.muted,
@@ -321,14 +326,17 @@ class _TaskCard extends StatelessWidget {
               ),
               const SizedBox(height: 4),
               Text(
-                '${project?.name ?? ''} • ${task.city}',
+                '${project == null ? '' : context.projectName(project.id, project.name)} • ${task.city}',
                 style: const TextStyle(color: AdinnColors.muted, fontSize: 12),
               ),
               const SizedBox(height: 10),
               ProgressBarLabel(
                 value: sum.submittedRatio,
-                label:
-                    '${sum.pending + sum.approved}/${sum.total} shops submitted • ${sum.label}',
+                label: context.shopsSubmittedSummary(
+                  sum.pending + sum.approved,
+                  sum.total,
+                  sum.label,
+                ),
               ),
               const SizedBox(height: 8),
               Row(
@@ -337,8 +345,15 @@ class _TaskCard extends StatelessWidget {
                   const SizedBox(width: 4),
                   Text(
                     daysLeft < 0
-                        ? 'Overdue since ${fmtDate(task.dueDate)}'
-                        : 'Due ${fmtDate(task.dueDate)} ($daysLeft day${daysLeft == 1 ? '' : 's'} left)',
+                        ? context.uf('Overdue since {0}', [
+                            context.fmtDateL(task.dueDate),
+                          ])
+                        : context.uf(
+                            daysLeft == 1
+                                ? 'Due {0} ({1} day left)'
+                                : 'Due {0} ({1} days left)',
+                            [context.fmtDateL(task.dueDate), daysLeft],
+                          ),
                     style: TextStyle(fontSize: 12, color: dueColor),
                   ),
                 ],
