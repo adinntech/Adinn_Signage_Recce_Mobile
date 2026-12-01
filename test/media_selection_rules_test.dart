@@ -98,7 +98,10 @@ void main() {
       final b = _b('NLB', dbl: false, nlb: 'NLB_SINGLE_FRAME');
       expect(
         _std(b).map((c) => c.code),
-        SignageCatalog.media('NLB')!.installations,
+        // Support Pipe is retired for NEW selections only.
+        SignageCatalog.media(
+          'NLB',
+        )!.installations.where((c) => c != SignageCatalog.supportPipe),
       );
     });
 

@@ -183,7 +183,9 @@ void main() {
         SignageCatalog.gsb,
         SignageCatalog.doublePole,
       ).map((q) => q.id);
-      expect(dp, containsAll(['pole_height', 'pole_gap', 'power_available']));
+      expect(dp, containsAll(['existing_board', 'electricity_nearby']));
+      // Pole geometry is automatic; no manual pole questions remain.
+      expect(dp, isNot(contains('pole_height')));
       final wall = SignageCatalog.questionsFor(
         SignageCatalog.wallPainting,
         SignageCatalog.directWall,
@@ -198,10 +200,17 @@ void main() {
         installationCode: SignageCatalog.wallMount,
       );
       completeAnswers(b);
-      b.answers['power_available'] = false;
+      // Electricity "No" completes the question (never a hidden follow-up).
+      b.answers['electricity_nearby'] = false;
+      expect(SignageCatalog.missingAnswers(b), isEmpty);
+      // Removal is asked only when an existing board is present.
+      b.answers['existing_board'] = true;
+      b.answers.remove('remove_existing');
       expect(SignageCatalog.missingAnswers(b).map((q) => q.id), [
-        'power_distance',
+        'remove_existing',
       ]);
+      b.answers['existing_board'] = false;
+      expect(SignageCatalog.missingAnswers(b), isEmpty);
     });
 
     test('catalog keeps the six original media types and adds standees', () {
@@ -345,6 +354,11 @@ void main() {
       c.loginWithPin(DemoAccounts.vendorPin);
       expect(c.canEdit(shop), isTrue);
       expect(c.mySubmissions.where((s) => s.status.isRejected), contains(shop));
+      // Seeded demo boards predate the final question whitelist: answer the
+      // active questions as the vendor would before resubmitting.
+      for (final b in shop.boards) {
+        completeAnswers(b);
+      }
       // Resubmission restarts the approval chain at Business.
       expect(c.submitShop(shop.id).version, 2);
       expect(shop.status, RecceStatus.pendingBusiness);

@@ -8,6 +8,7 @@ import '../../data/catalog/vendor_question_policy.dart';
 import '../../l10n/l10n.dart';
 import '../../data/models/models.dart';
 import '../../state/app_controller.dart';
+import '../notes/voice_notes_section.dart';
 
 /// Picks evidence photos among the media group's photos (ids only; the
 /// image files are never copied).
@@ -381,6 +382,16 @@ class _ChecklistFormState extends State<ChecklistForm>
         last = section;
       }
       out.add(_question(q));
+      if (q.id == 'checklist_remarks') {
+        out.add(const SizedBox(height: 6));
+        out.add(
+          VoiceNotesSection(
+            shopId: widget.shopId,
+            board: _b,
+            editable: widget.editable,
+          ),
+        );
+      }
     }
     return out;
   }

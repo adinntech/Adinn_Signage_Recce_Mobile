@@ -348,6 +348,7 @@ class PhotoReview {
 class ShopPhoto {
   const ShopPhoto({
     required this.id,
+    this.clientId,
     required this.category,
     this.state = 'DRAFT',
     this.mediaKey = '',
@@ -375,6 +376,9 @@ class ShopPhoto {
   });
 
   final String id;
+  /// The id this phone gave the photo when it took it (the upload key). The screens keep using it so an open photo and its
+  /// markings stay the same photo after the upload finishes and the server id replaces the local one.
+  final String? clientId;
   final String category;
   final String state;
   final String mediaKey;
@@ -419,6 +423,7 @@ class ShopPhoto {
 
   factory ShopPhoto.fromJson(Json j) => ShopPhoto(
         id: j['id'].toString(),
+        clientId: (j['clientId'] ?? '').toString().isEmpty ? null : j['clientId'].toString(),
         category: (j['category'] ?? '').toString(),
         state: (j['state'] ?? 'DRAFT').toString(),
         mediaKey: (j['mediaKey'] ?? '').toString(),

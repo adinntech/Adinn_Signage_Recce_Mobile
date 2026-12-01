@@ -101,7 +101,7 @@ class TaUi {
     'Recce Vendor': 'தள ஆய்வு ஒப்பந்ததாரர்',
     'Search shops, owners, areas, projects':
         'கடைகள், உரிமையாளர்கள், பகுதிகள், திட்டங்களைத் தேடுக',
-    'Assigned shops': 'ஒதுக்கப்பட்ட கடைகள்',
+    'Assigned recce shops': 'ஒதுக்கப்பட்ட தள ஆய்வுக் கடைகள்',
     'In progress': 'நடைபெறுகிறது',
     'In Progress': 'நடைபெறுகிறது',
     'Pending approval': 'ஒப்புதல் நிலுவையில்',
@@ -324,6 +324,18 @@ class TaUi {
     'Photos': 'புகைப்படங்கள்',
     'Preview': 'முன்னோட்டம்',
     'Installation Measurements – {0}': 'பொருத்தும் அளவீடுகள் – {0}',
+    'No': 'இல்லை',
+    'Pole length': 'கம்ப நீளம்',
+    'Foundation depth': 'அடித்தள ஆழம்',
+    'Above-ground height': 'தரைக்கு மேல் உயரம்',
+    'Main poles': 'முதன்மை கம்பங்கள்',
+    'Additional poles': 'கூடுதல் கம்பங்கள்',
+    'Total poles': 'மொத்த கம்பங்கள்',
+    'Edge offset (each side)': 'ஓர ஒதுக்கம் (ஒவ்வொரு பக்கமும்)',
+    'Centre-to-centre spacing': 'மைய-மைய இடைவெளி',
+    'Additional support poles required': 'கூடுதல் ஆதரவு கம்பங்கள் தேவையா',
+    'Check board size / mounting: the pole arrangement needs review.':
+        'பலகை அளவு / பொருத்துதலைச் சரிபார்க்கவும்: கம்ப அமைப்பு மதிப்பாய்வு தேவை.',
     '{0} required pending': '{0} கட்டாயப் பதிவுகள் நிலுவையில்',
     'Mixed': 'கலப்பு பொருத்தும் முறைகள்',
     'Add every media type needed at this shop – shop-name board, standees, '
@@ -332,6 +344,17 @@ class TaUi {
         'பெயர் பலகை, ஸ்டாண்டிகள், கண்ணாடி பிராண்டிங்… ஒவ்வொன்றிற்கும் தனி '
         'எண்ணிக்கை இருக்கலாம்.',
     'already added': 'ஏற்கனவே சேர்க்கப்பட்டது',
+    'Automatic installation poles': 'தானியங்கி பொருத்தும் கம்பங்கள்',
+    'Board width: {0} ft': 'பலகை அகலம்: {0} ft',
+    'Total pole length: {0} ft': 'கம்பத்தின் மொத்த நீளம்: {0} ft',
+    'Foundation depth: {0} ft': 'அடித்தள ஆழம்: {0} ft',
+    'Above-ground height: {0} ft': 'தரைக்கு மேலுள்ள உயரம்: {0} ft',
+    'Main poles: {0}': 'பிரதான கம்பங்கள்: {0}',
+    'Additional support poles: {0}': 'கூடுதல் ஆதரவுக் கம்பங்கள்: {0}',
+    'Total poles: {0}': 'மொத்தக் கம்பங்கள்: {0}',
+    'Pole spacing: {0} ft centre-to-centre': 'கம்பங்களுக்கு இடையிலான தூரம்: {0} ft (மையம் முதல் மையம்)',
+    'Additional support poles required: {0}': 'கூடுதல் ஆதரவுக் கம்பங்கள் தேவையா: {0}',
+    'Pole position: Centre': 'கம்ப நிலை: மையம்',
 
     // Media-group photo evidence (new shared-photo rule).
     '1 more valid site photo required':

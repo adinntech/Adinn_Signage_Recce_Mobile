@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as img;
 
+import '../../core/branding/adinn_brand.dart';
 import '../../core/utils/formatters.dart';
 import '../../data/models/models.dart';
 import '../../data/storage/media_storage.dart';
@@ -176,6 +178,16 @@ bool recceComplete(AppController c, Shop s) =>
 bool groupReportReady(AppController c, Shop s, Board b) =>
     recceReportBlockers(c, s, groupIds: {b.id}).isEmpty;
 
+class _Rendered {
+  const _Rendered(this.shop, this.build, this.output, this.now, this.by);
+
+  final Shop shop;
+  final ReportBuild build;
+  final ReportOutput output;
+  final DateTime now;
+  final String by;
+}
+
 /// Generates, stores and reads measurement PDFs. Everything is local: no
 /// upload, no e-mail.
 class ReportService {
@@ -307,9 +319,93 @@ class ReportService {
     }
   }
 
+  static final _logoCache = <bool, ReportImage?>{};
+
+  /// The supplied logo of the report language as an OPAQUE PNG (flattened on
+  /// white, downscaled to 900 px wide: sharp when printed, small in the PDF).
+  /// Aspect ratio is kept exactly. Null when the asset cannot be read.
+  static Future<ReportImage?> reportLogo({required bool tamil}) async {
+    if (_logoCache.containsKey(tamil)) return _logoCache[tamil];
+    ReportImage? out;
+    try {
+      final raw = img.decodePng(await AdinnBrand.bytes(tamil: tamil));
+      if (raw != null) {
+        final src = raw.width > 900 ? img.copyResize(raw, width: 900) : raw;
+        final flat = img.Image(width: src.width, height: src.height)
+          ..clear(img.ColorRgb8(255, 255, 255));
+        img.compositeImage(flat, src);
+        out = ReportImage(
+          Uint8List.fromList(img.encodePng(flat)),
+          flat.width,
+          flat.height,
+        );
+      }
+    } catch (_) {
+      out = null;
+    }
+    return _logoCache[tamil] = out;
+  }
+
   /// Builds the PDF for [shopId], saves it locally and records it with
   /// [AppController.addReport]. The stored snapshot never changes later.
   Future<RecceReport> generate(
+    AppController c,
+    String shopId, {
+    void Function(String message)? onProgress,
+    Set<String>? groupIds,
+    bool requireComplete = false,
+    bool tamil = false,
+  }) async {
+    final r = await _render(
+      c,
+      shopId,
+      onProgress: onProgress,
+      groupIds: groupIds,
+      requireComplete: requireComplete,
+      tamil: tamil,
+    );
+    onProgress?.call('Saving…');
+    final path = await _write(c, r.output.bytes);
+    final shop = r.shop;
+    final report = RecceReport(
+      id: newId('rp'),
+      shopId: shop.id,
+      projectId: shop.projectId,
+      taskId: shop.taskId,
+      version: shop.currentVersion,
+      status: shop.status,
+      isDraft: shop.status != RecceStatus.approved,
+      generatedAt: r.now,
+      generatedByName: r.by,
+      path: path,
+      sizeBytes: r.output.bytes.length,
+      pageCount: r.output.pageCount,
+      snapshot: {
+        ...r.build.data,
+        'images': [for (final i in r.build.images) i.toJson()],
+      },
+    );
+    c.addReport(report);
+    return report;
+  }
+
+  /// The same report in the other language for the preview's ENG / அ
+  /// switch: nothing is stored and no report record is created.
+  Future<Uint8List> renderBytes(
+    AppController c,
+    String shopId, {
+    Set<String>? groupIds,
+    bool requireComplete = false,
+    required bool tamil,
+  }) async => (await _render(
+    c,
+    shopId,
+    groupIds: groupIds,
+    requireComplete: requireComplete,
+    tamil: tamil,
+  )).output.bytes;
+
+  Future<_Rendered> _render(
     AppController c,
     String shopId, {
     void Function(String message)? onProgress,
@@ -348,14 +444,19 @@ class ReportService {
       build.source,
       brand: project?.client ?? '',
     );
-    final pictures = await _loadImages(build, labels, onProgress);
+    final pictures = await runZoned(
+      () => _loadImages(build, labels, onProgress),
+      zoneValues: {#reportTamil: tamil},
+    );
     if (tamil) await _tamilSummaries(build.data, pictures);
     onProgress?.call('Building PDF…');
+    final logo = await reportLogo(tamil: tamil);
     var input = ReportInput(
       data: build.data,
       images: pictures,
       compress: compress,
       tamil: tamil,
+      logo: logo,
     );
     // Tamil report, OR user-entered Tamil / non-Latin text in an English
     // report: both need the shaping pass (the built-in PDF fonts would drop
@@ -374,33 +475,13 @@ class ReportService {
         compress: compress,
         tamil: tamil,
         taImages: ta,
+        logo: logo,
       );
     }
     final output = useIsolate
         ? await compute(buildReportPdf, input)
         : await buildReportPdf(input);
-    onProgress?.call('Saving…');
-    final path = await _write(c, output.bytes);
-    final report = RecceReport(
-      id: newId('rp'),
-      shopId: shop.id,
-      projectId: shop.projectId,
-      taskId: shop.taskId,
-      version: shop.currentVersion,
-      status: shop.status,
-      isDraft: shop.status != RecceStatus.approved,
-      generatedAt: now,
-      generatedByName: by,
-      path: path,
-      sizeBytes: output.bytes.length,
-      pageCount: output.pageCount,
-      snapshot: {
-        ...build.data,
-        'images': [for (final r in build.images) r.toJson()],
-      },
-    );
-    c.addReport(report);
-    return report;
+    return _Rendered(shop, build, output, now, by);
   }
 
   /// Bytes of a saved report; null when the file is gone.

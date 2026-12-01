@@ -21,12 +21,19 @@ List<List<String>> _rows(Object? v) => v is List
       ]
     : <List<String>>[];
 
-pw.Widget _td(String text, {bool bold = false}) => pw.Padding(
+pw.Widget _td(
+  String text, {
+  bool bold = false,
+  PdfColor? bg,
+  bool translate = false,
+  double maxW = 160,
+}) => pw.Padding(
   padding: const pw.EdgeInsets.symmetric(horizontal: 3, vertical: 2),
   child: reportTxt(
     text,
-    maxW: 160,
-    translate: bold,
+    maxW: maxW,
+    translate: bold || translate,
+    bg: bg,
     pw.TextStyle(
       fontSize: 7,
       fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal,
@@ -45,6 +52,8 @@ pw.Page reportSheetPage({
   required Map<String, dynamic> item,
   required Map<String, ReportImage> images,
   required pw.ThemeData theme,
+  pw.MemoryImage? logo,
+  double logoAspect = 1,
 }) {
   final header = _map(data['header']);
   final model = _map(item['model']);
@@ -146,14 +155,24 @@ pw.Page reportSheetPage({
                                 color: _redLight,
                               ),
                               children: [
-                                _td('Dimension', bold: true),
-                                _td('Value', bold: true),
-                                _td('Source', bold: true),
+                                _td('Dimension', bold: true, bg: _redLight, maxW: 78),
+                                _td('Value', bold: true, bg: _redLight, maxW: 50),
+                                _td('Source', bold: true, bg: _redLight, maxW: 60),
                               ],
                             ),
                             for (final r in rows.take(14))
                               pw.TableRow(
-                                children: [for (final c in r) _td(c)],
+                                // Dimension name + source are the report's
+                                // own wording; the value column is data.
+                                children: [
+                                  for (var j = 0; j < r.length; j++)
+                                    // Tamil wording wraps inside its column.
+                                    _td(
+                                      r[j],
+                                      translate: j != 1,
+                                      maxW: const [78.0, 50.0, 60.0][j.clamp(0, 2)],
+                                    ),
+                                ],
                               ),
                           ],
                         ),
@@ -173,13 +192,21 @@ pw.Page reportSheetPage({
             child: pw.Column(
               crossAxisAlignment: pw.CrossAxisAlignment.start,
               children: [
-                pw.Text('ADINN SIGNAGE',
-                  style: pw.TextStyle(
-                    fontSize: 13,
-                    fontWeight: pw.FontWeight.bold,
-                    color: _red,
+                if (logo != null)
+                  // Supplied logo, aspect ratio preserved inside the strip.
+                  pw.SizedBox(
+                    width: 134,
+                    height: 134 / logoAspect,
+                    child: pw.Image(logo, fit: pw.BoxFit.contain),
+                  )
+                else
+                  pw.Text('ADINN SIGNAGE',
+                    style: pw.TextStyle(
+                      fontSize: 13,
+                      fontWeight: pw.FontWeight.bold,
+                      color: _red,
+                    ),
                   ),
-                ),
                 pw.Divider(color: _red),
                 for (final (k, v) in [
                   ('Shop', header['shopName']),
@@ -209,6 +236,13 @@ pw.Page reportSheetPage({
                           const pw.TextStyle(fontSize: 8, color: _ink),
                           maxW: 150,
                           maxLines: 3,
+                          // Only the report's own wording (e.g. Single-sided,
+                          // Wall Mount); shop / project text stays as entered.
+                          translate:
+                              k == 'Sidedness' ||
+                              k == 'Media' ||
+                              k == 'Quantity' ||
+                              k == 'Installation',
                         ),
                       ],
                     ),
@@ -221,6 +255,7 @@ pw.Page reportSheetPage({
                     bannerText,
                     maxW: 140,
                     translate: true,
+                    bg: draft ? _redLight : _greenLight,
                     pw.TextStyle(
                       fontSize: 7.5,
                       fontWeight: pw.FontWeight.bold,
@@ -237,16 +272,16 @@ pw.Page reportSheetPage({
                   translate: true,
                 ),
                 pw.SizedBox(height: 4),
-                pw.Text(
-                  pdfSafe('Generated ${header['generatedAt']}'),
-                  style: const pw.TextStyle(fontSize: 6.5, color: _muted),
+                reportTxt(
+                  'Generated ${header['generatedAt']}',
+                  const pw.TextStyle(fontSize: 6.5, color: _muted),
+                  maxW: 150,
+                  translate: true,
                 ),
-                pw.Text(
-                  reportPageLabel(ctx.pageNumber, ctx.pagesCount),
-                  style: pw.TextStyle(
-                    fontSize: 8,
-                    fontWeight: pw.FontWeight.bold,
-                  ),
+                reportPageWidget(
+                  ctx.pageNumber,
+                  ctx.pagesCount,
+                  pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold),
                 ),
               ],
             ),

@@ -56,7 +56,10 @@ class DeviceVoiceCapture implements VoiceCapture {
   @override
   Future<void> start() async {
     _rec ??= AudioRecorder();
-    await _rec!.start(const RecordConfig(encoder: AudioEncoder.aacLc), path: _path!);
+    await _rec!.start(
+      const RecordConfig(encoder: AudioEncoder.aacLc),
+      path: _path!,
+    );
     _startedAt = DateTime.now();
   }
 
@@ -105,12 +108,17 @@ Future<CustomSpec?> showOtherSpecDialog(
   return showDialog<CustomSpec>(
     context: context,
     barrierDismissible: false,
-    builder: (_) => _OtherSpecDialog(title: title, hint: hint, initial: initial),
+    builder: (_) =>
+        _OtherSpecDialog(title: title, hint: hint, initial: initial),
   );
 }
 
 class _OtherSpecDialog extends StatefulWidget {
-  const _OtherSpecDialog({required this.title, required this.hint, this.initial});
+  const _OtherSpecDialog({
+    required this.title,
+    required this.hint,
+    this.initial,
+  });
 
   final String title;
   final String hint;
@@ -251,7 +259,10 @@ class _OtherSpecDialogState extends State<_OtherSpecDialog> {
                 child: Text(
                   _error!,
                   key: const Key('other_error'),
-                  style: const TextStyle(color: AdinnColors.red, fontSize: 12.5),
+                  style: const TextStyle(
+                    color: AdinnColors.red,
+                    fontSize: 12.5,
+                  ),
                 ),
               ),
           ],

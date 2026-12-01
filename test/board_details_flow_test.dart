@@ -55,28 +55,22 @@ void main() {
     final c = await _controller();
     final b = c.addBoard('s_lakshmi');
     await tester.pumpWidget(
-      _host(
-        c,
-        BoardEditorScreen(shopId: 's_lakshmi', boardId: b.id),
-      ),
+      _host(c, BoardEditorScreen(shopId: 's_lakshmi', boardId: b.id)),
     );
     await tester.pumpAndSettle();
 
     final stepper = tester.widget<Stepper>(find.byType(Stepper));
     expect(stepper.currentStep, BoardEditorScreen.mediaTypeStep);
     expect(find.byKey(const Key('media_MDF')), findsOneWidget);
-    expect(
-      stepper.steps.map((s) => (s.title as Text).data).toList(),
-      const [
-        'Media Type',
-        'Board Details',
-        'Installation Type',
-        'Site Questions',
-        'Site Photos & Annotation',
-        'Voice & Text Notes',
-        '2D Drawing & 3D Preview',
-      ],
-    );
+    expect(stepper.steps.map((s) => (s.title as Text).data).toList(), const [
+      'Media Type',
+      'Board Details',
+      'Installation Type',
+      'Site Questions',
+      'Site Photos & Annotation',
+      'Voice & Text Notes',
+      '2D Drawing & 3D Preview',
+    ]);
 
     await _tap(tester, find.byKey(const Key('step_next_0')));
     expect(
@@ -111,7 +105,9 @@ void main() {
     expect(find.byKey(const Key('board_name')), findsOneWidget);
   });
 
-  testWidgets('quantity, size modes and total area stay in sync', (tester) async {
+  testWidgets('quantity, size modes and total area stay in sync', (
+    tester,
+  ) async {
     _phone(tester);
     final c = await _controller();
     final b = c.addBoard('s_lakshmi');
@@ -244,17 +240,24 @@ void main() {
 
     // Connected four-part unit control (not four separate buttons).
     expect(find.byKey(const Key('measurement_unit_selector')), findsOneWidget);
-    expect(tester.widget<SegmentedButton<MeasureUnit>>(
-      find.byKey(const Key('measurement_unit_selector')),
-    ).segments, hasLength(4));
+    expect(
+      tester
+          .widget<SegmentedButton<MeasureUnit>>(
+            find.byKey(const Key('measurement_unit_selector')),
+          )
+          .segments,
+      hasLength(4),
+    );
     expect(find.byKey(const Key('unit_ft')), findsOneWidget);
     expect(find.byKey(const Key('unit_mm')), findsOneWidget);
     expect(find.text('Board Name'), findsOneWidget);
     expect(find.text('Number of Boards'), findsOneWidget);
     expect(find.text('Width *'), findsOneWidget);
     expect(find.text('Height *'), findsOneWidget);
-    expect(find.text('Unit details — placement, installation, notes'),
-        findsNothing);
+    expect(
+      find.text('Unit details — placement, installation, notes'),
+      findsNothing,
+    );
     // No duplicate red heading inside the expanded form.
     expect(find.byKey(const Key('board_details_content')), findsOneWidget);
   });
@@ -270,11 +273,7 @@ void main() {
       await tester.pumpWidget(
         _host(
           c,
-          BoardEditorScreen(
-            shopId: 's_lakshmi',
-            boardId: b.id,
-            initialStep: 2,
-          ),
+          BoardEditorScreen(shopId: 's_lakshmi', boardId: b.id, initialStep: 2),
         ),
       );
       await tester.pumpAndSettle();

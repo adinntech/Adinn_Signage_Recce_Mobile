@@ -297,7 +297,14 @@ void main() {
             expect(cl.toSet(), hasLength(cl.length), reason: 'dup checklist');
             // Only policy-approved ids reach the vendor.
             for (final id in site) {
-              expect(VendorQuestionPolicy.siteActive(b.mediaCode, id), isTrue);
+              expect(
+                VendorQuestionPolicy.siteActive(
+                  b.mediaCode,
+                  id,
+                  installationCode: inst,
+                ),
+                isTrue,
+              );
             }
             // No question twice across the two lists.
             expect(
@@ -336,15 +343,14 @@ void main() {
       );
     });
 
-    test('power_distance depends on power_available = No (GSB)', () {
+    test('power_available / power_distance are no longer asked (GSB)', () {
       final b = make(_o('GSB_SINGLE'), 'shop_fascia');
-      final q = SignageCatalog.questionsForUnit(
+      final ids = SignageCatalog.questionsForUnit(
         b,
         b.units.first,
-      ).firstWhere((e) => e.id == 'power_distance');
-      expect(q.showIfId, 'power_available');
-      expect(q.showIfValue, false);
-      expect(q.unit, 'ft');
+      ).map((q) => q.id);
+      expect(ids, isNot(contains('power_available')));
+      expect(ids, isNot(contains('power_distance')));
     });
 
     test(
@@ -357,7 +363,7 @@ void main() {
           'rooftop',
         ]) {
           expect(
-            clIds(make(_o('GSB_SINGLE'), inst)),
+            siteIds(make(_o('GSB_SINGLE'), inst)),
             contains('electricity_nearby'),
             reason: inst,
           );
@@ -366,13 +372,18 @@ void main() {
           clIds(make(_o('OWV'), 'glass_pasting')),
           contains('existing_stickers'),
         );
+        // Existing stickers is specific to One-Way Vision glass pasting.
         expect(
           clIds(make(_o('PLAIN_VINYL'), 'direct_wall')),
-          contains('existing_stickers'),
+          isNot(contains('existing_stickers')),
         );
         expect(
           clIds(make(_o('GSB_SINGLE'), 'shop_fascia')),
-          containsAll(['visible_wires', 'checklist_remarks']),
+          contains('checklist_remarks'),
+        );
+        expect(
+          clIds(make(_o('GSB_SINGLE'), 'shop_fascia')),
+          isNot(contains('visible_wires')),
         );
       },
     );
@@ -380,37 +391,41 @@ void main() {
     test(
       'installation-specific retained questions stay with their installation',
       () {
-        expect(
-          siteIds(make(_o('GSB_SINGLE'), 'shop_fascia')),
-          containsAll(['shutter_height', 'fascia_material']),
-        );
-        expect(
-          siteIds(make(_o('GSB_SINGLE'), 'rooftop')),
-          contains('terrace_access'),
-        );
-        expect(
-          siteIds(make(_o('GSB_SINGLE'), 'support_pipe')),
-          containsAll(['pipe_count', 'pipe_length']),
-        );
+        const removed = [
+          'shutter_height',
+          'fascia_material',
+          'terrace_access',
+          'pipe_count',
+          'pipe_length',
+          'panel_count',
+          'power_available',
+          'power_distance',
+          'visible_wires',
+        ];
+        for (final (m, i) in [
+          ('GSB_SINGLE', 'shop_fascia'),
+          ('GSB_SINGLE', 'rooftop'),
+          ('GSB_SINGLE', 'double_pole'),
+          ('OWV', 'glass_pasting'),
+          ('NLB_SINGLE_FRAME', 'shop_fascia'),
+        ]) {
+          final b = make(_o(m), i);
+          for (final id in removed) {
+            expect(siteIds(b), isNot(contains(id)), reason: '$m/$i/$id');
+            expect(clIds(b), isNot(contains(id)), reason: '$m/$i/$id');
+          }
+        }
         expect(
           siteIds(make(_o('FOAM_VINYL'), 'wall_mount')),
           contains('wall_type'),
         );
         expect(
-          siteIds(make(_o('OWV'), 'glass_pasting')),
-          contains('panel_count'),
+          siteIds(make(_o('ACRYLIC'), 'wall_mount')),
+          contains('wall_type'),
         );
         expect(
           siteIds(make(_o('GSB_SINGLE'), 'wall_mount')),
-          isNot(contains('shutter_height')),
-        );
-        expect(
-          siteIds(make(_o('GSB_SINGLE'), 'double_pole')),
-          isNot(contains('terrace_access')),
-        );
-        expect(
-          clIds(make(_o('NLB_SINGLE_FRAME'), 'shop_fascia')),
-          contains('support_pipe_required'),
+          isNot(contains('wall_type')),
         );
       },
     );
@@ -501,33 +516,15 @@ void main() {
         b,
         u,
       ).map((q) => q.id);
-      expect(
-        meas,
-        containsAll(['pole_height', 'pole_gap', 'foundation_depth']),
-      );
-      expect(
-        SignageCatalog.missingAnswersFor(b, u).map((q) => q.id),
-        isNot(contains('pole_height')),
-      );
-      expect(
-        SignageCatalog.missingMeasurementsFor(b, u).map((q) => q.id),
-        contains('pole_height'),
-      );
-      // Rooftop / projecting have their own fields; wall mount only mount_height.
-      b.installationCode = 'rooftop';
-      expect(
-        SignageCatalog.measurementQuestionsFor(b, u).map((q) => q.id),
-        containsAll(['building_floors', 'structure_height']),
-      );
-      b.installationCode = 'flange_bracket';
-      expect(
-        SignageCatalog.measurementQuestionsFor(b, u).map((q) => q.id),
-        containsAll(['mount_height', 'projection']),
-      );
+      // Pole geometry is derived automatically; no manual pole questions.
+      for (final id in ['pole_height', 'pole_gap', 'foundation_depth']) {
+        expect(meas, isNot(contains(id)));
+      }
+      expect(SignageCatalog.missingMeasurementsFor(b, u), isEmpty);
     });
 
     test(
-      'pending measurements are a visible, actionable board issue',
+      'pole geometry is automatic: no pending manual measurement issue',
       () async {
         final c = await _vendor();
         final b =
@@ -538,25 +535,13 @@ void main() {
               ..height = 3
               ..installationCode = 'double_pole';
         expect(
-          c
-              .boardIssues(b)
-              .any(
-                (i) =>
-                    i.startsWith('Complete') &&
-                    i.contains('installation detail'),
-              ),
-          isTrue,
-        );
-        final u = b.units.first;
-        for (final q in SignageCatalog.missingMeasurementsFor(b, u)) {
-          c.setUnitAnswer(_shop, b, u, q.id, 5.0);
-        }
-        expect(
           c.boardIssues(b).any((i) => i.contains('installation detail')),
           isFalse,
         );
-        // Same value feeds the existing canonical measurement mirror.
-        expect(u.measurements.mm('bottom_height'), isNotNull);
+        expect(
+          SignageCatalog.missingMeasurementsFor(b, b.units.first),
+          isEmpty,
+        );
       },
     );
 
@@ -589,7 +574,12 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.text('Installation Measurements'), findsOneWidget);
-        expect(find.byKey(const Key('q_pole_height')), findsOneWidget);
+        expect(find.text('Total poles'), findsOneWidget);
+        expect(find.byKey(const Key('q_pole_height')), findsNothing);
+        expect(
+          find.byKey(Key('pole_summary_${b.units.first.id}')),
+          findsOneWidget,
+        );
         expect(find.byKey(const Key('gst_field')), findsOneWidget);
         // Placement location / per-board notes are no longer part of Site
         // Questions (their stored values are untouched).
@@ -678,7 +668,8 @@ void main() {
           labels,
           contains('Is there an existing board at this location?'),
         );
-        expect(labels, contains('Shutter top height from ground'));
+        expect(labels, contains('Is electricity available nearby?'));
+        expect(labels, isNot(contains('Shutter top height from ground')));
         expect(
           labels,
           isNot(contains('Shop owner permission obtained?')),

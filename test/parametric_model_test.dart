@@ -382,14 +382,20 @@ void main() {
       final s = _spec(
         SignageCatalog.gsb,
         inst: SignageCatalog.doublePole,
-        mm: {'pole_spacing': 1500},
+        mm: {'pole_spacing': 1500}, // obsolete: never overrides automatic
       );
       final two = _build(s);
       final shafts = _poleShafts(two);
       expect(shafts, hasLength(2));
       double cx(({Vec3 min, Vec3 max}) b) => (b.min.x + b.max.x) / 2;
-      expect((cx(shafts[1]) - cx(shafts[0])).abs(), closeTo(1500 / _ft, 1e-6));
-      expect(two.dimension('pole_spacing')!.valueMm, closeTo(1500, 1e-6));
+      // Automatic spacing = (width - 1.0) / (poles - 1) for the spec width.
+      final autoMm = s[SpecField.poleSpacing];
+      expect(autoMm, isNot(closeTo(1500, 1)));
+      expect(
+        (cx(shafts[1]) - cx(shafts[0])).abs(),
+        closeTo(autoMm / _ft, 1e-6),
+      );
+      expect(two.dimension('pole_spacing')!.valueMm, closeTo(autoMm, 1e-6));
       expect(two.dimension('pole_spacing')!.field, SpecField.poleSpacing);
 
       // Changing the pole spacing moves the poles only.
@@ -736,11 +742,12 @@ void main() {
       // Editable fields come from the spec.
       expect(
         plain.component('poles')!.editable,
-        containsAll([
-          SpecField.poleSpacing,
-          SpecField.poleHeight,
-          SpecField.poleEmbedment,
-        ]),
+        containsAll([SpecField.poleHeight, SpecField.poleEmbedment]),
+      );
+      // Count / spacing are derived by the automatic pole rule.
+      expect(
+        plain.component('poles')!.editable,
+        isNot(contains(SpecField.poleSpacing)),
       );
       expect(
         plain.component('display_panel')!.editable,
@@ -889,7 +896,8 @@ void main() {
       final spec = ParametricModelBuilder.specFromGeometry(g);
       expect(spec.widthMm, closeTo(10 * _ft, 1e-6));
       expect(spec.mountingHeightMm, closeTo(12 * _ft, 1e-6));
-      expect(spec[SpecField.poleSpacing], closeTo(6 * _ft, 1e-6));
+      // 10 ft Double Pole: automatic (10 - 1) / 2 = 4.5 ft (pole_gap ignored).
+      expect(spec[SpecField.poleSpacing], closeTo(4.5 * _ft, 1e-6));
       expect(spec.isDoubleSided, isTrue);
       final board = SignageSceneBuilder.buildModel(g).solids
           .where((s) => s.name == 'board')

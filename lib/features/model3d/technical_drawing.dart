@@ -89,12 +89,62 @@ class TechnicalDrawingPainter extends CustomPainter {
     required this.view,
     this.showDimensions = true,
     this.title,
+    this.tamil = false,
   });
 
   final SignageModelSpec spec;
   final DrawingView view;
   final bool showDimensions;
   final String? title;
+
+  /// Tamil wording for the predefined labels (values / units unchanged).
+  final bool tamil;
+
+  static const _taExact = <String, String>{
+    'Front Elevation': 'முன் தோற்றம்',
+    'Side Elevation': 'பக்கத் தோற்றம்',
+    'Top View': 'மேல் தோற்றம்',
+    'Installation Schematic': 'நிறுவல் வரைபடம்',
+    'Illustrative schematic – not a structural / fabrication drawing':
+        'விளக்கப் படம் – கட்டமைப்பு / தயாரிப்பு வரைபடம் அல்ல',
+    'Ground level': 'தரை மட்டம்',
+    'Wall / fascia': 'சுவர் / முகப்பு',
+    'Glass': 'கண்ணாடி',
+    'Wall': 'சுவர்',
+    'Building (roof level)': 'கட்டடம் (மேற்கூரை மட்டம்)',
+  };
+
+  // Longest first ("Pipe spacing" before "Pipe").
+  static const _taPrefix = <String, String>{
+    'Pole spacing': 'கம்ப இடைவெளி',
+    'Pipe spacing': 'குழாய் இடைவெளி',
+    'Embedment': 'புதைவு ஆழம்',
+    'Clearance': 'இடைவெளி',
+    'Footprint': 'தடம்',
+    'Standoff': 'நீட்சி',
+    'Overall': 'மொத்தம்',
+    'Letters': 'எழுத்துகள்',
+    'Opening': 'திறப்பு கோணம்',
+    'Frame': 'சட்டம்',
+    'Base': 'அடித்தளம்',
+    'Pipe': 'குழாய்',
+    'W': 'அ',
+    'H': 'உ',
+    'D': 'ஆ',
+  };
+
+  /// Predefined wording only; anything else (numbers, user text) unchanged.
+  String _t(String s) {
+    if (!tamil) return s;
+    final exact = _taExact[s];
+    if (exact != null) return exact;
+    for (final e in _taPrefix.entries) {
+      if (s.startsWith('${e.key} ')) {
+        return '${e.value} ${s.substring(e.key.length + 1)}';
+      }
+    }
+    return s;
+  }
 
   static const _ink = Color(0xFF1D1D1F);
   static const _red = Color(0xFFD71920);
@@ -108,7 +158,14 @@ class TechnicalDrawingPainter extends CustomPainter {
     canvas.drawRect(Offset.zero & size, Paint()..color = Colors.white);
     if (size.width < 40 || size.height < 40) return;
     final header = 22.0;
-    _text(canvas, title ?? view.label, Offset(10, 6), 13, _ink, bold: true);
+    _text(
+      canvas,
+      title ?? view.label,
+      Offset(10, 6),
+      13,
+      _ink,
+      bold: true,
+    );
     _text(
       canvas,
       'Illustrative schematic – not a structural / fabrication drawing',
@@ -748,11 +805,12 @@ class TechnicalDrawingPainter extends CustomPainter {
   void _pill(Canvas c, String text, Offset centre, {int shift = 0}) {
     final tp = TextPainter(
       text: TextSpan(
-        text: text,
+        text: _t(text),
         style: const TextStyle(
           fontSize: 9.5,
           color: _red,
           fontWeight: FontWeight.w700,
+          fontFamilyFallback: ['NotoSansTamil'],
         ),
       ),
       textDirection: TextDirection.ltr,
@@ -774,11 +832,12 @@ class TechnicalDrawingPainter extends CustomPainter {
   }) {
     final tp = TextPainter(
       text: TextSpan(
-        text: text,
+        text: _t(text),
         style: TextStyle(
           fontSize: size,
           color: color,
           fontWeight: bold ? FontWeight.w800 : FontWeight.w500,
+          fontFamilyFallback: const ['NotoSansTamil'],
         ),
       ),
       textDirection: TextDirection.ltr,
@@ -792,7 +851,8 @@ class TechnicalDrawingPainter extends CustomPainter {
   bool shouldRepaint(covariant TechnicalDrawingPainter old) =>
       old.spec != spec ||
       old.view != view ||
-      old.showDimensions != showDimensions;
+      old.showDimensions != showDimensions ||
+      old.tamil != tamil;
 }
 
 /// Renders a drawing view to PNG bytes (used by the PDF report).

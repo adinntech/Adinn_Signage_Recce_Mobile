@@ -125,6 +125,14 @@ class _RecceReportCardState extends State<RecceReportCard> {
               bytes: bytes,
               title: 'Recce report',
               fileName: name,
+              initialTamil: c.isTamil,
+              rebuild: (ta) => _service.renderBytes(
+                c,
+                widget.shopId,
+                groupIds: ids,
+                requireComplete: true,
+                tamil: ta,
+              ),
             ),
           ),
         );

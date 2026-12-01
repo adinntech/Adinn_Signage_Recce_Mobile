@@ -87,9 +87,12 @@ flutter:
         - asset: assets/fonts/NotoSansTamil-Bold.ttf
           weight: 700
 
-  # The original Adinn logo (copied from the website) and its "A" mark.
+  # assets/images: the original Adinn logo (from the website) and its "A" mark (app UI).
+  # assets/branding: English / Tamil logos used by PDF reports and the 2D drawing.
   assets:
     - assets/images/
+    - assets/branding/adinn_logo_en.png
+    - assets/branding/adinn_logo_ta.png
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images

@@ -25,15 +25,18 @@ Future<(AppController, Board)> _done() async {
   c.loginWithPin(DemoAccounts.vendorPin);
   final s = c.shop(_shop)!..boards.clear();
   c.setShopLocation(s, gpsAt(10.8627, 78.6897));
-  final b = c.addMediaGroups(_shop, [
-    MediaGroupPlan(
-      SignageCatalog.mediaOptions.firstWhere((o) => o.key == 'GSB_SINGLE'),
-      1,
-    ),
-  ]).single
-    ..width = 3
-    ..height = 2
-    ..installationCode = 'wall_mount';
+  final b =
+      c.addMediaGroups(_shop, [
+          MediaGroupPlan(
+            SignageCatalog.mediaOptions.firstWhere(
+              (o) => o.key == 'GSB_SINGLE',
+            ),
+            1,
+          ),
+        ]).single
+        ..width = 3
+        ..height = 2
+        ..installationCode = 'wall_mount';
   completeAnswers(b);
   // Two distinct photos + a genuine signage marking of this board.
   addValidEvidence(c, _shop, b);
@@ -171,8 +174,10 @@ void main() {
   test('a real installation constraint stays in the report data', () async {
     final (c, b) = await _done();
     final files = <String, Uint8List>{};
-    final r = await _svc(files, isolate: false)
-        .generate(c, _shop, requireComplete: true);
+    final r = await _svc(
+      files,
+      isolate: false,
+    ).generate(c, _shop, requireComplete: true);
     expect(r.isDraft, isTrue, reason: 'never marked approved');
     expect(c.shop(_shop)!.status, isNot(RecceStatus.approved));
     expect(b.units, isNotEmpty);

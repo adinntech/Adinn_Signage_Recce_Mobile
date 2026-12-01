@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/branding/adinn_brand.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/common_widgets.dart';
@@ -17,6 +18,7 @@ import '../../l10n/l10n.dart';
 import '../../state/app_controller.dart';
 import '../preview3d/preview_3d_screen.dart';
 import 'drawing_2d_painter.dart';
+import 'drawing_labels.dart';
 import 'signage_geometry.dart';
 import '../../core/widgets/adinn_app_bar.dart';
 
@@ -46,6 +48,28 @@ class _Drawing2DScreenState extends State<Drawing2DScreen> {
   bool _fitScheduled = false;
   bool _saving = false;
   bool _useDefaults = false;
+
+  /// Supplied logo of the language currently shown (never mixed).
+  ui.Image? _logo;
+  bool? _logoTamil;
+
+  /// Loads the logo for [tamil]; the sheet repaints when it arrives. Zoom,
+  /// pan and board data are untouched.
+  Future<void> _ensureLogo(bool tamil) async {
+    if (_logoTamil == tamil && _logo != null) return;
+    _logoTamil = tamil;
+    _logo = null;
+    final img = await AdinnBrand.image(tamil: tamil);
+    if (!mounted || _logoTamil != tamil) return;
+    setState(() => _logo = img);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final ta = context.isTamil;
+    if (_logoTamil != ta) _ensureLogo(ta);
+  }
 
   @override
   void dispose() {
@@ -77,6 +101,10 @@ class _Drawing2DScreenState extends State<Drawing2DScreen> {
   }
 
   DrawingInfo _info(AppController c, Shop shop, Board board) {
+    final geo = SignageGeometry.fromBoard(
+      board,
+      unit: board.unitById(widget.unitId),
+    );
     final unit = board.unitById(widget.unitId) ??
         SignageCatalog.firstUnit(board);
     final questions = unit == null
@@ -90,13 +118,15 @@ class _Drawing2DScreenState extends State<Drawing2DScreen> {
     final siteRemarks = unit?.checklist['checklist_remarks']?.value;
     final notes = <String>[
       if (gps != null) 'GPS ${gps.coordinates} (±${gps.accuracyM.round()} m)',
-      if (shop.gstNumber.isNotEmpty) 'GST No. ${shop.gstNumber}',
+      if (shop.gstNumber.isNotEmpty)
+        '${context.isTamil ? 'GST எண்' : 'GST No.'} ${shop.gstNumber}',
       for (final q in questions)
         if (q.isVisible(answers) && q.isAnswered(answers))
           '${context.tq(q.label)} ${_answer(q, answers[q.id])}',
       if (siteRemarks is String && siteRemarks.trim().isNotEmpty)
-        'Additional site remarks: ${siteRemarks.trim()}',
-      if (board.textNote.trim().isNotEmpty) 'Remark: ${board.textNote.trim()}',
+        '${context.isTamil ? 'கூடுதல் தள குறிப்புகள்:' : 'Additional site remarks:'} ${siteRemarks.trim()}',
+      if (board.textNote.trim().isNotEmpty)
+        '${context.isTamil ? 'குறிப்பு:' : 'Remark:'} ${board.textNote.trim()}',
     ];
     return DrawingInfo(
       projectName: c.project(shop.projectId)?.name ?? '',
@@ -105,7 +135,15 @@ class _Drawing2DScreenState extends State<Drawing2DScreen> {
       boardName: board.name,
       drawnBy: c.currentUser?.name ?? '—',
       date: fmtDate(DateTime.now()),
-      statusLabel: shop.status.label,
+      statusLabel: context.isTamil
+          ? context.statusLabel(shop.status)
+          : shop.status.label,
+      mediaText: context.isTamil
+          ? '${context.tq(geo.media.shortName)} – ${context.tq(geo.media.name)}'
+          : null,
+      installationText: context.isTamil
+          ? context.tq(geo.installation.name)
+          : null,
       notes: notes,
       summaryTitle: context.isTamil
           ? context.t.siteDetailsSummary
@@ -137,6 +175,9 @@ class _Drawing2DScreenState extends State<Drawing2DScreen> {
     }
     setState(() => _saving = true);
     try {
+      // The saved PNG must match the visible sheet (same language + logo).
+      await _ensureLogo(context.isTamil);
+      await WidgetsBinding.instance.endOfFrame;
       final boundary =
           _boundaryKey.currentContext?.findRenderObject()
               as RenderRepaintBoundary?;
@@ -298,6 +339,10 @@ class _Drawing2DScreenState extends State<Drawing2DScreen> {
                                 geo: geo,
                                 info: _info(c, shop, board),
                                 brand: c.project(shop.projectId)?.name ?? '',
+                                labels: DrawingLabels(tamil: context.isTamil),
+                                logo: _logoTamil == context.isTamil
+                                    ? _logo
+                                    : null,
                               ),
                             ),
                           ),
@@ -353,9 +398,9 @@ class _Drawing2DScreenState extends State<Drawing2DScreen> {
                   child: SafeArea(
                     top: false,
                     child: Text(
-                      '${geo.media.shortName} · ${geo.installation.name} · '
+                      '${context.tq(geo.media.shortName)} · ${context.tq(geo.installation.name)} · '
                       '${fmtSize(geo.unit.fromFeet(geo.widthFt), geo.unit.fromFeet(geo.heightFt), geo.unit)} · '
-                      'Pinch to zoom, drag to pan',
+                      '${context.ui('Pinch to zoom, drag to pan')}',
                       maxLines: 2,
                       style: const TextStyle(
                         fontSize: 12,

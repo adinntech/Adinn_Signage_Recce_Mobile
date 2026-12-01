@@ -195,20 +195,15 @@ void main() {
           SpecField.mountingHeight: 10 * 304.8,
         });
         expect(u.measurements.mm('pole_spacing'), closeTo(1828.8, 1e-9));
-        expect(b.answers['pole_gap'], closeTo(6, 1e-9));
-        expect(b.answers['pole_height'], closeTo(10, 1e-9));
         final g = SignageGeometry.fromBoard(b);
-        expect(g.poleGapFt, closeTo(6, 1e-9));
+        // Pole spacing is AUTOMATIC (8 ft Double Pole: 2 poles, (8-1)/1 =
+        // 7 ft); the recorded legacy value is kept as history only.
+        expect(g.poleGapFt, closeTo(7, 1e-9));
         expect(g.bottomFt, closeTo(10, 1e-9));
         expect(g.widthFt, 8, reason: 'pole spacing never resizes the board');
-
-        // Recce site-question edit flows back to the canonical measurement.
-        b.answers['pole_gap'] = 5;
-        c.syncAnswerToMeasurements(b, 'pole_gap');
-        expect(u.measurements.mm('pole_spacing'), closeTo(5 * 304.8, 1e-9));
         expect(
           c.modelSpec('s_lakshmi', b.id, u.id)![SpecField.poleSpacing],
-          closeTo(1524, 1e-9),
+          closeTo(7 * 304.8, 1e-9),
         );
       },
     );
@@ -375,17 +370,13 @@ void main() {
         expect(find.byKey(Key('media_$code')), findsNothing, reason: code);
       }
       // GSB opens the "Select GSB Board Type" sheet; cancel changes nothing.
-      tester
-          .widget<InkWell>(find.byKey(const Key('media_GSB')))
-          .onTap!();
+      tester.widget<InkWell>(find.byKey(const Key('media_GSB'))).onTap!();
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('gsb_type_title')), findsOneWidget);
       await tester.tap(find.byKey(const Key('gsb_type_cancel')));
       await tester.pumpAndSettle();
       expect(b.mediaCode, isNull);
-      tester
-          .widget<InkWell>(find.byKey(const Key('media_GSB')))
-          .onTap!();
+      tester.widget<InkWell>(find.byKey(const Key('media_GSB'))).onTap!();
       await tester.pumpAndSettle();
       // Continue is disabled until a type is chosen.
       expect(

@@ -10,11 +10,7 @@ import '../../state/app_controller.dart';
 
 /// Confirmed result of the Add Media Type sheet.
 class AddMediaResult {
-  const AddMediaResult(
-    this.plans, {
-    this.selectInEditor = false,
-    this.other,
-  });
+  const AddMediaResult(this.plans, {this.other});
 
   /// A confirmed custom ("+ Other") media description: creates ONE custom
   /// media group.
@@ -22,10 +18,6 @@ class AddMediaResult {
 
   /// One group (one physical board) per selected media subtype.
   final List<MediaGroupPlan> plans;
-
-  /// Create one empty board and pick its media in the editor's Media Type
-  /// step.
-  final bool selectInEditor;
 
   int get totalBoards => plans.fold(0, (s, p) => s + p.quantity);
 }
@@ -47,7 +39,6 @@ Set<String> existingMediaKeys(Shop shop) => {
 Future<AddMediaResult?> showAddMediaSheet(
   BuildContext context, {
   Set<String> existing = const {},
-  bool allowSelectInEditor = true,
 }) {
   return showModalBottomSheet<AddMediaResult>(
     context: context,
@@ -57,10 +48,7 @@ Future<AddMediaResult?> showAddMediaSheet(
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
     ),
-    builder: (_) => AddMediaSheet(
-      existing: existing,
-      allowSelectInEditor: allowSelectInEditor,
-    ),
+    builder: (_) => AddMediaSheet(existing: existing),
   );
 }
 
@@ -81,7 +69,6 @@ Future<List<Board>> runAddMedia(
   if (result == null) return const [];
   try {
     if (result.other != null) return [c.addOtherMedia(shopId, result.other!)];
-    if (result.selectInEditor) return [c.addBoard(shopId)];
     return c.addMediaGroups(shopId, result.plans);
   } on Object catch (e) {
     if (context.mounted) showSnack(context, '$e', error: true);
@@ -90,14 +77,9 @@ Future<List<Board>> runAddMedia(
 }
 
 class AddMediaSheet extends StatefulWidget {
-  const AddMediaSheet({
-    super.key,
-    this.existing = const {},
-    this.allowSelectInEditor = true,
-  });
+  const AddMediaSheet({super.key, this.existing = const {}});
 
   final Set<String> existing;
-  final bool allowSelectInEditor;
 
   @override
   State<AddMediaSheet> createState() => _AddMediaSheetState();
@@ -206,19 +188,6 @@ class _AddMediaSheetState extends State<AddMediaSheet> {
             ),
           ),
           const SizedBox(height: 12),
-          if (widget.allowSelectInEditor)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton(
-                key: const Key('sheet_in_editor'),
-                onPressed: _selected.isEmpty
-                    ? () => _finish(
-                        const AddMediaResult([], selectInEditor: true),
-                      )
-                    : null,
-                child: Text(context.ui('Select in editor')),
-              ),
-            ),
           Row(
             children: [
               TextButton(

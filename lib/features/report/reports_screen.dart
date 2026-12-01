@@ -315,29 +315,99 @@ class _ReportsScreenState extends State<ReportsScreen> {
 }
 
 /// In-app PDF viewer (rendered with the printing plugin).
-class ReportPreviewScreen extends StatelessWidget {
+///
+/// With [rebuild], switching ENG / அ loads the PDF of the new language
+/// (nothing is saved, no extra report record). While it is being built the
+/// old PDF is hidden, so print / share / download can never use stale bytes;
+/// only the latest request is applied.
+class ReportPreviewScreen extends StatefulWidget {
   const ReportPreviewScreen({
     super.key,
     required this.bytes,
     required this.title,
     required this.fileName,
+    this.initialTamil,
+    this.rebuild,
   });
 
   final Uint8List bytes;
   final String title;
   final String fileName;
 
+  /// Language [bytes] was generated in (required together with [rebuild]).
+  final bool? initialTamil;
+  final Future<Uint8List> Function(bool tamil)? rebuild;
+
+  @override
+  State<ReportPreviewScreen> createState() => _ReportPreviewScreenState();
+}
+
+class _ReportPreviewScreenState extends State<ReportPreviewScreen> {
+  late Uint8List _bytes = widget.bytes;
+  late bool? _shownTamil = widget.initialTamil;
+  int _token = 0;
+  bool _loading = false;
+  Object? _error;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final ta = context.isTamil;
+    if (widget.rebuild != null && _shownTamil != null && _shownTamil != ta) {
+      _load(ta);
+    }
+  }
+
+  Future<void> _load(bool tamil) async {
+    final token = ++_token;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final b = await widget.rebuild!(tamil);
+      if (!mounted || token != _token) return; // a newer request owns the view
+      setState(() {
+        _bytes = b;
+        _shownTamil = tamil;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted || token != _token) return;
+      setState(() {
+        _error = e;
+        _loading = false;
+      });
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AdinnAppBar(title: Text(title)),
-    body: PdfPreview(
-      build: (_) async => bytes,
-      pdfFileName: fileName,
-      canChangePageFormat: false,
-      canChangeOrientation: false,
-      canDebug: false,
-      allowPrinting: true,
-      allowSharing: true,
-    ),
+    appBar: AdinnAppBar(title: Text(widget.title)),
+    body: _loading
+        ? const Center(
+            key: Key('report_preview_loading'),
+            child: CircularProgressIndicator(),
+          )
+        : _error != null
+        ? Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Text(
+                context.uf('Could not create the PDF: {0}', [_error]),
+                textAlign: TextAlign.center,
+              ),
+            ),
+          )
+        : PdfPreview(
+            key: ValueKey('${_shownTamil}_${_bytes.length}_${identityHashCode(_bytes)}'),
+            build: (_) async => _bytes,
+            pdfFileName: widget.fileName,
+            canChangePageFormat: false,
+            canChangeOrientation: false,
+            canDebug: false,
+            allowPrinting: true,
+            allowSharing: true,
+          ),
   );
 }

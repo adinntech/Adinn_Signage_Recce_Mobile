@@ -2,7 +2,11 @@ import 'dart:math' as math;
 
 import '../../data/catalog/measurement_fields.dart';
 import '../../data/catalog/signage_catalog.dart';
+import '../../data/models/installation_poles.dart';
 import '../../data/models/models.dart';
+
+double? _recFt(double? mm) =>
+    mm == null || !mm.isFinite ? null : mm / MeasureUnit.ft.mmFactor;
 
 /// Editable dimensions of a signage model. Lengths are millimetres; the
 /// angle is degrees; counts are plain numbers.
@@ -351,23 +355,41 @@ class SignageModelSpec {
         installation == SignageCatalog.singlePole ||
         installation == SignageCatalog.doublePole;
     if (poles) {
+      // ONE authoritative calculation shared with 2D, reports and AR.
+      // Obsolete pole_count / pole_gap / pole_spacing values never override
+      // the automatic arrangement (they stay in the record as history).
       final two = installation == SignageCatalog.doublePole;
-      put(SpecField.poleCount, two ? 2 : 1);
-      final mount = values[SpecField.mountingHeight]!;
-      put(SpecField.poleHeight, mount + hMm);
-      final emb = answerFt('foundation_depth');
-      put(
-        SpecField.poleEmbedment,
-        3 * ft,
-        answerMm: emb == null ? null : emb * ft,
+      final ip = InstallationPoles(
+        installationCode: installation,
+        widthFt: wMm / ft,
+        heightFt: hMm / ft,
+        embedmentFt: _recFt(m.valuesMm['pole_embedment']),
+        totalLengthFt: _recFt(m.valuesMm['pole_length_total']),
       );
+      final n = ip.positionsFt.isEmpty ? (two ? 2 : 1) : ip.totalPoles;
+      values[SpecField.poleCount] = n.toDouble();
+      sources[SpecField.poleCount] = SpecSource.assumed;
+      // Board top aligns with the pole top; bottom clearance is derived.
+      put(SpecField.poleHeight, ip.aboveGroundFt * ft);
+      put(SpecField.poleEmbedment, ip.embedmentFt * ft);
+      final clear = ip.boardBottomClearanceFt;
+      // An explicitly recorded bottom height stays authoritative.
+      if (sources[SpecField.mountingHeight] == SpecSource.assumed) {
+        values[SpecField.mountingHeight] = (clear > 0 ? clear : 0) * ft;
+        sources[SpecField.mountingHeight] = SpecSource.assumed;
+      } else if (sources[SpecField.poleHeight] != SpecSource.recorded) {
+        // Legacy explicit mounting height above the automatic pole top: the
+        // pole is drawn up to the board so nothing floats (the summary flags
+        // the arrangement for review).
+        final need = values[SpecField.mountingHeight]! + hMm;
+        if (need > values[SpecField.poleHeight]!) {
+          values[SpecField.poleHeight] = need;
+        }
+      }
       if (two) {
-        final gap = answerFt('pole_gap');
-        put(
-          SpecField.poleSpacing,
-          wMm * 0.7,
-          answerMm: gap == null ? null : gap * ft,
-        );
+        values[SpecField.poleSpacing] =
+            (ip.spacingFt > 0 ? ip.spacingFt : wMm / ft * 0.7) * ft;
+        sources[SpecField.poleSpacing] = SpecSource.assumed;
       }
     }
 

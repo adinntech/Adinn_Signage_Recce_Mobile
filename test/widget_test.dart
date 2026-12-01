@@ -295,22 +295,23 @@ void main() {
     await tapVisible(tester, find.byKey(const Key('inst_double_pole')));
     await tester.pumpAndSettle();
     expect(b.installationCode, 'double_pole');
-    // Labels are Text.rich ("label *"), so match by substring.
+    // Removed vendor questions never reappear (labels are Text.rich).
     expect(
       find.textContaining('Clear height below board', findRichText: true),
-      findsOneWidget,
+      findsNothing,
     );
-    // Conditional question appears only when power is not available.
     expect(
       find.textContaining('Distance to nearest power', findRichText: true),
       findsNothing,
     );
-    await tapVisible(tester, find.byKey(const Key('q_power_available_false')));
+    // Conditional question: removal is asked only when a board exists.
+    expect(find.byKey(const Key('q_remove_existing_true')), findsNothing);
+    await tapVisible(tester, find.byKey(const Key('q_existing_board_true')));
     await tester.pumpAndSettle();
-    expect(
-      find.textContaining('Distance to nearest power', findRichText: true),
-      findsOneWidget,
-    );
+    expect(find.byKey(const Key('q_remove_existing_true')), findsOneWidget);
+    await tapVisible(tester, find.byKey(const Key('q_existing_board_false')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('q_remove_existing_true')), findsNothing);
   });
 
   testWidgets('vendor submits a completed recce from the review screen', (

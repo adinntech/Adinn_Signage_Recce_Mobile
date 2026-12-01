@@ -106,7 +106,10 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink {
 
   /// A fresh shop (nothing saved yet) comes with one blank placeholder board from the server. It is not shown: the shop starts with
   /// "No signage added" and the person adds the real media types.
-  static bool _isSeed(ShopDetail d, BoardItem b) => d.status == 'NOT_STARTED' && b.mediaCode.isEmpty;
+  /// Also hidden after the shop has been started (assigned to a login = IN_PROGRESS), as long as nothing was chosen or captured on
+  /// it: no media type and no photo. A board the person really worked on always has one of them.
+  static bool _isSeed(ShopDetail d, BoardItem b) =>
+      b.mediaCode.isEmpty && (d.status == 'NOT_STARTED' || !d.photos.any((p) => p.mediaKey == b.key && p.removedAt == null));
 
   /// The site checklist, electrical survey and per-board answers are kept on this phone only (the server draft does not carry them).
   /// A fresh read of the shop builds new boards, so what was answered is copied over from the boards shown until now; otherwise every
@@ -192,7 +195,7 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink {
             geo: _fix(u.lat, u.lng, u.accuracy, u.capturedAt),
           ),
     ];
-    _serverPhotoIds = {..._serverPhotoIds, for (final p in d.photos) p.id};
+    _serverPhotoIds = {..._serverPhotoIds, for (final p in d.photos) ...[p.id, if (p.clientId != null) p.clientId!]};
     final board = Board(
       id: b.key,
       name: b.isNumbered ? b.label : (media?.shortName ?? b.name),
@@ -215,7 +218,7 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink {
   }
 
   SitePhoto _photoFrom(ShopDetail d, ShopPhoto p) => SitePhoto(
-        id: p.id,
+        id: p.clientId ?? p.id,
         path: p.url!,
         label: d.categoryNames[p.category] ?? photoCategoryLabel(p.category),
         capturedAt: p.capturedAt ?? p.uploadedAt ?? DateTime.now(),
@@ -362,7 +365,7 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink {
       }
     }
     for (final ph in d.photos) {
-      if (ph.isDraft && ph.removedAt == null && ph.mediaKey.isNotEmpty && !localIds.contains(ph.id) && d.mediaItems.any((m) => m.key == ph.mediaKey)) {
+      if (ph.isDraft && ph.removedAt == null && ph.mediaKey.isNotEmpty && !localIds.contains(ph.id) && !localIds.contains(ph.clientId) && d.mediaItems.any((m) => m.key == ph.mediaKey)) {
         await ctrl.deletePhoto(ph);
       }
     }

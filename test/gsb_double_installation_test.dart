@@ -54,11 +54,7 @@ Future<(AppController, Board)> _gsbDouble(WidgetTester tester) async {
   await tester.pumpWidget(
     _host(
       c,
-      BoardEditorScreen(
-        shopId: 's_lakshmi',
-        boardId: b.id,
-        initialStep: 2,
-      ),
+      BoardEditorScreen(shopId: 's_lakshmi', boardId: b.id, initialStep: 2),
     ),
   );
   await tester.pumpAndSettle();
@@ -76,46 +72,34 @@ void main() {
     // "+ Other" is the approved extra final option after the five cards.
     expect(all.last.code, SignageCatalog.otherInstallation);
     final choices = all.sublist(0, all.length - 1);
-    expect(
-      choices.map((c) => c.name).toList(),
-      const [
-        'Projecting Mount',
-        'Double Pole',
-        'Single Pole',
-        'Rooftop',
-        'Hanging Mount',
-      ],
-    );
-    expect(
-      choices.map((c) => c.description).toList(),
-      const [
-        'Projects outwards from a wall.',
-        'Supported by two ground-mounted poles.',
-        'Supported by one central pole.',
-        'Mounted on a roof or terrace.',
-        'Suspended from an overhead structure.',
-      ],
-    );
-    expect(
-      choices.map((c) => c.art).toList(),
-      const [
-        InstallationArt.projecting,
-        InstallationArt.doublePole,
-        InstallationArt.singlePole,
-        InstallationArt.rooftop,
-        InstallationArt.hanging,
-      ],
-    );
-    expect(
-      choices.map((c) => c.code).toList(),
-      const [
-        SignageCatalog.flangeBracket,
-        SignageCatalog.doublePole,
-        SignageCatalog.singlePole,
-        SignageCatalog.rooftop,
-        null,
-      ],
-    );
+    expect(choices.map((c) => c.name).toList(), const [
+      'Projecting Mount',
+      'Double Pole',
+      'Single Pole',
+      'Rooftop',
+      'Hanging Mount',
+    ]);
+    expect(choices.map((c) => c.description).toList(), const [
+      'Projects outwards from a wall.',
+      'Supported by two ground-mounted poles.',
+      'Supported by one central pole.',
+      'Mounted on a roof or terrace.',
+      'Suspended from an overhead structure.',
+    ]);
+    expect(choices.map((c) => c.art).toList(), const [
+      InstallationArt.projecting,
+      InstallationArt.doublePole,
+      InstallationArt.singlePole,
+      InstallationArt.rooftop,
+      InstallationArt.hanging,
+    ]);
+    expect(choices.map((c) => c.code).toList(), const [
+      SignageCatalog.flangeBracket,
+      SignageCatalog.doublePole,
+      SignageCatalog.singlePole,
+      SignageCatalog.rooftop,
+      null,
+    ]);
     // Shop Fascia / Wall Mount / Support Pipe are not offered for NEW
     // GSB Double Side selections, but other media keep their own options.
     final nlb = Board(id: 'n', name: 'Board 2')..mediaCode = SignageCatalog.nlb;
@@ -124,7 +108,9 @@ void main() {
           .map((c) => c.code)
           .where((c) => c != SignageCatalog.otherInstallation)
           .toList(),
-      SignageCatalog.media(SignageCatalog.nlb)!.installations,
+      SignageCatalog.media(SignageCatalog.nlb)!.installations
+          .where((c) => c != SignageCatalog.supportPipe) // retired
+          .toList(),
     );
   });
 
@@ -161,8 +147,10 @@ void main() {
 
     await _tap(tester, find.byKey(const Key('inst_single_pole')));
     expect(b.installationCode, SignageCatalog.singlePole);
-    expect(c.board('s_lakshmi', b.id)!.installationCode,
-        SignageCatalog.singlePole);
+    expect(
+      c.board('s_lakshmi', b.id)!.installationCode,
+      SignageCatalog.singlePole,
+    );
   });
 
   testWidgets('legacy values stay readable and valid', (tester) async {
@@ -176,11 +164,7 @@ void main() {
     await tester.pumpWidget(
       _host(
         c,
-        BoardEditorScreen(
-          shopId: 's_lakshmi',
-          boardId: b.id,
-          initialStep: 2,
-        ),
+        BoardEditorScreen(shopId: 's_lakshmi', boardId: b.id, initialStep: 2),
       ),
     );
     await tester.pumpAndSettle();
@@ -202,7 +186,9 @@ void main() {
 
     await _tap(tester, find.byKey(const Key('inst_hanging_mount')));
     expect(b.installationCode, SignageCatalog.rooftop);
-    expect(find.textContaining('approved backend installation code'),
-        findsWidgets);
+    expect(
+      find.textContaining('approved backend installation code'),
+      findsWidgets,
+    );
   });
 }

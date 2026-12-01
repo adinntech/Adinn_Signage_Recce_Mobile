@@ -11,6 +11,7 @@ import '../../data/catalog/signage_catalog.dart';
 import '../../data/catalog/site_checklists.dart';
 import '../../data/models/models.dart';
 import '../../data/models/photo_requirement.dart';
+import '../../data/models/installation_poles.dart';
 import '../../state/app_controller.dart';
 import '../gsb/gsb_board.dart';
 import '../gsb/gsb_rules.dart';
@@ -24,6 +25,7 @@ import '../preview_live/preview_gallery.dart';
 import 'media_type_grid.dart';
 import '../survey/checklist_form.dart';
 import 'installation_choice_card.dart';
+import 'installation_pole_summary.dart';
 import 'board_picker.dart';
 import 'installation_modes.dart';
 import '../shop/add_media_sheet.dart';
@@ -126,7 +128,13 @@ class _BoardEditorScreenState extends State<BoardEditorScreen> {
 
   /// Tapping the active section heading again collapses its body. The valid
   /// workflow step stays in [_step] so Next/Back/issue navigation are intact.
-  bool _sectionCollapsed = false;
+  /// Collapsed is tied to the step it was collapsed on, so any programmatic
+  /// jump to another step (issue links, media / board switching, drawing
+  /// shortcuts) always shows the new step expanded - never a stale empty body.
+  /// Presentation only: no form data is touched.
+  int? _collapsedStep;
+  bool get _sectionCollapsed => _collapsedStep == _step;
+  set _sectionCollapsed(bool v) => _collapsedStep = v ? _step : null;
 
   /// null = derive from the data (mixed installations => different).
   bool? _diffInstall;
@@ -698,7 +706,14 @@ class _BoardEditorScreenState extends State<BoardEditorScreen> {
     final multi = board.activeUnits.length > 1;
     {
       final qs = SignageCatalog.measurementQuestionsFor(board, u);
-      if (qs.isEmpty) return out;
+      // Automatic ground-pole arrangement of THIS physical board only.
+      final poles = InstallationPoles.forUnit(
+        board.installationOf(u),
+        board.widthOf(u),
+        board.heightOf(u),
+        board.unit,
+      );
+      if (qs.isEmpty && !poles.applicable) return out;
       out.add(
         Padding(
           padding: const EdgeInsets.only(top: 14, bottom: 10),
@@ -717,15 +732,19 @@ class _BoardEditorScreenState extends State<BoardEditorScreen> {
           ),
         ),
       );
-      out.add(
-        SiteQuestionsForm(
-          key: ValueKey('im_${u.id}_${board.installationOf(u)}_$_copyTick'),
-          questions: qs,
-          answers: QuestionEquivalence.effectiveSiteAnswers(board, u),
-          enabled: editable,
-          onChanged: (id, v) => c.setUnitAnswer(widget.shopId, board, u, id, v),
-        ),
-      );
+      out.add(InstallationPoleSummary(poles: poles, unitKey: u.id));
+      if (qs.isNotEmpty) {
+        out.add(
+          SiteQuestionsForm(
+            key: ValueKey('im_${u.id}_${board.installationOf(u)}_$_copyTick'),
+            questions: qs,
+            answers: QuestionEquivalence.effectiveSiteAnswers(board, u),
+            enabled: editable,
+            onChanged: (id, v) =>
+                c.setUnitAnswer(widget.shopId, board, u, id, v),
+          ),
+        );
+      }
     }
     return out;
   }
@@ -1363,7 +1382,9 @@ class _BoardEditorScreenState extends State<BoardEditorScreen> {
               currentStep: _step,
               // Keep the expanded form fully to the right of the timeline
               // gutter so labels never cross the red stepper line.
-              contentPadding: const EdgeInsets.fromLTRB(56, 4, 16, 16),
+              contentPadding: _sectionCollapsed
+                  ? const EdgeInsets.fromLTRB(56, 0, 16, 0)
+                  : const EdgeInsets.fromLTRB(56, 4, 16, 16),
               onStepTapped: (i) => setState(() {
                 if (i == _step && !_sectionCollapsed) {
                   _sectionCollapsed = true; // tap active heading again -> close
@@ -1386,7 +1407,11 @@ class _BoardEditorScreenState extends State<BoardEditorScreen> {
                       _sectionCollapsed = false;
                       _step--;
                     }),
-              controlsBuilder: (context, details) => Padding(
+              controlsBuilder: (context, details) => _sectionCollapsed
+                  // Collapsed: heading + summary + status only (no floating
+                  // Next / Back buttons or empty gap).
+                  ? const SizedBox.shrink()
+                  : Padding(
                 padding: const EdgeInsets.only(top: 20, bottom: 4),
                 child: Wrap(
                   spacing: 10,

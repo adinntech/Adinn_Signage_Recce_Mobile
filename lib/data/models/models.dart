@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'ar_layout.dart';
@@ -1064,7 +1065,7 @@ class Board {
       'gsbOverrides': gsbOverrides.map((o) => o.toJson()).toList(),
     if (gsbLedSide != null) 'gsbLedSide': gsbLedSide,
     if (nlbSubtype != null) 'nlbSubtype': nlbSubtype,
-  if (customMedia != null) 'customMedia': customMedia!.toJson(),
+    if (customMedia != null) 'customMedia': customMedia!.toJson(),
   };
 
   factory Board.fromJson(Map<String, dynamic> j) {
@@ -1355,7 +1356,9 @@ class Shop {
 
   /// JSON of the shop without its submission history (used for snapshots).
   Map<String, dynamic> toSnapshotJson() {
-    final json = toJson();
+    // Deep copy: toJson() hands out the live answer maps, and a submitted
+    // snapshot must never change when the working copy is edited later.
+    final json = jsonDecode(jsonEncode(toJson())) as Map<String, dynamic>;
     json['submissions'] = <dynamic>[];
     json.remove('reviewComments');
     return json;
