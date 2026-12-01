@@ -105,7 +105,7 @@ void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   group('NLB from the server is recognised', () {
-    test('NLB single side x2 (the phone case): subtype, quantity and both NLB options blocked', () async {
+    test('NLB single side x2 (the phone case): subtype and quantity kept; only Single Side blocked, Double Side open', () async {
       final r = await _open(_FakeApi([_nlb()]));
       final b = r.shop.boards.single;
       expect(b.mediaCode, 'NLB');
@@ -114,11 +114,13 @@ void main() {
       expect(b.isNlbSingleFrame, isTrue);
       final keys = existingMediaKeys(r.shop);
       expect(keys, {'NLB_SINGLE_FRAME'});
-      for (final o in SignageCatalog.mediaOptions.where(SignageCatalog.isNlbOption)) {
-        expect(mediaOptionBlock(o, keys, const []), isNotNull, reason: o.key);
-      }
-      // The data layer refuses a second NLB as well.
-      expect(() => r.app.addMediaGroups(_site, [MediaGroupPlan(SignageCatalog.mediaOptions.firstWhere((o) => o.key == 'NLB_BOX_FRAME'), 1)]), throwsArgumentError);
+      final single = SignageCatalog.mediaOptions.firstWhere((o) => o.key == 'NLB_SINGLE_FRAME');
+      final box = SignageCatalog.mediaOptions.firstWhere((o) => o.key == 'NLB_BOX_FRAME');
+      expect(mediaOptionBlock(single, keys, const []), isNotNull);
+      expect(mediaOptionBlock(box, keys, const []), isNull);
+      // The same side cannot be added again; the other side can.
+      expect(() => r.app.addMediaGroups(_site, [MediaGroupPlan(single, 1)]), throwsArgumentError);
+      expect(r.app.addMediaGroups(_site, [MediaGroupPlan(box, 1)]).single.nlbSubtype, 'NLB_BOX_FRAME');
       r.close();
     });
 
@@ -126,7 +128,7 @@ void main() {
       final r = await _open(_FakeApi([_nlb(sided: 'DOUBLE', quantity: 1)]));
       expect(r.shop.boards.single.nlbSubtype, 'NLB_BOX_FRAME');
       expect(existingMediaKeys(r.shop), {'NLB_BOX_FRAME'});
-      expect(mediaOptionBlock(SignageCatalog.mediaOptions.firstWhere((o) => o.key == 'NLB_SINGLE_FRAME'), existingMediaKeys(r.shop), const [])!.reason, 'already added as {0}');
+      expect(mediaOptionBlock(SignageCatalog.mediaOptions.firstWhere((o) => o.key == 'NLB_SINGLE_FRAME'), existingMediaKeys(r.shop), const []), isNull);
       r.close();
     });
 

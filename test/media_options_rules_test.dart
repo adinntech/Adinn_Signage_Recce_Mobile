@@ -136,22 +136,20 @@ VoiceNote _voice() => VoiceNote(
 
 void main() {
   group('NLB is one media with one subtype per shop (option state)', () {
-    test('NLB single added: both NLB options are blocked, others stay open', () async {
+    test('NLB single added: only that option is blocked, Double Side and others stay open', () async {
       final c = await _vendor();
       c.addMediaGroups(_shop, [_p('NLB_SINGLE_FRAME')]);
       final keys = existingMediaKeys(c.shop(_shop)!);
       expect(keys, {'NLB_SINGLE_FRAME'});
       final single = mediaOptionBlock(_o('NLB_SINGLE_FRAME'), keys, const []);
-      final box = mediaOptionBlock(_o('NLB_BOX_FRAME'), keys, const []);
       expect(single!.reason, 'already added');
-      expect(box!.reason, 'already added as {0}');
-      expect(box.args, ['NLB Single Side']);
+      expect(mediaOptionBlock(_o('NLB_BOX_FRAME'), keys, const []), isNull);
       for (final k in ['GSB_SINGLE', 'GSB_DOUBLE', 'FOAM_VINYL', 'ACRYLIC', 'OWV', 'PLAIN_VINYL', 'MDF']) {
         expect(mediaOptionBlock(_o(k), keys, const []), isNull, reason: k);
       }
     });
 
-    test('NLB double added: both NLB options are blocked', () async {
+    test('NLB double added: only Double Side is blocked, Single Side stays open', () async {
       final c = await _vendor();
       c.addMediaGroups(_shop, [_p('NLB_BOX_FRAME')]);
       final keys = existingMediaKeys(c.shop(_shop)!);
@@ -160,36 +158,34 @@ void main() {
         mediaOptionBlock(_o('NLB_BOX_FRAME'), keys, const [])!.reason,
         'already added',
       );
-      final single = mediaOptionBlock(_o('NLB_SINGLE_FRAME'), keys, const []);
-      expect(single!.reason, 'already added as {0}');
-      expect(single.args, ['NLB Double Side']);
+      expect(mediaOptionBlock(_o('NLB_SINGLE_FRAME'), keys, const []), isNull);
     });
 
-    test('an NLB board of quantity 2 (the phone case) blocks both options', () async {
+    test('an NLB board of quantity 2 (the phone case) does NOT block the other NLB side', () async {
       final c = await _vendor();
       c.addMediaGroups(_shop, [_p('NLB_SINGLE_FRAME', 2), _p('FOAM_VINYL')]);
       final keys = existingMediaKeys(c.shop(_shop)!);
       expect(keys, {'NLB_SINGLE_FRAME', 'FOAM_VINYL'});
       expect(mediaOptionBlock(_o('NLB_SINGLE_FRAME'), keys, const []), isNotNull);
-      expect(mediaOptionBlock(_o('NLB_BOX_FRAME'), keys, const []), isNotNull);
+      expect(mediaOptionBlock(_o('NLB_BOX_FRAME'), keys, const []), isNull);
       expect(mediaOptionBlock(_o('FOAM_VINYL'), keys, const []), isNotNull);
     });
 
-    test('an NLB board from the server (no recorded subtype) still blocks NLB', () async {
+    test('an NLB board from the server (no recorded subtype) only blocks its own side', () async {
       final c = await _vendor();
       final s = c.shop(_shop)!;
       // No subtype, sidedness unknown: stands for the single side.
       s.boards.add(Board(id: 'n1', name: 'NLB-01', mediaCode: 'NLB'));
       var keys = existingMediaKeys(s);
       expect(keys, {'NLB_SINGLE_FRAME'});
-      expect(mediaOptionBlock(_o('NLB_BOX_FRAME'), keys, const []), isNotNull);
+      expect(mediaOptionBlock(_o('NLB_BOX_FRAME'), keys, const []), isNull);
       // No subtype but double sided: the double side.
       s.boards
         ..clear()
         ..add(Board(id: 'n2', name: 'NLB-01', mediaCode: 'NLB', doubleSided: true));
       keys = existingMediaKeys(s);
       expect(keys, {'NLB_BOX_FRAME'});
-      expect(mediaOptionBlock(_o('NLB_SINGLE_FRAME'), keys, const []), isNotNull);
+      expect(mediaOptionBlock(_o('NLB_SINGLE_FRAME'), keys, const []), isNull);
     });
 
     test('a legacy shop that already has BOTH NLB subtypes does not crash', () async {
@@ -222,10 +218,11 @@ void main() {
       expect(mediaOptionBlock(_o('NLB_SINGLE_FRAME'), none, const []), isNull);
     });
 
-    test('GSB single and double are independent; other media never block each other', () async {
+    test('GSB single selected disables GSB double in the sheet (and back); other media never block each other', () async {
       const none = <String>{};
-      expect(mediaOptionBlock(_o('GSB_DOUBLE'), none, ['GSB_SINGLE']), isNull);
-      expect(mediaOptionBlock(_o('GSB_SINGLE'), none, ['GSB_DOUBLE']), isNull);
+      expect(mediaOptionBlock(_o('GSB_DOUBLE'), none, ['GSB_SINGLE'])!.reason, '{0} is selected');
+      expect(mediaOptionBlock(_o('GSB_SINGLE'), none, ['GSB_DOUBLE'])!.reason, '{0} is selected');
+      expect(mediaOptionBlock(_o('GSB_SINGLE'), none, ['GSB_SINGLE']), isNull);
       expect(mediaOptionBlock(_o('FOAM_VINYL'), none, ['NLB_SINGLE_FRAME', 'GSB_SINGLE']), isNull);
       // GSB single added: only GSB single is blocked.
       final c = await _vendor();
@@ -258,25 +255,27 @@ void main() {
       expect(s.boards, isEmpty, reason: 'Foam Vinyl was not created either');
     });
 
-    test('NLB cannot be added to a shop that already has NLB (either subtype)', () async {
+    test('the SAME NLB side cannot be added twice; the other side can join an existing NLB', () async {
       final c = await _vendor();
       final s = c.shop(_shop)!;
       c.addMediaGroups(_shop, [_p('NLB_SINGLE_FRAME', 2)]);
       final before = [for (final b in s.boards) _snapshot(b)];
-      for (final k in ['NLB_SINGLE_FRAME', 'NLB_BOX_FRAME']) {
-        expect(
-          () => c.addMediaGroups(_shop, [_p('FOAM_VINYL'), _p(k)]),
-          throwsA(
-            isA<ArgumentError>().having(
-              (e) => e.message,
-              'message',
-              'NLB is already added to this shop.',
-            ),
+      expect(
+        () => c.addMediaGroups(_shop, [_p('FOAM_VINYL'), _p('NLB_SINGLE_FRAME')]),
+        throwsA(
+          isA<ArgumentError>().having(
+            (e) => e.message,
+            'message',
+            'NLB is already added to this shop.',
           ),
-          reason: k,
-        );
-      }
+        ),
+      );
       expect([for (final b in s.boards) _snapshot(b)], before, reason: 'existing boards untouched, nothing added');
+      final box = c.addMediaGroups(_shop, [_p('NLB_BOX_FRAME')]).single;
+      expect(box.nlbSubtype, 'NLB_BOX_FRAME');
+      expect(box.doubleSided, true);
+      expect(s.boards.where((b) => b.mediaCode == 'NLB'), hasLength(2));
+      expect(existingMediaKeys(s), {'NLB_SINGLE_FRAME', 'NLB_BOX_FRAME'});
     });
 
     test('allowed combinations: GSB single + double, Foam Vinyl + one NLB, NLB again after its boards are removed', () async {
@@ -442,30 +441,28 @@ void main() {
       expect(tester.widget<FilledButton>(find.byKey(const Key('sheet_next'))).onPressed, isNull);
     });
 
-    testWidgets('NLB already in the shop: BOTH NLB rows are disabled with a reason', (tester) async {
+    testWidgets('NLB Single already in the shop: only that row is disabled, Double Side stays open', (tester) async {
       _phone(tester);
       await _openSheet(tester, existing: const {'NLB_SINGLE_FRAME', 'FOAM_VINYL'});
       expect(_enabled(tester, 'opt_NLB_SINGLE_FRAME'), isFalse);
-      expect(_enabled(tester, 'opt_NLB_BOX_FRAME'), isFalse);
+      expect(_enabled(tester, 'opt_NLB_BOX_FRAME'), isTrue);
       expect(_enabled(tester, 'opt_FOAM_VINYL'), isFalse);
       expect(_enabled(tester, 'opt_GSB_SINGLE'), isTrue);
       expect(find.text('NLB Single Side · already added'), findsOneWidget);
-      expect(find.text('NLB Double Side · already added as NLB Single Side'), findsOneWidget);
+      expect(find.textContaining('already added as'), findsNothing);
       expect(find.text('Foam Vinyl · already added'), findsOneWidget);
       // Tapping a disabled row selects nothing.
-      await tester.tap(find.byKey(const Key('opt_NLB_BOX_FRAME')), warnIfMissed: false);
       await tester.tap(find.byKey(const Key('opt_NLB_SINGLE_FRAME')), warnIfMissed: false);
       await tester.pumpAndSettle();
       expect(tester.widget<FilledButton>(find.byKey(const Key('sheet_next'))).onPressed, isNull);
     });
 
-    testWidgets('NLB double in the shop: the single row says it is added as Double Side', (tester) async {
+    testWidgets('NLB Double in the shop: only the Double row is disabled', (tester) async {
       _phone(tester);
       await _openSheet(tester, existing: const {'NLB_BOX_FRAME'});
-      expect(_enabled(tester, 'opt_NLB_SINGLE_FRAME'), isFalse);
+      expect(_enabled(tester, 'opt_NLB_SINGLE_FRAME'), isTrue);
       expect(_enabled(tester, 'opt_NLB_BOX_FRAME'), isFalse);
       expect(find.text('NLB Double Side · already added'), findsOneWidget);
-      expect(find.text('NLB Single Side · already added as NLB Double Side'), findsOneWidget);
     });
 
     testWidgets('selecting one NLB option disables the other; unselecting enables it again', (tester) async {
@@ -491,20 +488,22 @@ void main() {
       expect(results.single!.plans.map((p) => p.option.key), ['NLB_BOX_FRAME']);
     });
 
-    testWidgets('GSB single + double together; Foam Vinyl + one NLB combined; tap order kept', (tester) async {
+    testWidgets('GSB Single selected disables GSB Double (and back); Foam Vinyl + one NLB combined; tap order kept', (tester) async {
       _phone(tester);
       final results = await _openSheet(tester);
       await _tap(tester, 'opt_GSB_DOUBLE');
-      await _tap(tester, 'opt_GSB_SINGLE');
+      expect(_enabled(tester, 'opt_GSB_DOUBLE'), isTrue, reason: 'can still be unselected');
+      expect(_enabled(tester, 'opt_GSB_SINGLE'), isFalse);
+      expect(find.text('GSB Single Side · GSB Double Side is selected'), findsOneWidget);
+      await _tap(tester, 'opt_GSB_DOUBLE');
       expect(_enabled(tester, 'opt_GSB_SINGLE'), isTrue);
-      expect(_enabled(tester, 'opt_GSB_DOUBLE'), isTrue);
+      await _tap(tester, 'opt_GSB_DOUBLE');
       await _tap(tester, 'opt_FOAM_VINYL');
       await _tap(tester, 'opt_NLB_SINGLE_FRAME');
       await _tap(tester, 'sheet_next');
       expect(results, hasLength(1));
       expect(results.single!.plans.map((p) => p.option.key), [
         'GSB_DOUBLE',
-        'GSB_SINGLE',
         'FOAM_VINYL',
         'NLB_SINGLE_FRAME',
       ]);
@@ -541,7 +540,7 @@ void main() {
         locale: const Locale('ta'),
       );
       expect(find.textContaining('already added'), findsNothing);
-      expect(find.textContaining('ஏற்கனவே சேர்க்கப்பட்டது'), findsNWidgets(2));
+      expect(find.textContaining('ஏற்கனவே சேர்க்கப்பட்டது'), findsNWidgets(1));
       expect(find.textContaining('NLB ஒற்றைச் சட்டகம்'), findsWidgets);
     });
   });
