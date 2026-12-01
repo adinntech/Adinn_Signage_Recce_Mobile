@@ -213,6 +213,10 @@ class _PhotoSectionState extends State<PhotoSection> {
       if (base == null || !mounted) return;
       final label = await _labelForNewPhoto();
       if (label == null || !mounted) return;
+      if (_isLive && (source != ImageSource.camera || base.geo == null)) {
+        showSnack(context, context.ui('Photo not added: GPS location is not available. Turn on location, move to an open area and take it again.'), error: true);
+        return;
+      }
       final photo = SitePhoto(
         id: newId('ph'),
         path: base.path,
@@ -287,6 +291,24 @@ class _PhotoSectionState extends State<PhotoSection> {
         return;
       }
       final geo = await geoFuture;
+      if (_isLive && geo == null) {
+        // A live recce can only be submitted when EVERY photo carries its latitude and longitude: no GPS, no photo.
+        if (!kIsWeb) {
+          try {
+            await File(path).delete();
+          } catch (_) {}
+        }
+        if (mounted) {
+          showSnack(
+            context,
+            context.ui(source == ImageSource.camera
+                ? 'Photo not added: GPS location is not available. Turn on location, move to an open area and take it again.'
+                : 'Photo not added: a gallery picture has no GPS location. Take the photo with the camera.'),
+            error: true,
+          );
+        }
+        return;
+      }
       final photo = SitePhoto(
         id: newId('ph'),
         path: path,

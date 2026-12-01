@@ -144,7 +144,7 @@ class ShopSummary {
         assignedAt: _dt(j['assignedAt']),
         expectedBy: _dt(j['expectedBy']),
         status: (j['status'] ?? 'NOT_STARTED').toString(),
-        progress: _i(j['progress']),
+        progress: shownProgress(_s(j['status']) ?? 'NOT_STARTED', _i(j['progress'])),
         photoCount: _i(j['photoCount']),
         missing: _i(j['missing']),
         reworkOpen: j['reworkOpen'] == true,
@@ -273,6 +273,9 @@ class ExtraPhotoSlot {
   final String category;
   final String label;
 }
+
+/// The percentage shown for a shop: 100 only once it is APPROVED, 99 at most before that (the server sends the same rule).
+int shownProgress(String status, int percent) => status == 'APPROVED' ? 100 : percent.clamp(0, 99);
 
 /// GPS accuracy (metres) worse than this is shown as "location unverified" (the server flags it too).
 const gpsAccuracyLimitM = 50.0;
@@ -1097,7 +1100,7 @@ class ShopDetail {
       installation: Installation.fromJson(j['installation']),
       notes: (j['notes'] ?? '').toString(),
       photos: [for (final e in _ml(j['photos'])) ShopPhoto.fromJson(e)],
-      progressPercent: _i(progress['percent']),
+      progressPercent: shownProgress((j['status'] ?? 'NOT_STARTED').toString(), _i(progress['percent'])),
       missing: [for (final e in _ml(progress['missing'])) MissingEvidence.fromJson(e)],
       serverRequired: needed,
       categoryNames: {
