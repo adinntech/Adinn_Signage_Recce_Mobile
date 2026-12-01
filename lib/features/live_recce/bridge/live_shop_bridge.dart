@@ -37,6 +37,9 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink {
   bool syncing = false;
 
   Timer? _debounce;
+
+  /// Counts local edits. A save that finishes while this moved on must not put the server's older copy over the newer edit.
+  var _editSeq = 0;
   var _attached = false;
   var _disposed = false;
   ShopDetail? _hydratedFor;
@@ -127,6 +130,23 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink {
         p.markup = was.markup;
         p.unitIds = List.of(was.unitIds);
       }
+      // "Different sizes" lives on this phone only: the server holds ONE width and height per line (the first board's, see
+      // AppController._mirrorPrimarySize). When the server copy is still that same size, the boards keep their own sizes.
+      final first = before.units.firstOrNull;
+      if (before.sizeMode == SizeMode.different &&
+          before.quantity == b.quantity &&
+          before.unit == b.unit &&
+          first != null &&
+          first.width == b.width &&
+          first.height == b.height) {
+        b.sizeMode = SizeMode.different;
+        for (final u in b.units) {
+          final was = before.units.where((x) => x.id == u.id).firstOrNull;
+          if (was == null) continue;
+          u.width = was.width;
+          u.height = was.height;
+        }
+      }
       for (final u in b.units) {
         final was = before.units.where((x) => x.id == u.id).firstOrNull;
         if (was == null) continue;
@@ -188,7 +208,7 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink {
           SitePhoto(
             id: u.id,
             path: u.path,
-            label: photoCategoryLabel(u.category),
+            label: _angleName(d, u.category),
             capturedAt: u.capturedAt ?? DateTime.now(),
             width: u.width ?? 1200,
             height: u.height ?? 900,
@@ -220,12 +240,26 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink {
   SitePhoto _photoFrom(ShopDetail d, ShopPhoto p) => SitePhoto(
         id: p.clientId ?? p.id,
         path: p.url!,
-        label: d.categoryNames[p.category] ?? photoCategoryLabel(p.category),
+        label: _angleName(d, p.category),
         capturedAt: p.capturedAt ?? p.uploadedAt ?? DateTime.now(),
         width: 1200,
         height: 900,
         geo: _fix(p.lat, p.lng, p.gpsAccuracy, p.capturedAt),
       );
+
+  /// The name a photo of [category] is shown with. The angle picker offers the same names, so what is picked is what is shown.
+  static String _angleName(ShopDetail d, String category) => d.categoryNames[category] ?? photoCategoryLabel(category);
+
+  @override
+  List<String> photoAngles(String boardId) {
+    final d = ctrl.detail;
+    if (d == null) return const [];
+    final saved = d.mediaItems.where((m) => m.key == boardId).firstOrNull;
+    final categories = saved != null
+        ? [for (final s in ctrl.photoSlotsOf(saved)) s.category]
+        : [for (final c in boardPhotoCategories) c.key];
+    return [for (final c in categories) _angleName(d, c)];
+  }
 
   GeoFix? _fix(double? lat, double? lng, double? acc, DateTime? at) =>
       lat == null || lng == null || (lat == 0 && lng == 0) ? null : GeoFix(latitude: lat, longitude: lng, accuracyM: acc ?? 0, capturedAt: at ?? DateTime.now());
@@ -249,6 +283,7 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink {
   @override
   void localChanged() {
     if (_disposed || !ctrl.canEdit) return;
+    _editSeq++;
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 900), () => unawaited(_push()));
     notifyListeners();
@@ -271,6 +306,7 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink {
     }
     syncing = true;
     syncError = null;
+    final editsAtStart = _editSeq;
     notifyListeners();
     String? error;
     try {
@@ -289,7 +325,11 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink {
     }
     syncError = error;
     if (_disposed) return error;
-    if (error == null) {
+    if (error == null && (_editSeq != editsAtStart || (_debounce?.isActive ?? false))) {
+      // The person kept typing while this save was on its way (a width entered, then the height): the server's copy is older than
+      // what is on the screen. Showing it would wipe that edit; the next save (already scheduled) sends it and shows the result.
+      notifyListeners();
+    } else if (error == null) {
       _hydratedFor = null; // the next read of the shop is shown
       hydrate();
     } else {
@@ -375,7 +415,8 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink {
     final d = ctrl.detail!;
     final slots = ctrl.photoSlotsOf(saved);
     bool free(PhotoSlot s) => d.photoOf(s.category, s.mediaKey) == null && !ctrl.pending.any((u) => u.category == s.category && u.mediaKey == s.mediaKey);
-    final named = slots.where((s) => photoCategoryLabel(s.category).toLowerCase() == label.trim().toLowerCase() && free(s)).firstOrNull;
+    final want = label.trim().toLowerCase();
+    final named = slots.where((s) => (_angleName(d, s.category).toLowerCase() == want || photoCategoryLabel(s.category).toLowerCase() == want) && free(s)).firstOrNull;
     return named ?? slots.where(free).firstOrNull;
   }
 

@@ -1,6 +1,4 @@
 import 'dart:io';
-import 'dart:math';
-
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
@@ -133,7 +131,27 @@ class _PhotoSectionState extends State<PhotoSection> {
     _openWorkspace(photo, tour: tour);
   }
 
+  /// Angles the picker offers. A shop from the server offers exactly the photo places of THIS board that are still free (so the
+  /// angle picked is the angle stored and shown); a device-only shop offers the seven catalog angles.
+  List<String> _angleOptions({String? current}) {
+    final live =
+        context.read<AppController>().liveLink(widget.shopId)?.photoAngles(widget.board.id) ?? const <String>[];
+    if (live.isEmpty) return SignageCatalog.photoLabels;
+    final used = {for (final p in widget.board.photos) p.label.trim().toLowerCase()};
+    return [
+      for (final l in live)
+        if (l == current || !used.contains(l.trim().toLowerCase())) l,
+    ];
+  }
+
+  bool get _isLive => context.read<AppController>().isLiveShop(widget.shopId);
+
   Future<String?> _pickLabel({String? current}) {
+    final options = _angleOptions(current: current);
+    if (options.isEmpty) {
+      showSnack(context, context.ui('Every angle of this board already has a photo'), error: true);
+      return Future.value();
+    }
     return showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
@@ -154,7 +172,7 @@ class _PhotoSectionState extends State<PhotoSection> {
                   ),
                 ),
               ),
-              for (final l in SignageCatalog.photoLabels)
+              for (final l in options)
                 ListTile(
                   leading: Icon(
                     l == current
@@ -174,13 +192,9 @@ class _PhotoSectionState extends State<PhotoSection> {
 
   /// Every media type asks "Which angle is this photo?" after capture; the
   /// angle is the photo's label and sets Live Preview's starting turn.
-  Future<String> _labelForNewPhoto() async {
-    return await _pickLabel() ??
-        SignageCatalog.photoLabels[min(
-          widget.board.photos.length,
-          SignageCatalog.photoLabels.length - 1,
-        )];
-  }
+  /// Null = nothing was picked: the photo is NOT added (an angle is never
+  /// guessed, which used to label a photo "Right angle" behind the user's back).
+  Future<String?> _labelForNewPhoto() => _pickLabel();
 
   /// GPS fix for a photo geotag, or null (never throws, never blocks long).
   Future<GeoFix?> _tryFix(LocationService location) async {
@@ -198,7 +212,7 @@ class _PhotoSectionState extends State<PhotoSection> {
       final base = await fixture(source);
       if (base == null || !mounted) return;
       final label = await _labelForNewPhoto();
-      if (!mounted) return;
+      if (label == null || !mounted) return;
       final photo = SitePhoto(
         id: newId('ph'),
         path: base.path,
@@ -262,6 +276,16 @@ class _PhotoSectionState extends State<PhotoSection> {
       decoded.dispose();
       if (!mounted) return;
       final label = await _labelForNewPhoto();
+      if (label == null) {
+        // No angle picked: the photo is dropped, never saved under a guessed angle.
+        if (!kIsWeb) {
+          try {
+            await File(path).delete();
+          } catch (_) {}
+        }
+        if (mounted) showSnack(context, context.ui('Photo not added. Pick the angle to save it.'));
+        return;
+      }
       final geo = await geoFuture;
       final photo = SitePhoto(
         id: newId('ph'),
@@ -420,11 +444,13 @@ class _PhotoSectionState extends State<PhotoSection> {
                   title: Text(context.ui('Annotate / mark board')),
                   onTap: () => Navigator.pop(ctx, 'annotate'),
                 ),
-                ListTile(
-                  leading: const Icon(Icons.label_outline),
-                  title: Text(context.ui('Change angle label')),
-                  onTap: () => Navigator.pop(ctx, 'label'),
-                ),
+                // A photo of a server shop sits in its photo place: its angle cannot be renamed here.
+                if (!_isLive)
+                  ListTile(
+                    leading: const Icon(Icons.label_outline),
+                    title: Text(context.ui('Change angle label')),
+                    onTap: () => Navigator.pop(ctx, 'label'),
+                  ),
                 ListTile(
                   leading: const Icon(
                     Icons.delete_outline,

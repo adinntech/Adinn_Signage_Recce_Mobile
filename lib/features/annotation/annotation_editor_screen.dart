@@ -1753,6 +1753,53 @@ class _DetailsSheetState extends State<_DetailsSheet> {
     );
     _unit = (a.hasMeasurement || a.hasValue) ? a.unit : widget.defaultUnit;
     _itemId = a.itemId;
+    // A marking that has no size of its own starts with the size the board already has.
+    final linked = _optionOf(a.itemId);
+    _sizeIsAuto =
+        !(a.hasMeasurement || a.hasValue) ||
+        (widget.isNew &&
+            linked != null &&
+            linked.hasSize &&
+            a.measureW == linked.width &&
+            a.measureH == linked.height);
+    if (_isRect && _sizeIsAuto) _prefillSize();
+  }
+
+  /// True while the width / height boxes hold only what was filled in from the board, not what the person typed.
+  bool _sizeIsAuto = true;
+
+  AnnotationUnitOption? _optionOf(String? id) {
+    for (final u in widget.units) {
+      if (u.id == id) return u;
+    }
+    return null;
+  }
+
+  /// The board's size for the linked item. With no item linked, a size is offered only when every board of the group has the SAME
+  /// size (quantity > 1, "Same Size"); "Different Sizes" boards never get a guessed number: link the board to fill its own.
+  AnnotationUnitOption? _sizeSource() {
+    final linked = _optionOf(_itemId);
+    if (linked != null) return linked.hasSize ? linked : null;
+    if (widget.units.isEmpty || !widget.units.every((u) => u.hasSize)) return null;
+    final first = widget.units.first;
+    final same = widget.units.every(
+      (u) => u.width == first.width && u.height == first.height && u.unit == first.unit,
+    );
+    return same ? first : null;
+  }
+
+  void _prefillSize() {
+    final src = _sizeSource();
+    if (src == null) {
+      if (_sizeIsAuto) {
+        _width.clear();
+        _height.clear();
+      }
+      return;
+    }
+    _width.text = fmtNum(src.width!);
+    _height.text = fmtNum(src.height!);
+    _unit = src.unit;
   }
 
   @override
@@ -1832,14 +1879,13 @@ class _DetailsSheetState extends State<_DetailsSheet> {
       for (final u in widget.units) {
         if (u.id == id) unit = u;
       }
-      if (unit == null) return;
-      if (_label.text.trim().isEmpty || widget.isNew) _label.text = unit.label;
-      if (unit.hasSize &&
-          _width.text.trim().isEmpty &&
-          _height.text.trim().isEmpty) {
-        _width.text = fmtNum(unit.width!);
-        _height.text = fmtNum(unit.height!);
-        _unit = unit.unit;
+      if (unit != null && (_label.text.trim().isEmpty || widget.isNew)) {
+        _label.text = unit.label;
+      }
+      // Switching the linked board swaps in THAT board's size, unless the person typed their own numbers.
+      if (_sizeIsAuto || (_width.text.trim().isEmpty && _height.text.trim().isEmpty)) {
+        _sizeIsAuto = true;
+        _prefillSize();
       }
     });
   }
@@ -1987,6 +2033,7 @@ class _DetailsSheetState extends State<_DetailsSheet> {
                           decimal: true,
                         ),
                         inputFormatters: [numberFormatter],
+                        onChanged: (_) => _sizeIsAuto = false,
                         decoration: InputDecoration(
                           labelText: context.ui('Width'),
                         ),
@@ -2005,6 +2052,7 @@ class _DetailsSheetState extends State<_DetailsSheet> {
                           decimal: true,
                         ),
                         inputFormatters: [numberFormatter],
+                        onChanged: (_) => _sizeIsAuto = false,
                         decoration: InputDecoration(
                           labelText: context.ui('Height'),
                         ),

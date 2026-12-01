@@ -5,6 +5,10 @@ abstract class LiveShopLink {
   /// The local copy of the shop was edited: the link copies what changed to the server's draft (soon, in one go).
   void localChanged();
 
+  /// The angle names a new photo of the board [boardId] can be taken for: exactly the photo places the server holds for that board,
+  /// named as the photo is shown afterwards. Empty = not known yet (the screen offers its own list).
+  List<String> photoAngles(String boardId);
+
   /// Saves the draft on the server now. Returns the server's error text, or null.
   Future<String?> saveDraft();
 

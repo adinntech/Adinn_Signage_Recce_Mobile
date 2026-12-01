@@ -81,6 +81,48 @@ class _QuantitySizeSectionState extends State<QuantitySizeSection> {
         ),
       );
 
+  @override
+  void didUpdateWidget(QuantitySizeSection old) {
+    super.didUpdateWidget(old);
+    if (identical(old.board, widget.board) || !widget.enabled) return;
+    // The board object was replaced (a fresh read of the shop). A size that is typed in the boxes must never vanish behind the
+    // text, or the form would show 45 x 45 while the checklist still says "Enter board width and height".
+    final fixes = <void Function()>[];
+    final c = context.read<AppController>();
+    double? typed(TextEditingController t) {
+      final v = double.tryParse(t.text.trim());
+      return v != null && v > 0 ? v : null;
+    }
+
+    if (b.isSameSize) {
+      final w = typed(widget.w), h = typed(widget.h);
+      if (w != null && (b.width ?? 0) <= 0) fixes.add(() => b.width = w);
+      if (h != null && (b.height ?? 0) <= 0) fixes.add(() => b.height = h);
+    } else {
+      for (final u in b.activeUnits) {
+        final ctl = _unitCtl[u.id];
+        if (ctl == null) continue;
+        final w = typed(ctl.$1), h = typed(ctl.$2);
+        if (w != null && (u.width ?? 0) <= 0) fixes.add(() => u.width = w);
+        if (h != null && (u.height ?? 0) <= 0) fixes.add(() => u.height = h);
+      }
+    }
+    if (fixes.isEmpty) return;
+    for (final f in fixes) {
+      f();
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (!b.isSameSize) {
+        // setUnitSize also mirrors board 1 into the group size the server keeps.
+        for (final u in b.activeUnits) {
+          c.setUnitSize(widget.shopId, b, u, width: u.width, height: u.height);
+        }
+      }
+      widget.onChanged();
+    });
+  }
+
   void _resyncUnitControllers() {
     for (final u in b.units) {
       final c = _unitCtl[u.id];
