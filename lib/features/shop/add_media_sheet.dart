@@ -35,22 +35,22 @@ Set<String> existingMediaKeys(Shop shop) => {
         o.key,
 };
 
-/// Why [o] cannot be picked right now, or null when it can: it is already in
-/// the shop, NLB is already there as the other subtype, or the other NLB
-/// subtype is selected in the open sheet. NLB Single Side and Double Side are
-/// two subtypes of ONE NLB media: a shop holds only one of them.
+/// Why [o] cannot be picked right now, or null when it can: that very option
+/// is already in the shop (its quantity is edited on the board, not added
+/// again), or its Single / Double Side partner (NLB or GSB) is selected in the
+/// open sheet. Boards already in the shop never block the partner option: NLB
+/// Single Side with quantity 2 still leaves NLB Double Side available.
 ({String reason, List<Object> args})? mediaOptionBlock(
   MediaOption o,
   Set<String> existing,
   Iterable<String> selected,
 ) {
   if (existing.contains(o.key)) return (reason: 'already added', args: const []);
-  if (!SignageCatalog.isNlbOption(o)) return null;
+  if (o.mediaCode != SignageCatalog.nlb && o.mediaCode != SignageCatalog.gsb) {
+    return null;
+  }
   for (final other in SignageCatalog.mediaOptions) {
-    if (other.key == o.key || !SignageCatalog.isNlbOption(other)) continue;
-    if (existing.contains(other.key)) {
-      return (reason: 'already added as {0}', args: [other.label]);
-    }
+    if (other.key == o.key || other.mediaCode != o.mediaCode) continue;
     if (selected.contains(other.key)) {
       return (reason: '{0} is selected', args: [other.label]);
     }

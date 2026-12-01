@@ -544,32 +544,6 @@ class _BoardEditorScreenState extends State<BoardEditorScreen> {
   /// NON_LIT_BOX). Cancel leaves the recce untouched; legacy NLB records
   /// without a subtype keep their behaviour until one is chosen.
   Future<void> _onNlbTap(AppController c, Board b, MediaType m) async {
-    // A shop holds NLB as ONE subtype. When its other boards already are NLB
-    // the frame type is fixed: join it without asking (never a second one).
-    final held = SignageCatalog.nlbSubtypeHeldByOthers(
-      c.shop(widget.shopId)?.boards ?? const <Board>[],
-      b,
-    );
-    if (held != null) {
-      if (b.mediaCode != m.code) {
-        b.nlbSubtype = held;
-        b.doubleSided = held == 'NLB_BOX_FRAME';
-        _selectMedia(c, b, m);
-      } else {
-        if (b.nlbSubtype != held) c.setNlbSubtype(widget.shopId, b, held);
-        _afterMediaChosen(b);
-      }
-      final label = SignageCatalog.mediaOptions
-          .firstWhere((o) => o.key == held)
-          .label;
-      showSnack(
-        context,
-        context.uf(SignageCatalog.nlbOtherSubtypeMessage, [
-          context.mediaLabel(label),
-        ]),
-      );
-      return;
-    }
     final initial = b.mediaCode == SignageCatalog.nlb
         ? NlbVariantX.fromKey(b.nlbSubtype)
         : null;

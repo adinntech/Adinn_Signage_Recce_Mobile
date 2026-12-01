@@ -2007,14 +2007,6 @@ class AppController extends ChangeNotifier {
     b.legacyMediaCode ??= from;
     b.mediaCode = newCode;
     if (m.sidedness == MediaSidedness.selectable) b.doubleSided = doubleSided;
-    // A shop holds NLB as one subtype: join the one its other boards use.
-    final held = newCode == SignageCatalog.nlb
-        ? SignageCatalog.nlbSubtypeHeldByOthers(s.boards, b)
-        : null;
-    if (held != null) {
-      b.nlbSubtype = held;
-      b.doubleSided = held == 'NLB_BOX_FRAME';
-    }
     if (!SignageCatalog.allowsInstallation(b, b.installationCode)) {
       b.installationCode = null;
     }
@@ -2104,18 +2096,12 @@ class AppController extends ChangeNotifier {
   /// NON_LIT, `NLB_BOX_FRAME` = NON_LIT_BOX). The box frame prints front and
   /// rear, so it is stored as double-sided; measurements are untouched.
   ///
-  /// A shop holds NLB as ONE subtype: when its other NLB boards already use
-  /// the other subtype nothing changes and the held subtype key is returned
-  /// (null = applied or ignored).
+  /// Boards of one shop may use different NLB subtypes (Single and Double
+  /// Side); always returns null (kept for callers).
   String? setNlbSubtype(String shopId, Board b, String subtype) {
     if (subtype != 'NLB_SINGLE_FRAME' && subtype != 'NLB_BOX_FRAME') {
       return null;
     }
-    final held = SignageCatalog.nlbSubtypeHeldByOthers(
-      shop(shopId)?.boards ?? const <Board>[],
-      b,
-    );
-    if (held != null && held != subtype) return held;
     b.nlbSubtype = subtype;
     b.doubleSided = subtype == 'NLB_BOX_FRAME';
     // Projecting Mount exists only for Box Frame; never keep an invalid value.

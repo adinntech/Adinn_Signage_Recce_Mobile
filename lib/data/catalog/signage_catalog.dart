@@ -648,8 +648,13 @@ class SignageCatalog {
   ) {
     final wanted = plans.where((p) => isNlbOption(p.option)).length;
     if (wanted > 1) return nlbOnlyOneSubtypeMessage;
-    if (wanted == 1 && existing.any((b) => b.mediaCode == nlb)) {
-      return 'NLB is already added to this shop.';
+    // Only the SAME subtype cannot be added twice (its quantity is edited on
+    // the board); the other subtype may join an existing NLB.
+    for (final p in plans) {
+      if (isNlbOption(p.option) &&
+          existing.any((b) => b.mediaCode == nlb && nlbKeyOf(b) == p.option.key)) {
+        return 'NLB is already added to this shop.';
+      }
     }
     return null;
   }
@@ -660,21 +665,6 @@ class SignageCatalog {
   static String nlbKeyOf(Board b) =>
       b.nlbSubtype ??
       (b.doubleSided == true ? 'NLB_BOX_FRAME' : 'NLB_SINGLE_FRAME');
-
-  /// The NLB subtype the shop already holds on boards OTHER than [board], or
-  /// null when [board] is the shop's only NLB (so its subtype is free to
-  /// choose). Every NLB board of a shop shares one subtype.
-  static String? nlbSubtypeHeldByOthers(Iterable<Board> boards, Board board) {
-    for (final o in boards) {
-      if (!identical(o, board) && o.id != board.id && o.mediaCode == nlb) {
-        return nlbKeyOf(o);
-      }
-    }
-    return null;
-  }
-
-  static const nlbOtherSubtypeMessage =
-      'NLB is already added as {0}; every NLB board of a shop uses it.';
 
   static const nlbOnlyOneSubtypeMessage =
       'NLB can be added as Single Side or Double Side, not both.';
