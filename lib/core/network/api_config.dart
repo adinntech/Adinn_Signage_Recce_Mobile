@@ -13,9 +13,9 @@ class ApiConfig {
   static String get baseUrl {
     if (_override.isNotEmpty) return _override;
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
-      return 'http://192.168.1.46:4000/api/v1';
+      return 'http://192.168.1.36:4000/api/v1';
     }
-    return 'http://192.168.1.46:4000/api/v1';
+    return 'http://192.168.1.36:4000/api/v1';
   }
 
   /// Sent with every photo so reviewers know which build captured it.
