@@ -504,6 +504,10 @@ class VoiceNote {
 class CustomSpec {
   CustomSpec({this.text = '', this.voice});
 
+  /// Longest description the dialog accepts (the server keeps at most this
+  /// much of a text answer).
+  static const maxTextLength = 300;
+
   String text;
   VoiceNote? voice;
 

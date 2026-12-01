@@ -11,5 +11,7 @@ class MainActivity : FlutterActivity() {
         // ARCore never create a session and the rest of the app is unaffected.
         val ar = ArBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         flutterEngine.platformViewsController.registry.registerViewFactory("adinn/ar_view", ar.viewFactory)
+        // Saves generated PDFs to the public Downloads folder (MediaStore).
+        FileSaverBridge(this, flutterEngine.dartExecutor.binaryMessenger)
     }
 }

@@ -768,7 +768,7 @@ class AppController extends ChangeNotifier {
       throw ArgumentError('Enter a description or record a voice note.');
     }
     final b = Board(
-      id: newId('b'),
+      id: _newBoardId(s),
       name: '',
       mediaCode: SignageCatalog.otherMedia,
       customMedia: spec,
@@ -842,6 +842,10 @@ class AppController extends ChangeNotifier {
     if (plans.any((p) => p.quantity > maxQuantity)) {
       throw ArgumentError('At most $maxQuantity boards per media type.');
     }
+    // NLB is one media with one subtype per shop (checked before anything is
+    // created, so a stale sheet never leaves a partial result).
+    final nlb = SignageCatalog.nlbConflict(s.boards, plans);
+    if (nlb != null) throw ArgumentError(nlb);
     final created = <Board>[];
     for (final p in plans) {
       final b = Board(
@@ -2003,6 +2007,14 @@ class AppController extends ChangeNotifier {
     b.legacyMediaCode ??= from;
     b.mediaCode = newCode;
     if (m.sidedness == MediaSidedness.selectable) b.doubleSided = doubleSided;
+    // A shop holds NLB as one subtype: join the one its other boards use.
+    final held = newCode == SignageCatalog.nlb
+        ? SignageCatalog.nlbSubtypeHeldByOthers(s.boards, b)
+        : null;
+    if (held != null) {
+      b.nlbSubtype = held;
+      b.doubleSided = held == 'NLB_BOX_FRAME';
+    }
     if (!SignageCatalog.allowsInstallation(b, b.installationCode)) {
       b.installationCode = null;
     }
@@ -2091,8 +2103,19 @@ class AppController extends ChangeNotifier {
   /// Sets the NLB fabrication subtype (`NLB_SINGLE_FRAME` = rulebook
   /// NON_LIT, `NLB_BOX_FRAME` = NON_LIT_BOX). The box frame prints front and
   /// rear, so it is stored as double-sided; measurements are untouched.
-  void setNlbSubtype(String shopId, Board b, String subtype) {
-    if (subtype != 'NLB_SINGLE_FRAME' && subtype != 'NLB_BOX_FRAME') return;
+  ///
+  /// A shop holds NLB as ONE subtype: when its other NLB boards already use
+  /// the other subtype nothing changes and the held subtype key is returned
+  /// (null = applied or ignored).
+  String? setNlbSubtype(String shopId, Board b, String subtype) {
+    if (subtype != 'NLB_SINGLE_FRAME' && subtype != 'NLB_BOX_FRAME') {
+      return null;
+    }
+    final held = SignageCatalog.nlbSubtypeHeldByOthers(
+      shop(shopId)?.boards ?? const <Board>[],
+      b,
+    );
+    if (held != null && held != subtype) return held;
     b.nlbSubtype = subtype;
     b.doubleSided = subtype == 'NLB_BOX_FRAME';
     // Projecting Mount exists only for Box Frame; never keep an invalid value.
@@ -2109,6 +2132,7 @@ class AppController extends ChangeNotifier {
       message:
           '${b.name}: NLB ${subtype == 'NLB_BOX_FRAME' ? 'Box' : 'Single'} Frame.',
     );
+    return null;
   }
 
   /// Records which side of the proposed GSB a site photo looks at. Only

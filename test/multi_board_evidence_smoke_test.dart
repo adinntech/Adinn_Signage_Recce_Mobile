@@ -66,7 +66,7 @@ Future<void> _save(WidgetTester t) async {
 }
 
 void main() {
-  testWidgets('SMOKE: two boards marked on one shared photo + second photo', (
+  testWidgets('SMOKE: two boards marked on ONE photo still need a photo each', (
     tester,
   ) async {
     _phone(tester);
@@ -125,9 +125,11 @@ void main() {
     expect(fresh.photoRequirement.photoCount, 2);
     expect(
       fresh.photoRequirement.isComplete,
-      isTrue,
-      reason: 'both boards marked, two shared group photos',
+      isFalse,
+      reason: 'both boards marked on the same photo: one photo per board',
     );
+    expect(fresh.photoRequirement.markedCount, 1);
+    expect(fresh.photoRequirement.missingUnitIds, [fresh.units[1].id]);
     final ids = fresh.photos.first.annotations
         .where((a) => a.type == AnnotationType.rectangle)
         .map((a) => a.itemId)

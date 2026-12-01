@@ -1602,6 +1602,14 @@ class _ActionChip extends StatelessWidget {
 // Label / measurement bottom sheet
 // -----------------------------------------------------------------------------
 
+/// The text-entry dialog on its own, so a test can stress its layout (small
+/// screen, keyboard, big font) without the editor's own toolbar overflowing.
+@visibleForTesting
+Widget annotationTextPromptDialogForTest({
+  required String title,
+  String initial = '',
+}) => _TextPromptDialog(title: title, initial: initial);
+
 /// Text-entry dialog whose controller follows the dialog's own lifecycle.
 class _TextPromptDialog extends StatefulWidget {
   const _TextPromptDialog({required this.title, required this.initial});
@@ -1615,11 +1623,28 @@ class _TextPromptDialog extends StatefulWidget {
 
 class _TextPromptDialogState extends State<_TextPromptDialog> {
   late final TextEditingController _controller;
+  final _fieldSlot = GlobalKey();
+  double _keyboard = 0;
 
   @override
   void initState() {
     super.initState();
     _controller = TextEditingController(text: widget.initial);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // When the keyboard opens or closes the dialog is re-laid out in less
+    // room: bring the field back into the scrolled area (a big font or Tamil
+    // title can otherwise push it out of sight above the buttons).
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+    if (keyboard == _keyboard) return;
+    _keyboard = keyboard;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final slot = _fieldSlot.currentContext;
+      if (mounted && slot != null) Scrollable.ensureVisible(slot, alignment: 0);
+    });
   }
 
   @override
@@ -1630,22 +1655,33 @@ class _TextPromptDialogState extends State<_TextPromptDialog> {
 
   @override
   Widget build(BuildContext context) {
+    // With the keyboard open (or a large font / landscape) title + field +
+    // chips can be taller than the room left, and a plain content Column then
+    // paints the overflow banner over the buttons. `scrollable` lets the title
+    // and content scroll together (the focused field scrolls into view) while
+    // Cancel / Add stay pinned and reachable; the small vertical inset leaves
+    // the keyboard-shrunk window as much room as possible.
     return AlertDialog(
-      title: Text(widget.title),
+      scrollable: true,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 40, vertical: 8),
+      title: Text(context.ui(widget.title)),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          TextField(
-            key: const ValueKey('annotation-text-field'),
-            controller: _controller,
-            autofocus: true,
-            maxLength: 60,
-            textCapitalization: TextCapitalization.sentences,
-            decoration: InputDecoration(
-              hintText: context.ui('e.g. Power point here'),
+          KeyedSubtree(
+            key: _fieldSlot,
+            child: TextField(
+              key: const ValueKey('annotation-text-field'),
+              controller: _controller,
+              autofocus: true,
+              maxLength: 60,
+              textCapitalization: TextCapitalization.sentences,
+              decoration: InputDecoration(
+                hintText: context.ui('e.g. Power point here'),
+              ),
+              onSubmitted: (v) => Navigator.pop(context, v),
             ),
-            onSubmitted: (v) => Navigator.pop(context, v),
           ),
           Wrap(
             spacing: 6,
@@ -1780,10 +1816,14 @@ class _DetailsSheetState extends State<_DetailsSheet> {
   AnnotationUnitOption? _sizeSource() {
     final linked = _optionOf(_itemId);
     if (linked != null) return linked.hasSize ? linked : null;
-    if (widget.units.isEmpty || !widget.units.every((u) => u.hasSize)) return null;
+    if (widget.units.isEmpty || !widget.units.every((u) => u.hasSize))
+      return null;
     final first = widget.units.first;
     final same = widget.units.every(
-      (u) => u.width == first.width && u.height == first.height && u.unit == first.unit,
+      (u) =>
+          u.width == first.width &&
+          u.height == first.height &&
+          u.unit == first.unit,
     );
     return same ? first : null;
   }
@@ -1883,7 +1923,8 @@ class _DetailsSheetState extends State<_DetailsSheet> {
         _label.text = unit.label;
       }
       // Switching the linked board swaps in THAT board's size, unless the person typed their own numbers.
-      if (_sizeIsAuto || (_width.text.trim().isEmpty && _height.text.trim().isEmpty)) {
+      if (_sizeIsAuto ||
+          (_width.text.trim().isEmpty && _height.text.trim().isEmpty)) {
         _sizeIsAuto = true;
         _prefillSize();
       }

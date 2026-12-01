@@ -640,6 +640,7 @@ class _Preview3DScreenState extends State<Preview3DScreen>
     final r = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         title: Text(context.ui(f.label)),
         content: TextField(
           key: const Key('spec_value_field'),

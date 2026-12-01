@@ -30,6 +30,7 @@ class ReviewScreen extends StatelessWidget {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         title: Text(context.uf('Approve v{0}?', [sub.version])),
         content: Column(
           mainAxisSize: MainAxisSize.min,

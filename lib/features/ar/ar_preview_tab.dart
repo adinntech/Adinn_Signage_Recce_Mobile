@@ -1368,6 +1368,7 @@ class _LayoutNameDialogState extends State<_LayoutNameDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
     title: Text(context.ui('Save AR Layout')),
     content: Column(
       mainAxisSize: MainAxisSize.min,

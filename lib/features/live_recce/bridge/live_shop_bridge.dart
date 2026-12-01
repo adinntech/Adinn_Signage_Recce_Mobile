@@ -2,12 +2,21 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../../../data/catalog/signage_catalog.dart';
 import '../../../data/models/models.dart';
 import '../../../state/app_controller.dart';
 import '../../../state/live_link.dart';
 import '../data/recce_api.dart';
 import '../data/recce_controllers.dart';
 import '../data/recce_models.dart';
+
+/// The server's catalog has no "Other" media type, so a custom ("+ Other") media group is stored as an ordinary board line without
+/// a media code; its description travels in this answer (the server keeps answers of any key, text up to 300 characters). The
+/// answer being present is what marks the line as an Other media group when the shop is read again.
+const otherMediaAnswerKey = 'other_media';
+
+/// Sent instead of a description when the group was described by a voice note only (the recording itself stays on the phone).
+const otherMediaVoiceMarker = 'Voice note';
 
 /// Shows ONE shop of the server with the screens built on the local [Shop] / [Board] models (the shop detail page, the media type
 /// picker, the board editor) and carries what the person does there back to the server.
@@ -112,7 +121,9 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink {
   /// Also hidden after the shop has been started (assigned to a login = IN_PROGRESS), as long as nothing was chosen or captured on
   /// it: no media type and no photo. A board the person really worked on always has one of them.
   static bool _isSeed(ShopDetail d, BoardItem b) =>
-      b.mediaCode.isEmpty && (d.status == 'NOT_STARTED' || !d.photos.any((p) => p.mediaKey == b.key && p.removedAt == null));
+      b.mediaCode.isEmpty &&
+      !b.answers.containsKey(otherMediaAnswerKey) && // a custom ("Other") media group has no media code either
+      (d.status == 'NOT_STARTED' || !d.photos.any((p) => p.mediaKey == b.key && p.removedAt == null));
 
   /// The site checklist, electrical survey and per-board answers are kept on this phone only (the server draft does not carry them).
   /// A fresh read of the shop builds new boards, so what was answered is copied over from the boards shown until now; otherwise every
@@ -122,6 +133,17 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink {
     for (final b in fresh) {
       final before = old.boards.where((x) => x.id == b.id).firstOrNull;
       if (before == null) continue;
+      // A voice note of a custom ("Other") media group stays on this phone (the server keeps the typed description only).
+      final spec = b.customMedia;
+      final voice = before.customMedia?.voice;
+      if (spec != null && voice != null) {
+        spec.voice = voice;
+        if (spec.text.trim() == otherMediaVoiceMarker) spec.text = '';
+      }
+      // The server's catalog does not know the "Other" installation, so it is not sent (see _copyBoards): keep it on this phone.
+      if (b.installationCode == null && SignageCatalog.isOtherInstallation(before.installationCode)) {
+        b.installationCode = before.installationCode;
+      }
       // Markings drawn on a photo (the board marked on it) stay with the same photo.
       for (final p in b.photos) {
         final was = before.photos.where((x) => x.id == p.id).firstOrNull;
@@ -216,12 +238,19 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink {
           ),
     ];
     _serverPhotoIds = {..._serverPhotoIds, for (final p in d.photos) ...[p.id, if (p.clientId != null) p.clientId!]};
+    // A custom ("Other") media group: no media code on the server, the description is in an answer.
+    final otherText = b.mediaCode.isEmpty ? b.answers[otherMediaAnswerKey]?.toString().trim() : null;
+    final isOther = otherText != null && otherText.isNotEmpty;
+    final isNlb = b.mediaCode == SignageCatalog.nlb;
     final board = Board(
       id: b.key,
       name: b.isNumbered ? b.label : (media?.shortName ?? b.name),
-      mediaCode: b.mediaCode.isEmpty ? null : b.mediaCode,
+      mediaCode: isOther ? SignageCatalog.otherMedia : (b.mediaCode.isEmpty ? null : b.mediaCode),
+      customMedia: isOther ? CustomSpec(text: otherText) : null,
+      // NLB Single / Double Side are the two NLB fabrication subtypes (the server only keeps single / double).
+      nlbSubtype: isNlb ? (b.sided == 'DOUBLE' ? 'NLB_BOX_FRAME' : 'NLB_SINGLE_FRAME') : null,
       installationCode: b.installationType,
-      answers: Map<String, dynamic>.of(b.answers),
+      answers: {...b.answers}..remove(otherMediaAnswerKey),
       width: b.width,
       height: b.height,
       unit: _unitOf(b.unit),
@@ -344,23 +373,37 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink {
     final next = <BoardItem>[];
     for (final b in shop.boards) {
       final item = ctrl.boards.where((x) => x.key == b.id).firstOrNull ?? BoardItem(key: b.id);
-      final media = (b.mediaCode ?? '').isEmpty ? null : catalog.mediaByCode(b.mediaCode);
+      final isOther = SignageCatalog.isOtherMedia(b.mediaCode);
+      // The server does not know the "Other" media type: it never gets a media code of it (see [otherMediaAnswerKey]).
+      final media = (b.mediaCode ?? '').isEmpty || isOther ? null : catalog.mediaByCode(b.mediaCode);
       final isNew = !ctrl.boards.any((x) => x.key == b.id);
       if (media != null && (isNew || item.mediaCode.isEmpty)) {
         item.mediaCode = media.code;
         item.mediaType = media.shortName;
         item.name = media.name;
         item.seq = nextBoardSeq([...ctrl.boards, ...next], media.shortName);
+      } else if (isOther && (isNew || item.mediaType.isEmpty)) {
+        final other = SignageCatalog.media(SignageCatalog.otherMedia);
+        item.mediaType = other?.shortName ?? 'Other';
+        item.name = other?.name ?? 'Other Media Type';
+        item.seq = nextBoardSeq([...ctrl.boards, ...next], item.mediaType);
       }
-      item.installationType = b.installationCode;
+      // The server's catalog has no "Other" installation either: it stays on this phone ([_keepLocalAnswers]).
+      item.installationType = SignageCatalog.isOtherInstallation(b.installationCode) ? null : b.installationCode;
       item.answers
         ..clear()
         ..addAll(b.answers);
+      if (isOther) {
+        final text = (b.customMedia?.text ?? '').trim();
+        item.answers[otherMediaAnswerKey] = text.isEmpty
+            ? otherMediaVoiceMarker
+            : (text.length > CustomSpec.maxTextLength ? text.substring(0, CustomSpec.maxTextLength) : text);
+      }
       item.width = b.width;
       item.height = b.height;
       item.unit = _unitCode(b.unit);
       item.quantity = b.quantity;
-      item.sided = b.doubleSided == true ? 'DOUBLE' : 'SINGLE';
+      item.sided = b.doubleSided == true || b.isNlbBoxFrame ? 'DOUBLE' : 'SINGLE';
       item.notes = b.textNote;
       item.position = b.units.isEmpty ? '' : b.units.first.placement;
       next.add(item);

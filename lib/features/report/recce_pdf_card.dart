@@ -2,12 +2,12 @@ import '../../l10n/l10n.dart';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
-import 'package:printing/printing.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/common_widgets.dart';
+import '../../core/widgets/save_pdf_flow.dart';
 import '../../data/catalog/signage_catalog.dart';
 import '../../data/models/models.dart';
 import '../../state/app_controller.dart';
@@ -37,6 +37,23 @@ String recceReportFileName(Shop shop, String part, DateTime when) {
   return 'Recce_${clean(shop.name)}_${clean(part)}_$d.pdf';
 }
 
+/// The part of the file name that tells the PDFs of one shop apart:
+/// `All_Media` for the combined report, else the media name(s) of the chosen
+/// groups. Two groups with the same media name (e.g. two Acrylic boards) use
+/// their own board names, so separate PDFs never look alike.
+String recceReportPart(Shop shop, Set<String>? groupIds) {
+  if (groupIds == null) return 'All_Media';
+  String label(Board b) {
+    final media = SignageCatalog.mediaNameLabel(b);
+    final clash = shop.boards.any(
+      (o) => o.id != b.id && SignageCatalog.mediaNameLabel(o) == media,
+    );
+    return clash && b.name.trim().isNotEmpty ? b.name : media;
+  }
+
+  return shop.boards.where((b) => groupIds.contains(b.id)).map(label).join('_');
+}
+
 /// "Recce Report" card on Shop Details: Preview / Download, enabled only
 /// when the whole shop's Vendor Recce is complete.
 class RecceReportCard extends StatefulWidget {
@@ -46,7 +63,8 @@ class RecceReportCard extends StatefulWidget {
   final ReportService? service;
 
   /// Platform adapters for widget tests (null in production): the report
-  /// service (storage), the PDF viewer (printing plugin) and the share sheet.
+  /// service (storage), the PDF viewer (printing plugin) and the Download
+  /// action (when null, Download saves through [FileSaver.sink]).
   static ReportService? testService;
   static Future<void> Function(Uint8List bytes, String name)? testViewer;
   static Future<void> Function(Uint8List bytes, String name)? testShare;
@@ -107,13 +125,11 @@ class _RecceReportCardState extends State<RecceReportCard> {
       final Uint8List? bytes = await _service.read(r);
       if (bytes == null) throw StateError('The PDF file could not be read.');
       if (!mounted) return;
-      final part = ids == null
-          ? 'All_Media'
-          : shop.boards
-                .where((b) => ids.contains(b.id))
-                .map(SignageCatalog.mediaNameLabel)
-                .join('_');
-      final name = recceReportFileName(shop, part, r.generatedAt);
+      final name = recceReportFileName(
+        shop,
+        recceReportPart(shop, ids),
+        r.generatedAt,
+      );
       if (preview && RecceReportCard.testViewer != null) {
         await RecceReportCard.testViewer!(bytes, name);
       } else if (!preview && RecceReportCard.testShare != null) {
@@ -137,7 +153,9 @@ class _RecceReportCardState extends State<RecceReportCard> {
           ),
         );
       } else {
-        await Printing.sharePdf(bytes: bytes, filename: name);
+        // Really store the PDF (Downloads/AdinnRecce) and show where it is;
+        // a save failure is reported there with Retry.
+        await savePdfAndNotify(context, bytes, name);
       }
     } catch (e) {
       if (mounted) {
@@ -190,14 +208,16 @@ class _RecceReportCardState extends State<RecceReportCard> {
                   }),
                   child: Column(
                     children: [
-                      Opacity(
-                        opacity: combinedOk ? 1 : 0.5,
-                        child: RadioListTile<String>(
-                          key: const Key('scope_all'),
-                          value: 'all',
-                          title: Text(context.ui('Combined PDF – All Media Types'),
-                          ),
-                          subtitle: Text(
+                      // enabled:false = it can neither be tapped nor chosen.
+                      RadioListTile<String>(
+                        key: const Key('scope_all'),
+                        value: 'all',
+                        enabled: combinedOk,
+                        title: Text(
+                          context.ui('Combined PDF – All Media Types'),
+                        ),
+                        subtitle: Text(
+                          context.ui(
                             combinedOk
                                 ? 'One PDF with shop details, every board, '
                                       'drawings and 3D views.'
@@ -207,23 +227,34 @@ class _RecceReportCardState extends State<RecceReportCard> {
                         ),
                       ),
                       for (final b in groups)
-                        Opacity(
-                          opacity: readyIds.contains(b.id) ? 1 : 0.5,
-                          child: RadioListTile<String>(
-                            key: Key('scope_${b.id}'),
-                            value: b.id,
-                            title: Text(
-                              'Separate PDF – '
-                              '${SignageCatalog.mediaNameLabel(b)}',
-                            ),
-                            subtitle: Text(
-                              readyIds.contains(b.id)
-                                  ? '${b.name} · ${b.quantity} '
-                                        'board${b.quantity == 1 ? '' : 's'} '
-                                        '· Completed'
-                                  : '${mediaTabStatus(c, b).label} – '
-                                        '${recceReportBlockers(c, shop, groupIds: {b.id}).firstOrNull ?? ''}',
-                            ),
+                        RadioListTile<String>(
+                          key: Key('scope_${b.id}'),
+                          value: b.id,
+                          enabled: readyIds.contains(b.id),
+                          title: Text(
+                            context.uf('Separate PDF – {0}', [
+                              SignageCatalog.mediaNameLabel(b),
+                            ]),
+                          ),
+                          subtitle: Text(
+                            readyIds.contains(b.id)
+                                ? context.uf(
+                                    b.quantity == 1
+                                        ? '{0} · {1} board · Completed'
+                                        : '{0} · {1} boards · Completed',
+                                    [b.name, b.quantity],
+                                  )
+                                : context.uf('{0} – {1}', [
+                                    context.ui(mediaTabStatus(c, b).label),
+                                    context.ui(
+                                      recceReportBlockers(
+                                            c,
+                                            shop,
+                                            groupIds: {b.id},
+                                          ).firstOrNull ??
+                                          '',
+                                    ),
+                                  ]),
                           ),
                         ),
                     ],
@@ -283,16 +314,23 @@ class _RecceReportCardState extends State<RecceReportCard> {
           const SizedBox(height: 6),
           Text(
             recceComplete(c, shop)
-                ? 'Vendor recce complete. Download a combined or media-wise '
-                      'report. (Does not change approval status.)'
+                ? context.ui(
+                    'Vendor recce complete. Download a combined or media-wise '
+                    'report. (Does not change approval status.)',
+                  )
                 : ready
-                ? '${shop.boards.where((b) => groupReportReady(c, shop, b)).length}'
-                      ' of ${shop.boards.length} media type(s) complete – '
-                      'their separate PDF is available. The combined PDF '
-                      'needs every media type completed.'
+                ? context.uf(
+                    '{0} of {1} media type(s) complete – their separate PDF '
+                    'is available. The combined PDF needs every media type '
+                    'completed.',
+                    [
+                      shop.boards.where((b) => groupReportReady(c, shop, b)).length,
+                      shop.boards.length,
+                    ],
+                  )
                 : [
-                    kRecceIncompleteMessage,
-                    ...shopLevelBlockers(reportSource(shop)),
+                    context.ui(kRecceIncompleteMessage),
+                    ...shopLevelBlockers(reportSource(shop)).map(context.ui),
                   ].join(' '),
             key: const Key('recce_report_reason'),
             style: TextStyle(

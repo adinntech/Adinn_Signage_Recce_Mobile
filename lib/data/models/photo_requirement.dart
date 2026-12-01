@@ -5,12 +5,12 @@ import 'models.dart';
 ///
 /// Supersedes the old "two photos per physical board" rule:
 ///   * at least [minPhotos] distinct valid original site photos for the group;
-///   * at least one valid saved signage marking for EACH active physical
-///     board of that group.
+///   * a valid saved signage marking for EACH active physical board of that
+///     group, every board on a photo of its OWN (two boards of a quantity-2
+///     group need two different photos).
 ///
-/// The two photos are SHARED by the whole group. Markings stay per board.
-/// Photo associations (`unitIds`) are not required for the shared photos;
-/// a valid linked signage annotation is what covers a physical board.
+/// Photo associations (`unitIds`) are not required; a valid linked signage
+/// annotation is what covers a physical board.
 class PhotoRequirement {
   const PhotoRequirement({
     required this.photoCount,
@@ -116,16 +116,15 @@ extension BoardPhotoRequirement on Board {
   List<SitePhoto> requirementPhotosOf(SignageUnit u) => groupPhotos;
 
   /// Group-level evidence result.
+  ///
+  /// A group of several physical boards (quantity > 1) needs a DIFFERENT
+  /// photo for each board: a board counts as marked only when it has its own
+  /// photo carrying its signage marking; two boards marked on the one same
+  /// photo cover just one of them (see [_unitsWithOwnPhoto]).
   PhotoRequirement get photoRequirement {
     final ps = groupPhotos;
     final units = activeUnits;
-    final marked = <String>{};
-    for (final u in units) {
-      final covered = ps.any(
-        (p) => hasSignageMarking(p, u, sole: units.length <= 1),
-      );
-      if (covered) marked.add(u.id);
-    }
+    final marked = _unitsWithOwnPhoto(ps, units);
     final missing = <String>[
       for (final u in units)
         if (!marked.contains(u.id)) u.id,
@@ -136,6 +135,47 @@ extension BoardPhotoRequirement on Board {
       totalUnits: units.length,
       missingUnitIds: missing,
     );
+  }
+
+  /// Ids of the boards that can each be given a photo of their own: a photo
+  /// carrying THAT board's signage marking, never the same photo for two
+  /// boards (maximum matching; a single-board group simply needs one marked
+  /// photo).
+  static Set<String> _unitsWithOwnPhoto(
+    List<SitePhoto> photos,
+    List<SignageUnit> units,
+  ) {
+    final sole = units.length <= 1;
+    final options = [
+      for (final u in units)
+        [
+          for (var i = 0; i < photos.length; i++)
+            if (hasSignageMarking(photos[i], u, sole: sole)) i,
+        ],
+    ];
+    final owner = <int, int>{}; // photo index -> unit index
+    bool assign(int u, Set<int> seen) {
+      for (final p in options[u]) {
+        if (!seen.add(p)) continue;
+        final held = owner[p];
+        if (held == null || assign(held, seen)) {
+          owner[p] = u;
+          return true;
+        }
+      }
+      return false;
+    }
+
+    if (sole) {
+      return {
+        for (var u = 0; u < units.length; u++)
+          if (options[u].isNotEmpty) units[u].id,
+      };
+    }
+    for (var u = 0; u < units.length; u++) {
+      assign(u, <int>{});
+    }
+    return {for (final u in owner.values) units[u].id};
   }
 
   /// Legacy per-unit accessor. Photo count is the shared group count; the

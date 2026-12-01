@@ -635,10 +635,57 @@ class SignageCatalog {
     MediaOption(key: mdf, label: 'MDF', mediaCode: mdf),
   ];
 
+  /// NLB Single Side and NLB Double Side are two fabrication subtypes of ONE
+  /// NLB media: a shop holds NLB as one subtype only. (GSB single / double
+  /// stay independent.)
+  static bool isNlbOption(MediaOption o) => o.mediaCode == nlb;
+
+  /// Error when [plans] would put NLB twice in one request, or add NLB to a
+  /// shop that already has NLB boards ([existing], any subtype). Null = fine.
+  static String? nlbConflict(
+    Iterable<Board> existing,
+    List<MediaGroupPlan> plans,
+  ) {
+    final wanted = plans.where((p) => isNlbOption(p.option)).length;
+    if (wanted > 1) return nlbOnlyOneSubtypeMessage;
+    if (wanted == 1 && existing.any((b) => b.mediaCode == nlb)) {
+      return 'NLB is already added to this shop.';
+    }
+    return null;
+  }
+
+  /// The NLB option key a board stands for: its fabrication subtype, else
+  /// (older records without one) its sidedness; single side when neither is
+  /// known.
+  static String nlbKeyOf(Board b) =>
+      b.nlbSubtype ??
+      (b.doubleSided == true ? 'NLB_BOX_FRAME' : 'NLB_SINGLE_FRAME');
+
+  /// The NLB subtype the shop already holds on boards OTHER than [board], or
+  /// null when [board] is the shop's only NLB (so its subtype is free to
+  /// choose). Every NLB board of a shop shares one subtype.
+  static String? nlbSubtypeHeldByOthers(Iterable<Board> boards, Board board) {
+    for (final o in boards) {
+      if (!identical(o, board) && o.id != board.id && o.mediaCode == nlb) {
+        return nlbKeyOf(o);
+      }
+    }
+    return null;
+  }
+
+  static const nlbOtherSubtypeMessage =
+      'NLB is already added as {0}; every NLB board of a shop uses it.';
+
+  static const nlbOnlyOneSubtypeMessage =
+      'NLB can be added as Single Side or Double Side, not both.';
+
   /// Validates a popup configuration. Returns an error message or null.
   static String? validateGroupPlans(int totalBoards, List<MediaGroupPlan> p) {
     if (totalBoards < 1) return 'At least one board is required.';
     if (p.isEmpty) return 'Select at least one media type.';
+    if (p.where((e) => isNlbOption(e.option)).length > 1) {
+      return nlbOnlyOneSubtypeMessage;
+    }
     if (p.length > totalBoards) {
       return 'Media types cannot exceed the number of boards.';
     }

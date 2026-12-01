@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 import 'package:record/record.dart';
@@ -217,6 +218,9 @@ class _OtherSpecDialogState extends State<_OtherSpecDialog> {
               controller: _text,
               minLines: 2,
               maxLines: 4,
+              inputFormatters: [
+                LengthLimitingTextInputFormatter(CustomSpec.maxTextLength),
+              ],
               decoration: InputDecoration(hintText: widget.hint, isDense: true),
             ),
             const SizedBox(height: 12),

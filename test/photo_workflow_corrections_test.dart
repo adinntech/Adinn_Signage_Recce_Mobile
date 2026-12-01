@@ -61,7 +61,8 @@ void main() {
   });
 
   group('A. group-level photo evidence matrix', () {
-    test('both boards marked on one photo + second photo = complete', () {
+    test('both boards marked on one photo + second photo = incomplete: each '
+        'board needs its own photo', () {
       final b = _group();
       final u1 = b.units[0].id, u2 = b.units[1].id;
       b.photos.addAll([
@@ -69,8 +70,21 @@ void main() {
         _photo('2', 'demo://2'),
       ]);
       final r = b.photoRequirement;
-      expect(r.isComplete, isTrue);
+      expect(r.isComplete, isFalse);
       expect(r.photoCount, 2);
+      expect(r.markedCount, 1);
+      expect(r.missingUnitIds, [u2]);
+    });
+
+    test('each board marked on its own photo = complete', () {
+      final b = _group();
+      final u1 = b.units[0].id, u2 = b.units[1].id;
+      b.photos.addAll([
+        _photo('1', 'demo://1', marks: [_mark('m1', u1)]),
+        _photo('2', 'demo://2', marks: [_mark('m2', u2)]),
+      ]);
+      final r = b.photoRequirement;
+      expect(r.isComplete, isTrue);
       expect(r.markedCount, 2);
       expect(r.missingUnitIds, isEmpty);
     });
@@ -131,8 +145,8 @@ void main() {
       final b = _group();
       final u1 = b.units[0].id, u2 = b.units[1].id;
       b.photos.addAll([
-        _photo('1', 'demo://1', marks: [_mark('m1', u1), _mark('m2', u2)]),
-        _photo('2', 'demo://2'),
+        _photo('1', 'demo://1', marks: [_mark('m1', u1)]),
+        _photo('2', 'demo://2', marks: [_mark('m2', u2)]),
       ]);
       expect(b.photoRequirement.isComplete, isTrue);
       b.units.add(SignageUnit(id: 'u3'));
@@ -145,12 +159,8 @@ void main() {
     test('independent media groups never share evidence', () {
       final a = _group();
       a.photos.addAll([
-        _photo(
-          '1',
-          'demo://1',
-          marks: [_mark('m1', a.units[0].id), _mark('m2', a.units[1].id)],
-        ),
-        _photo('2', 'demo://2'),
+        _photo('1', 'demo://1', marks: [_mark('m1', a.units[0].id)]),
+        _photo('2', 'demo://2', marks: [_mark('m2', a.units[1].id)]),
       ]);
       final other = Board(
         id: 'other',

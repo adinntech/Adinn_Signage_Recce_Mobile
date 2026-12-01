@@ -182,6 +182,7 @@ class _QuantitySizeSectionState extends State<QuantitySizeSection> {
     final v = await showDialog<int>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         title: Text(context.ui('Number of Boards')),
         content: TextField(
           key: const Key('qty_input'),

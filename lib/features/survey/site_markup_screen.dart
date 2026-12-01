@@ -191,6 +191,7 @@ class _SiteMarkupScreenState extends State<SiteMarkupScreen> {
     final r = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         title: Text(title),
         content: TextField(
           key: const ValueKey('markup_text_field'),
@@ -576,6 +577,7 @@ class _SiteMarkupScreenState extends State<SiteMarkupScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         title: Text(
           e != null
               ? '${e.code} – ${e.kind.label}'

@@ -23,16 +23,40 @@ class AddMediaResult {
 }
 
 /// Option keys of the media subtypes that [shop] already has (they are not
-/// offered again).
+/// offered again). NLB boards of ANY subtype (also one without a recorded
+/// subtype) count, so the NLB options are never offered a second time.
 Set<String> existingMediaKeys(Shop shop) => {
   for (final b in shop.boards)
     for (final o in SignageCatalog.mediaOptions)
       if (o.mediaCode == b.mediaCode &&
-          (o.mediaCode != SignageCatalog.gsb || o.doubleSided == (b.doubleSided == true)) &&
-          (o.mediaCode != SignageCatalog.nlb ||
-              o.nlbSubtype == b.nlbSubtype))
+          (o.mediaCode != SignageCatalog.gsb ||
+              o.doubleSided == (b.doubleSided == true)) &&
+          (o.mediaCode != SignageCatalog.nlb || o.key == SignageCatalog.nlbKeyOf(b)))
         o.key,
 };
+
+/// Why [o] cannot be picked right now, or null when it can: it is already in
+/// the shop, NLB is already there as the other subtype, or the other NLB
+/// subtype is selected in the open sheet. NLB Single Side and Double Side are
+/// two subtypes of ONE NLB media: a shop holds only one of them.
+({String reason, List<Object> args})? mediaOptionBlock(
+  MediaOption o,
+  Set<String> existing,
+  Iterable<String> selected,
+) {
+  if (existing.contains(o.key)) return (reason: 'already added', args: const []);
+  if (!SignageCatalog.isNlbOption(o)) return null;
+  for (final other in SignageCatalog.mediaOptions) {
+    if (other.key == o.key || !SignageCatalog.isNlbOption(other)) continue;
+    if (existing.contains(other.key)) {
+      return (reason: 'already added as {0}', args: [other.label]);
+    }
+    if (selected.contains(other.key)) {
+      return (reason: '{0} is selected', args: [other.label]);
+    }
+  }
+  return null;
+}
 
 /// "+ Add media type": media selection straight away (no quantity / media
 /// count questions). Returns null when cancelled.
@@ -68,10 +92,25 @@ Future<List<Board>> runAddMedia(
   );
   if (result == null) return const [];
   try {
-    if (result.other != null) return [c.addOtherMedia(shopId, result.other!)];
-    return c.addMediaGroups(shopId, result.plans);
+    final other = result.other;
+    // Validate the custom description first: nothing is created when it is
+    // invalid (the selected media types are then not created either).
+    if (other != null && !other.isValid) {
+      throw ArgumentError('Enter a description or record a voice note.');
+    }
+    final created = result.plans.isEmpty
+        ? <Board>[]
+        : c.addMediaGroups(shopId, result.plans);
+    if (other != null) created.add(c.addOtherMedia(shopId, other));
+    return created;
   } on Object catch (e) {
-    if (context.mounted) showSnack(context, '$e', error: true);
+    if (context.mounted) {
+      showSnack(
+        context,
+        context.ui(e is ArgumentError ? '${e.message}' : '$e'),
+        error: true,
+      );
+    }
     return const [];
   }
 }
@@ -88,11 +127,35 @@ class AddMediaSheet extends StatefulWidget {
 class _AddMediaSheetState extends State<AddMediaSheet> {
   final List<String> _selected = []; // option keys, in tap order
   bool _done = false; // a double tap never creates twice
+  bool _otherOpen = false; // the "+ Other" dialog is open
 
   void _finish(AddMediaResult r) {
     if (_done) return;
     _done = true;
     Navigator.of(context).pop(r);
+  }
+
+  /// The selected media types, in tap order (one group each).
+  List<MediaGroupPlan> _plans() => [
+    for (final k in _selected)
+      MediaGroupPlan(
+        SignageCatalog.mediaOptions.firstWhere((o) => o.key == k),
+        1,
+      ),
+  ];
+
+  /// "+ Other": a custom media described by text or voice. Whatever is
+  /// selected in the sheet is created together with it.
+  Future<void> _addOther() async {
+    if (_done || _otherOpen) return;
+    _otherOpen = true;
+    final spec = await showOtherSpecDialog(
+      context,
+      title: context.t.otherMediaTitle,
+      hint: context.t.otherMediaHint,
+    );
+    _otherOpen = false;
+    if (spec != null && mounted) _finish(AddMediaResult(_plans(), other: spec));
   }
 
   @override
@@ -133,7 +196,7 @@ class _AddMediaSheetState extends State<AddMediaSheet> {
                         key: Key('opt_${o.key}'),
                         option: o,
                         selected: _selected.contains(o.key),
-                        added: widget.existing.contains(o.key),
+                        block: mediaOptionBlock(o, widget.existing, _selected),
                         onTap: () => setState(() {
                           if (!_selected.remove(o.key)) _selected.add(o.key);
                         }),
@@ -148,16 +211,7 @@ class _AddMediaSheetState extends State<AddMediaSheet> {
                       child: InkWell(
                         key: const Key('opt_OTHER'),
                         borderRadius: BorderRadius.circular(12),
-                        onTap: () async {
-                          final spec = await showOtherSpecDialog(
-                            context,
-                            title: context.t.otherMediaTitle,
-                            hint: context.t.otherMediaHint,
-                          );
-                          if (spec != null && mounted) {
-                            _finish(AddMediaResult(const [], other: spec));
-                          }
-                        },
+                        onTap: _addOther,
                         child: Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 12,
@@ -200,17 +254,7 @@ class _AddMediaSheetState extends State<AddMediaSheet> {
                 key: const Key('sheet_next'),
                 onPressed: _selected.isEmpty
                     ? null
-                    : () => _finish(
-                        AddMediaResult([
-                          for (final k in _selected)
-                            MediaGroupPlan(
-                              SignageCatalog.mediaOptions.firstWhere(
-                                (o) => o.key == k,
-                              ),
-                              1,
-                            ),
-                        ]),
-                      ),
+                    : () => _finish(AddMediaResult(_plans())),
                 child: Text(context.ui('Continue')),
               ),
             ],
@@ -226,28 +270,30 @@ class _OptionRow extends StatelessWidget {
     super.key,
     required this.option,
     required this.selected,
-    required this.added,
+    required this.block,
     required this.onTap,
   });
 
   final MediaOption option;
   final bool selected;
 
-  /// Already in this shop: not offered again.
-  final bool added;
+  /// Why the option cannot be picked (already in this shop, or the other NLB
+  /// subtype is taken / selected); null = selectable.
+  final ({String reason, List<Object> args})? block;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final m = SignageCatalog.media(option.mediaCode);
+    final blocked = block != null;
     return Opacity(
-      opacity: added ? 0.5 : 1,
+      opacity: blocked ? 0.5 : 1,
       child: Material(
         color: selected ? AdinnColors.redLight : Colors.white,
         borderRadius: BorderRadius.circular(12),
         child: InkWell(
           borderRadius: BorderRadius.circular(12),
-          onTap: added ? null : onTap,
+          onTap: blocked ? null : onTap,
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             decoration: BoxDecoration(
@@ -262,8 +308,8 @@ class _OptionRow extends StatelessWidget {
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
-                    added
-                        ? '${context.mediaLabel(option.label)} · ${context.ui('already added')}'
+                    blocked
+                        ? '${context.mediaLabel(option.label)} · ${context.uf(block!.reason, [for (final a in block!.args) context.mediaLabel('$a')])}'
                         : context.mediaLabel(option.label),
                     style: const TextStyle(fontWeight: FontWeight.w700),
                   ),

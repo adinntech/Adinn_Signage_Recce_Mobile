@@ -12,7 +12,7 @@ import '../gsb/gsb_comparison_service.dart';
 import '../gsb/gsb_rules.dart';
 import '../gsb/gsb_view.dart';
 import 'live_preview_render.dart';
-import 'preview_gallery.dart' show openComparisonPdf;
+import 'preview_gallery.dart' show saveComparisonPdf;
 
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
@@ -321,8 +321,14 @@ class _LivePreviewTabState extends State<LivePreviewTab> {
           SnackBar(
             content: Text(context.ui('Live preview + day / night PDF saved')),
             action: SnackBarAction(
-              label: 'OPEN PDF',
-              onPressed: () => openComparisonPdf(pdfPath, shop.name),
+              label: context.ui('DOWNLOAD PDF'),
+              onPressed: () => saveComparisonPdf(
+                context,
+                pdfPath,
+                shop.name,
+                boardName: b.name,
+                capturedAt: capture.createdAt,
+              ),
             ),
           ),
         );

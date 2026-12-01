@@ -134,13 +134,6 @@ void main() {
               w: 4,
               h: 3,
             ),
-            Annotation(
-              id: 'm2',
-              type: AnnotationType.rectangle,
-              itemId: group.units[1].id,
-              w: 4,
-              h: 3,
-            ),
           ],
         ),
         SitePhoto(
@@ -150,6 +143,15 @@ void main() {
           capturedAt: DateTime(2026),
           width: 10,
           height: 10,
+          annotations: [
+            Annotation(
+              id: 'm2',
+              type: AnnotationType.rectangle,
+              itemId: group.units[1].id,
+              w: 4,
+              h: 3,
+            ),
+          ],
         ),
       ]);
       expect(group.photoRequirement.photoCount, 2);

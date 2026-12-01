@@ -224,6 +224,7 @@ class _ReferenceCard extends StatelessWidget {
     final reason = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         title: Text(context.ui('Reject reference')),
         content: TextField(
           key: const Key('ref_reject_reason'),

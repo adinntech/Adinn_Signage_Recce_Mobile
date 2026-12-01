@@ -1,26 +1,64 @@
 import '../../l10n/l10n.dart';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
-import 'package:printing/printing.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/common_widgets.dart';
+import '../../core/widgets/save_pdf_flow.dart';
+import '../../data/storage/web_media.dart';
 import '../../data/catalog/signage_catalog.dart';
 import '../../data/models/models.dart';
 import '../../state/app_controller.dart';
 import '../../core/widgets/adinn_app_bar.dart';
 
-/// Opens / shares a saved GSB day-night comparison PDF.
-Future<void> openComparisonPdf(String path, String shopName) async {
-  final file = File(path);
-  if (!await file.exists()) return;
-  final safe = shopName.replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_');
-  await Printing.sharePdf(
-    bytes: await file.readAsBytes(),
-    filename: 'GSB_Day_Night_$safe.pdf',
+/// File name of a day / night comparison PDF: shop, board and the capture
+/// time, so two boards (or two captures) of one shop never look alike.
+String comparisonPdfFileName(
+  String shopName,
+  String boardName,
+  DateTime capturedAt,
+) {
+  String clean(String s) => s
+      .replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_')
+      .replaceAll(RegExp(r'^_+|_+$'), '');
+  String two(int n) => n.toString().padLeft(2, '0');
+  final when =
+      '${capturedAt.year}${two(capturedAt.month)}${two(capturedAt.day)}_'
+      '${two(capturedAt.hour)}${two(capturedAt.minute)}';
+  final parts = [clean(shopName), clean(boardName)]
+      .where((p) => p.isNotEmpty)
+      .join('_');
+  return 'GSB_Day_Night_${parts.isEmpty ? 'Shop' : parts}_$when.pdf';
+}
+
+/// Saves a GSB day-night comparison PDF to Downloads/AdinnRecce (a browser
+/// download in Chrome) and shows where it went, with Open and Share.
+Future<void> saveComparisonPdf(
+  BuildContext context,
+  String path,
+  String shopName, {
+  String boardName = '',
+  required DateTime capturedAt,
+}) async {
+  final Uint8List bytes;
+  if (isMemPath(path)) {
+    final mem = getMem(path);
+    if (mem == null) return;
+    bytes = mem;
+  } else {
+    final file = File(path);
+    if (!await file.exists()) return;
+    bytes = await file.readAsBytes();
+  }
+  if (!context.mounted) return;
+  await savePdfAndNotify(
+    context,
+    bytes,
+    comparisonPdfFileName(shopName, boardName, capturedAt),
   );
 }
 
@@ -196,18 +234,21 @@ class PreviewViewerScreen extends StatelessWidget {
           if (capture.comparisonPdf != null)
             IconButton(
               key: const ValueKey('open-comparison-pdf'),
-              tooltip: context.ui('Day / Night comparison PDF'),
+              tooltip: context.ui('Download Day / Night comparison PDF'),
               icon: const Icon(Icons.picture_as_pdf_outlined),
               onPressed: () async {
                 final shop = context.read<AppController>().shop(capture.shopId);
                 try {
-                  await openComparisonPdf(
+                  await saveComparisonPdf(
+                    context,
                     capture.comparisonPdf!,
                     shop?.name ?? board.name,
+                    boardName: board.name,
+                    capturedAt: capture.createdAt,
                   );
                 } catch (e) {
                   if (context.mounted) {
-                    showSnack(context, context.uf('Could not open PDF: {0}', [e]), error: true);
+                    showSnack(context, context.uf('Could not save the PDF: {0}', [e]), error: true);
                   }
                 }
               },

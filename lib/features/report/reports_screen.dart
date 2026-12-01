@@ -7,7 +7,9 @@ import 'package:provider/provider.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
+import '../../core/utils/save_file.dart';
 import '../../core/widgets/common_widgets.dart';
+import '../../core/widgets/save_pdf_flow.dart';
 import '../../data/models/models.dart';
 import '../../state/app_controller.dart';
 import 'report_data.dart';
@@ -29,6 +31,8 @@ class ReportsScreen extends StatefulWidget {
 class _ReportsScreenState extends State<ReportsScreen> {
   late final ReportService _service = widget.service ?? ReportService();
   bool _busy = false;
+  // Download is running (reading the file + writing it to Downloads).
+  bool _downloading = false;
   String _progress = '';
 
   Future<void> _generate() async {
@@ -96,11 +100,24 @@ class _ReportsScreenState extends State<ReportsScreen> {
     );
   }
 
+  /// Saves a copy in Downloads/AdinnRecce (not only the app's private folder).
+  Future<void> _download(Shop? shop, RecceReport r) async {
+    if (_downloading) return;
+    setState(() => _downloading = true);
+    try {
+      final bytes = await _bytes(r);
+      if (bytes == null || !mounted) return;
+      await savePdfAndNotify(context, bytes, _fileName(shop, r));
+    } finally {
+      if (mounted) setState(() => _downloading = false);
+    }
+  }
+
   Future<void> _share(Shop? shop, RecceReport r) async {
     final bytes = await _bytes(r);
     if (bytes == null || !mounted) return;
     try {
-      await Printing.sharePdf(bytes: bytes, filename: _fileName(shop, r));
+      await sharePdfFile(bytes, _fileName(shop, r));
     } catch (e) {
       if (mounted) {
         showSnack(context, context.uf('Sharing is not available: {0}', [e]), error: true);
@@ -225,8 +242,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
             ),
           ],
           const SizedBox(height: 4),
-          Text(context.ui('Saved on this device only. Preview, then share via the Android '
-            'share sheet if needed.'),
+          Text(context.ui('Reports are kept on this device. Download saves a copy to '
+            'Downloads/AdinnRecce; Share opens the Android share sheet.'),
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 11.5, color: AdinnColors.muted),
           ),
@@ -278,14 +295,23 @@ class _ReportsScreenState extends State<ReportsScreen> {
                         color: AdinnColors.muted,
                       ),
                     ),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.end,
+                    Wrap(
+                      alignment: WrapAlignment.end,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         TextButton.icon(
                           key: Key('report_preview_${r.id}'),
                           onPressed: () => _preview(shop, r),
                           icon: const Icon(Icons.visibility_outlined, size: 18),
                           label: Text(context.ui('Preview')),
+                        ),
+                        TextButton.icon(
+                          key: Key('report_download_${r.id}'),
+                          onPressed: _downloading
+                              ? null
+                              : () => _download(shop, r),
+                          icon: const Icon(Icons.download_outlined, size: 18),
+                          label: Text(context.ui('Download')),
                         ),
                         TextButton.icon(
                           key: Key('report_share_${r.id}'),
@@ -347,6 +373,7 @@ class _ReportPreviewScreenState extends State<ReportPreviewScreen> {
   late bool? _shownTamil = widget.initialTamil;
   int _token = 0;
   bool _loading = false;
+  bool _saving = false;
   Object? _error;
 
   @override
@@ -381,9 +408,31 @@ class _ReportPreviewScreenState extends State<ReportPreviewScreen> {
     }
   }
 
+  Future<void> _save() async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      await savePdfAndNotify(context, _bytes, widget.fileName);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AdinnAppBar(title: Text(widget.title)),
+    appBar: AdinnAppBar(
+      title: Text(widget.title),
+      actions: [
+        // Saves exactly the PDF on screen (the language currently shown).
+        if (!_loading && _error == null)
+          IconButton(
+            key: const Key('report_preview_save'),
+            tooltip: context.ui('Download PDF'),
+            icon: const Icon(Icons.download_outlined),
+            onPressed: _saving ? null : _save,
+          ),
+      ],
+    ),
     body: _loading
         ? const Center(
             key: Key('report_preview_loading'),
