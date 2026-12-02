@@ -26,6 +26,7 @@ List<String> validateForSubmit({
   Set<String> pendingCategories = const {},
   List<MissingEvidence> serverMissing = const [],
   List<String> installationProblems = const [],
+  bool shopInstallationRequired = true,
   List<PhotoCategoryDef> Function(BoardItem board)? photoCategoriesFor,
 }) {
   final problems = <String>[];
@@ -67,7 +68,7 @@ List<String> validateForSubmit({
   // Each board's own installation requirement (its installation method and the site questions of its media type), first submit only.
   problems.addAll(installationProblems);
 
-  final open = installation.unanswered;
+  final open = shopInstallationRequired ? installation.unanswered : const <String>[];
   if (open.isNotEmpty) problems.add('Installation not answered: ${open.join(', ')}');
   final height = installation.heightProblem;
   if (height != null) problems.add(height);

@@ -384,7 +384,10 @@ class ShopDetailController extends ChangeNotifier {
   }
 
   /// Install step: the five required answers are given (the rest of the tab is optional).
-  bool get installDone => installation.unanswered.isEmpty && installation.heightProblem == null;
+  bool get installDone => (_boardsOwnInstallation || installation.unanswered.isEmpty) && installation.heightProblem == null;
+
+  /// Boards that carry their own installation requirement (method + site questions) replace the old shop-level yes / no list.
+  bool get _boardsOwnInstallation => boards.any((b) => needsInstallation(b));
 
   /// A board changes its media type from the cards. A single older line (no number yet) becomes a numbered board of the new type
   /// (GSB-01 ...); a line that stands for several boards only takes the name, because one number cannot name several boards.
@@ -831,6 +834,7 @@ class ShopDetailController extends ChangeNotifier {
         photos: detail?.photos ?? const [],
         boards: boards,
         installation: installation,
+        shopInstallationRequired: !_boardsOwnInstallation,
         installationProblems: [for (final b in boards) ...installationProblems(b)],
         pendingUploads: pending.length,
         reworks: detail?.reworks ?? const [],
