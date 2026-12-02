@@ -852,8 +852,15 @@ void main() {
       await tester.pageBack();
       await tester.pumpAndSettle();
 
-      // 5. DONE: both boards complete -> back to Shop Details.
+      // 5. DONE: both boards complete -> the next incomplete media group
+      // (Acrylic) opens; back returns to Shop Details.
       await _tap(tester, 'step_next_6');
+      expect(
+        tester.widget<BoardEditorScreen>(find.byType(BoardEditorScreen)).boardId,
+        acrylic.id,
+      );
+      await tester.pageBack();
+      await tester.pumpAndSettle();
       expect(find.byType(BoardEditorScreen), findsNothing);
       expect(find.byType(ShopDetailScreen), findsOneWidget);
 

@@ -37,7 +37,7 @@ Set<String> existingMediaKeys(Shop shop) => {
 
 /// Why [o] cannot be picked right now, or null when it can: that very option
 /// is already in the shop (its quantity is edited on the board, not added
-/// again), or its Single / Double Side partner (NLB or GSB) is selected in the
+/// again), or its NLB Single / Double Side partner is selected in the
 /// open sheet. Boards already in the shop never block the partner option: NLB
 /// Single Side with quantity 2 still leaves NLB Double Side available.
 ({String reason, List<Object> args})? mediaOptionBlock(
@@ -46,9 +46,8 @@ Set<String> existingMediaKeys(Shop shop) => {
   Iterable<String> selected,
 ) {
   if (existing.contains(o.key)) return (reason: 'already added', args: const []);
-  if (o.mediaCode != SignageCatalog.nlb && o.mediaCode != SignageCatalog.gsb) {
-    return null;
-  }
+  // GSB Single / Double are independent subtypes; only NLB is one-subtype.
+  if (o.mediaCode != SignageCatalog.nlb) return null;
   for (final other in SignageCatalog.mediaOptions) {
     if (other.key == o.key || other.mediaCode != o.mediaCode) continue;
     if (selected.contains(other.key)) {

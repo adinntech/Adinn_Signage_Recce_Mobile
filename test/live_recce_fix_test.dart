@@ -80,6 +80,7 @@ class _FakeApi extends RecceApi {
   Future<ShopListPage> Function()? onShops;
   Future<ShopDetail> Function()? onDetail;
   int saveCalls = 0;
+  List<BoardItem>? lastItems;
   final deleted = <String>[];
 
   @override
@@ -91,6 +92,7 @@ class _FakeApi extends RecceApi {
   @override
   Future<ShopDetail> saveDraft(String siteId, {List<BoardItem>? mediaItems, Installation? installation, String? notes}) async {
     saveCalls++;
+    lastItems = mediaItems == null ? null : [...mediaItems];
     return onDetail!();
   }
 
@@ -204,25 +206,16 @@ void main() {
     });
   });
 
-  group('3. no boards: nothing is sent and the message is clear', () {
-    test('RecceApi refuses an empty board list instead of dropping it from the body', () async {
-      expect(() => RecceApi(Dio()).saveDraft('s1', mediaItems: const []), throwsA(isA<RecceInputException>()));
-    });
-
-    test('saveDraft with zero boards returns the message and never calls the server', () async {
+  group('3. no boards: removing the last media type is saved on the server', () {
+    test('saveDraft with zero boards sends the empty list (the removal persists)', () async {
       final api = _FakeApi()..onDetail = () async => ShopDetail.fromJson(_detail());
       final queue = UploadQueue(api, autoRetry: false);
       final c = ShopDetailController(api, queue, 's1');
       await c.load();
       c.removeBoard(c.boards.single);
-      expect(await c.saveDraft(), noBoardsSaveMessage);
-      expect(api.saveCalls, 0);
-      c.addBoard();
-      c.boards.single
-        ..width = 6
-        ..height = 4;
       expect(await c.saveDraft(), isNull);
       expect(api.saveCalls, 1);
+      expect(api.lastItems, isEmpty);
       c.dispose();
       queue.dispose();
     });

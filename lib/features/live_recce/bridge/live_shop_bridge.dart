@@ -411,10 +411,8 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink, LiveLinkPho
       _copyBoards(shop);
       await _syncPhotos(shop);
       _syncMarkedSoon(fromEdit: true);
-      if (ctrl.boards.isEmpty) {
-        // The server needs one board to save; with none there is nothing to keep yet.
-        ctrl.dirty = false;
-      } else if (ctrl.dirty) {
+      // An empty list is saved too: removing the last media type must reach the server, or it comes back on the next read.
+      if (ctrl.dirty) {
         // The journal is written before the request: a save that never arrives (no network, app killed) is not lost with the screen.
         await _journalWrite();
         error = await ctrl.saveDraft();
@@ -476,7 +474,8 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink, LiveLinkPho
     if (journal == null || _disposed) return false;
     final serverAt = _serverDetailsAt;
     final base = journal.baseAt;
-    if (journal.boards.isEmpty || (serverAt != null && (base == null || serverAt.isAfter(base)))) {
+    // An empty journal is a real unsent edit (the last media type removed), not "nothing to restore".
+    if (serverAt != null && (base == null || serverAt.isAfter(base))) {
       await c.clear(userId, siteId);
       return false;
     }
@@ -570,6 +569,14 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink, LiveLinkPho
     final d = ctrl.detail;
     if (d == null) return;
     final localIds = {for (final b in shop.boards) for (final p in b.photos) p.id};
+    // Uploads still queued for a removed media type would re-attach photos to it on the server: drop them.
+    final boardIds = {for (final b in shop.boards) b.id};
+    for (final u in ctrl.queue.forShop(siteId)) {
+      if (u.mediaKey.isNotEmpty && !boardIds.contains(u.mediaKey)) {
+        ctrl.queue.cancel(u.id);
+        _queuedIds.remove(u.id);
+      }
+    }
     for (final b in shop.boards) {
       final saved = d.mediaItems.where((m) => m.key == b.id).firstOrNull;
       for (final p in b.photos) {
@@ -595,7 +602,8 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink, LiveLinkPho
       }
     }
     for (final ph in d.photos) {
-      if (ph.isDraft && ph.removedAt == null && ph.mediaKey.isNotEmpty && !localIds.contains(ph.id) && !localIds.contains(ph.clientId) && d.mediaItems.any((m) => m.key == ph.mediaKey)) {
+      if (ph.isDraft && ph.removedAt == null && ph.mediaKey.isNotEmpty && !localIds.contains(ph.id) && !localIds.contains(ph.clientId) && boardIds.contains(ph.mediaKey)) {
+        // Photos of a removed media type are dropped by the draft save itself (atomically, shared files kept).
         await ctrl.deletePhoto(ph);
       }
     }

@@ -218,10 +218,11 @@ void main() {
       expect(mediaOptionBlock(_o('NLB_SINGLE_FRAME'), none, const []), isNull);
     });
 
-    test('GSB single selected disables GSB double in the sheet (and back); other media never block each other', () async {
+    test('GSB single and GSB double never block each other in the sheet; NLB sides still do', () async {
       const none = <String>{};
-      expect(mediaOptionBlock(_o('GSB_DOUBLE'), none, ['GSB_SINGLE'])!.reason, '{0} is selected');
-      expect(mediaOptionBlock(_o('GSB_SINGLE'), none, ['GSB_DOUBLE'])!.reason, '{0} is selected');
+      expect(mediaOptionBlock(_o('GSB_DOUBLE'), none, ['GSB_SINGLE']), isNull);
+      expect(mediaOptionBlock(_o('GSB_SINGLE'), none, ['GSB_DOUBLE']), isNull);
+      expect(mediaOptionBlock(_o('NLB_BOX_FRAME'), none, ['NLB_SINGLE_FRAME'])!.reason, '{0} is selected');
       expect(mediaOptionBlock(_o('GSB_SINGLE'), none, ['GSB_SINGLE']), isNull);
       expect(mediaOptionBlock(_o('FOAM_VINYL'), none, ['NLB_SINGLE_FRAME', 'GSB_SINGLE']), isNull);
       // GSB single added: only GSB single is blocked.
@@ -488,22 +489,22 @@ void main() {
       expect(results.single!.plans.map((p) => p.option.key), ['NLB_BOX_FRAME']);
     });
 
-    testWidgets('GSB Single selected disables GSB Double (and back); Foam Vinyl + one NLB combined; tap order kept', (tester) async {
+    testWidgets('GSB Single and GSB Double both selectable; deselecting one keeps the other; Foam Vinyl + one NLB combined; tap order kept', (tester) async {
       _phone(tester);
       final results = await _openSheet(tester);
       await _tap(tester, 'opt_GSB_DOUBLE');
-      expect(_enabled(tester, 'opt_GSB_DOUBLE'), isTrue, reason: 'can still be unselected');
-      expect(_enabled(tester, 'opt_GSB_SINGLE'), isFalse);
-      expect(find.text('GSB Single Side · GSB Double Side is selected'), findsOneWidget);
-      await _tap(tester, 'opt_GSB_DOUBLE');
       expect(_enabled(tester, 'opt_GSB_SINGLE'), isTrue);
-      await _tap(tester, 'opt_GSB_DOUBLE');
+      await _tap(tester, 'opt_GSB_SINGLE');
+      await _tap(tester, 'opt_GSB_SINGLE'); // deselect: GSB Double stays selected
+      await _tap(tester, 'opt_GSB_SINGLE');
       await _tap(tester, 'opt_FOAM_VINYL');
       await _tap(tester, 'opt_NLB_SINGLE_FRAME');
+      expect(_enabled(tester, 'opt_NLB_BOX_FRAME'), isFalse, reason: 'NLB stays one subtype');
       await _tap(tester, 'sheet_next');
       expect(results, hasLength(1));
       expect(results.single!.plans.map((p) => p.option.key), [
         'GSB_DOUBLE',
+        'GSB_SINGLE',
         'FOAM_VINYL',
         'NLB_SINGLE_FRAME',
       ]);

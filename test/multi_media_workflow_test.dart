@@ -223,16 +223,17 @@ void main() {
       expect(r, [null]);
     });
 
-    testWidgets('several media: one board per media (GSB Single + Double are picked one at a time)', (tester) async {
+    testWidgets('several media: one board per media (GSB Single + Double together)', (tester) async {
       _phone(tester, h: 1400);
       final r = await _openSheet(tester);
       await _tap(tester, 'opt_GSB_SINGLE');
-      await _tap(tester, 'opt_GSB_DOUBLE'); // disabled while GSB Single is selected
+      await _tap(tester, 'opt_GSB_DOUBLE');
       await _tap(tester, 'opt_OWV');
       await _tap(tester, 'sheet_next');
       final res = r.single!;
       expect(res.plans.map((p) => p.option.key), [
         'GSB_SINGLE',
+        'GSB_DOUBLE',
         'OWV',
       ]);
       expect(res.plans.every((p) => p.quantity == 1), isTrue);

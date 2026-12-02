@@ -15,13 +15,9 @@ import '../board/units_screen.dart';
 import '../history/activity_screen.dart';
 import '../history/version_history_screen.dart';
 import '../location/gps_widgets.dart';
-import '../panorama/panorama_list_screen.dart';
 import '../photos/site_photo_view.dart';
 import '../submission/submission_screen.dart';
 import '../report/recce_pdf_card.dart';
-import '../report/reports_screen.dart';
-import '../review_comments/shop_comments_screen.dart';
-import '../survey/feasibility.dart';
 import '../survey/markup_entry.dart';
 import '../survey/readiness.dart';
 import 'add_media_sheet.dart';
@@ -261,8 +257,6 @@ class ShopDetailScreen extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           ShopLocationCard(shop: shop, editable: editable),
-          const SizedBox(height: 12),
-          _SurveyDocsCard(shop: shop),
           if (shop.boards.isNotEmpty) ...[
             const SizedBox(height: 12),
             _ProgressCard(
@@ -290,12 +284,10 @@ class ShopDetailScreen extends StatelessWidget {
                     ),
                     if (shop.boards.isNotEmpty)
                       Text(
+                        // One media group = one media subtype (GSB Single and
+                        // GSB Double are two), matching the cards listed below.
                         context.mediaBoardSummary(
-                          shop.boards
-                              .map((b) => b.mediaCode)
-                              .whereType<String>()
-                              .toSet()
-                              .length,
+                          shop.boards.where((b) => b.mediaCode != null).length,
                           shop.unitCount,
                         ),
                         style: const TextStyle(
@@ -847,172 +839,6 @@ class _BottomAction extends StatelessWidget {
           border: Border(top: BorderSide(color: AdinnColors.line)),
         ),
         child: button,
-      ),
-    );
-  }
-}
-
-/// Advanced site survey summary: feasibility, reviewer photo comments and
-/// measurement PDF reports of the shop.
-class _SurveyDocsCard extends StatelessWidget {
-  const _SurveyDocsCard({required this.shop});
-
-  final Shop shop;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.watch<AppController>();
-    final comments = c.reviewComments(shop.id);
-    final open = comments.where((x) => x.status == CommentStatus.open).length;
-    final addressed = comments
-        .where((x) => x.status == CommentStatus.addressed)
-        .length;
-    final verified = comments
-        .where((x) => x.status == CommentStatus.verified)
-        .length;
-    final reports = c.reportsForShop(shop.id);
-    final feasibility = shopFeasibility(shop);
-    return SectionCard(
-      title: context.ui('Site survey & documents'),
-      icon: Icons.fact_check_outlined,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Text(
-                context.ui('Site feasibility'),
-                style: TextStyle(fontSize: 13, color: AdinnColors.muted),
-              ),
-              if (shop.boards.every((b) => b.activeUnits.isEmpty))
-                // Nothing surveyed yet: don't show a green "No Known
-                // Obstruction" for an unassessed shop.
-                Container(
-                  key: const Key('shop_feasibility'),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 3,
-                  ),
-                  decoration: BoxDecoration(
-                    color: AdinnColors.muted.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(
-                      color: AdinnColors.muted.withValues(alpha: 0.5),
-                    ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.help_outline,
-                        size: 13,
-                        color: AdinnColors.muted,
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        context.ui('Not assessed yet'),
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          color: AdinnColors.muted,
-                        ),
-                      ),
-                    ],
-                  ),
-                )
-              else
-                FeasibilityChip(
-                  feasibility,
-                  key: const Key('shop_feasibility'),
-                  compact: true,
-                ),
-            ],
-          ),
-          const SizedBox(height: 2),
-          Text(
-            context.ui(
-              'Operational indicator from recorded obstructions, electrical and '
-              'checklist answers – not a structural, electrical or municipal '
-              'certification.',
-            ),
-            style: TextStyle(fontSize: 11, color: AdinnColors.muted),
-          ),
-          const Divider(height: 18),
-          ListTile(
-            key: const Key('open_shop_comments'),
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            leading: Icon(
-              Icons.mode_comment_outlined,
-              color: open > 0 ? AdinnColors.red : AdinnColors.ink,
-            ),
-            title: Text(context.ui('Photo review comments')),
-            subtitle: Text(
-              comments.isEmpty
-                  ? context.ui('No reviewer comments')
-                  : context.uf('{0} open • {1} addressed • {2} verified', [
-                      open,
-                      addressed,
-                      verified,
-                    ]),
-              style: TextStyle(
-                color: open > 0 && shop.status.isRejected
-                    ? AdinnColors.red
-                    : AdinnColors.muted,
-              ),
-            ),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => ShopCommentsScreen(shopId: shop.id),
-              ),
-            ),
-          ),
-          ListTile(
-            key: const Key('open_reports'),
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.picture_as_pdf_outlined),
-            title: Text(context.ui('Measurement PDF report')),
-            subtitle: Text(
-              reports.isEmpty
-                  ? context.ui('Not generated yet')
-                  : context.uf('{0} report(s) • latest {1}', [
-                      reports.length,
-                      _fmtDateTimeL(context, reports.first.generatedAt),
-                    ]),
-            ),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => ReportsScreen(shopId: shop.id),
-              ),
-            ),
-          ),
-          ListTile(
-            key: const Key('open_panoramas'),
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.panorama_photosphere_outlined),
-            title: Text(context.ui('360° site panorama')),
-            subtitle: Text(
-              c.panoramasForShop(shop.id).isEmpty
-                  ? context.ui('Optional – none imported')
-                  : context.uf('{0} panorama(s)', [
-                      c.panoramasForShop(shop.id).length,
-                    ]),
-            ),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => PanoramaListScreen(shopId: shop.id),
-              ),
-            ),
-          ),
-        ],
       ),
     );
   }

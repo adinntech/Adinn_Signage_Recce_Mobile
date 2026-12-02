@@ -1542,8 +1542,8 @@ class _BoardEditorScreenState extends State<BoardEditorScreen> {
   ];
 
   /// DONE: save, validate the selected board, then open the next incomplete
-  /// board of this media group, or return to Shop Details after the last
-  /// one. Never submits the shop.
+  /// board of this media group, then the next incomplete media group, or
+  /// return to Shop Details when everything is complete. Never submits.
   Future<void> _onDone() async {
     if (_doneBusy) return;
     final b = _ctl.board(widget.shopId, widget.boardId);
@@ -1628,7 +1628,34 @@ class _BoardEditorScreenState extends State<BoardEditorScreen> {
         });
         return;
       }
-      Navigator.of(context).maybePop();
+      // This media group is complete: open the next incomplete media group
+      // (shop order = selection order, then wrap to earlier ones).
+      final boards = shop.boards;
+      final bi = boards.indexWhere((x) => x.id == b.id);
+      final groups = [...boards.skip(bi + 1), ...boards.take(bi)];
+      for (final g in groups) {
+        final u = g.activeUnits
+            .where((u) => _blockersOf(g, u).isNotEmpty)
+            .firstOrNull;
+        if (u == null) continue;
+        final section = _firstBlockerSection(g, u);
+        _ctl.editorStep[b.id] = _step;
+        await Navigator.of(context).pushReplacement(
+          PageRouteBuilder<void>(
+            pageBuilder: (_, _, _) => BoardEditorScreen(
+              shopId: widget.shopId,
+              boardId: g.id,
+              initialUnitId: u.id,
+              initialStep: section == null
+                  ? BoardEditorScreen.boardDetailsStep
+                  : BoardEditorScreen.stepFor(section),
+            ),
+            transitionDuration: Duration.zero,
+          ),
+        );
+        return;
+      }
+      if (mounted) Navigator.of(context).maybePop();
     } finally {
       _doneBusy = false;
     }
