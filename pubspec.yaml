@@ -40,6 +40,7 @@ dependencies:
   cupertino_icons: ^1.0.8
   provider: ^6.1.5+1
   path_provider: ^2.1.6
+  shared_preferences: ^2.3.3
   image_picker: ^1.2.4
   record: ^7.2.0
   audioplayers: ^6.8.1

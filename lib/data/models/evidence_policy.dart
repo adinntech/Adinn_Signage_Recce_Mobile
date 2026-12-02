@@ -164,10 +164,10 @@ class EvidencePolicy {
   }
 
   static String _fnv(List<int> bytes) {
-    var h = 0xcbf29ce484222325;
+    var h = 0x811c9dc5;
     for (final b in bytes) {
       h ^= b;
-      h *= 0x100000001b3;
+      h = (h * 0x01000193) & 0xFFFFFFFF;
     }
     return h.toRadixString(16);
   }

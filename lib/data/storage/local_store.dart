@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// Persists the whole app state as one JSON document on the device.
 abstract class LocalStore {
@@ -63,6 +64,47 @@ class FileLocalStore implements LocalStore {
     final stamp = DateTime.now().millisecondsSinceEpoch;
     final out = File('${file.path}.backup-$reason-$stamp.json');
     await out.writeAsString(jsonEncode(raw), flush: true);
+  }
+}
+
+/// Browser storage (via shared_preferences' web backend, backed by
+/// localStorage) for platforms without a writable filesystem, i.e. web.
+/// Used only when running in a browser; native builds keep [FileLocalStore].
+class PrefsLocalStore implements LocalStore {
+  PrefsLocalStore({this.key = 'adinn_recce_state'});
+
+  final String key;
+
+  @override
+  Future<Map<String, dynamic>?> read() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(key);
+    if (raw == null) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      return decoded is Map<String, dynamic> ? decoded : null;
+    } on FormatException {
+      return null;
+    }
+  }
+
+  @override
+  Future<void> write(Map<String, dynamic> data) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(key, jsonEncode(data));
+  }
+
+  @override
+  Future<void> clear() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(key);
+  }
+
+  @override
+  Future<void> backup(Map<String, dynamic> raw, String reason) async {
+    final prefs = await SharedPreferences.getInstance();
+    final stamp = DateTime.now().millisecondsSinceEpoch;
+    await prefs.setString('$key.backup-$reason-$stamp', jsonEncode(raw));
   }
 }
 
