@@ -772,7 +772,7 @@ String boardFixTitleFor(String type, {bool rejected = false, String label = ''})
   return rejected ? '$label: rejected' : label;
 }
 
-/// What one rework item asks for, in words: "Replace Front View: Board not clear", "Correct the size of b1: Width is 8 ft",
+/// What one rework item asks for, in words: "Replace Front view: Board not clear", "Correct the size of b1: Width is 8 ft",
 /// "Check the quantity of GSB-01: Shop has 2 boards". [boardLabels] (board key to "GSB-01", see `ShopDetail.boardLabels`) names a board
 /// by its number; without it the board key is shown.
 String reworkItemText(ReworkItem i, {Map<String, String> boardLabels = const {}}) {

@@ -73,6 +73,15 @@ class RecceReportCard extends StatefulWidget {
   State<RecceReportCard> createState() => _RecceReportCardState();
 }
 
+/// ["GSB-01: Unit 01 signage marking is missing"] – the first open item of the first board that is not complete, else empty.
+List<String> _firstBoardIssue(AppController c, Shop shop) {
+  for (final b in shop.boards) {
+    final issues = c.boardIssues(b);
+    if (issues.isNotEmpty) return ['${b.name}: ${issues.first}'];
+  }
+  return const [];
+}
+
 class _RecceReportCardState extends State<RecceReportCard> {
   late final ReportService _service =
       widget.service ?? RecceReportCard.testService ?? ReportService();
@@ -85,6 +94,12 @@ class _RecceReportCardState extends State<RecceReportCard> {
     // No duplicate popups or exports from rapid taps.
     if (_busy || _choosing) return;
     final c = context.read<AppController>();
+    // A live shop: signed photo links run out after minutes, so read the shop again first when they may have (a failure here
+    // is not fatal: the report then reports the photos it could not load).
+    try {
+      await c.refreshLivePhotoLinks(widget.shopId);
+    } catch (_) {}
+    if (!mounted) return;
     final shop = c.shop(widget.shopId);
     if (shop == null) return;
     // One media group (one or several boards): act directly, no scope
@@ -125,16 +140,35 @@ class _RecceReportCardState extends State<RecceReportCard> {
       final Uint8List? bytes = await _service.read(r);
       if (bytes == null) throw StateError('The PDF file could not be read.');
       if (!mounted) return;
+      // Never hand over a report full of placeholders silently: say how many photos did not come (a Download shows it after its
+      // own "saved" message, so that one is not hidden).
+      final missing = _service.lastMissingPhotos;
+      void warnMissing() {
+        if (missing > 0 && mounted) {
+          showSnack(
+            context,
+            context.uf(
+              '{0} photo(s) could not be loaded and show as "Image not available" in this PDF. Check the connection and create it again.',
+              [missing],
+            ),
+            error: true,
+          );
+        }
+      }
+
       final name = recceReportFileName(
         shop,
         recceReportPart(shop, ids),
         r.generatedAt,
       );
       if (preview && RecceReportCard.testViewer != null) {
+        warnMissing();
         await RecceReportCard.testViewer!(bytes, name);
       } else if (!preview && RecceReportCard.testShare != null) {
         await RecceReportCard.testShare!(bytes, name);
+        warnMissing();
       } else if (preview) {
+        warnMissing();
         await Navigator.of(context).push(
           MaterialPageRoute<void>(
             builder: (_) => ReportPreviewScreen(
@@ -156,6 +190,7 @@ class _RecceReportCardState extends State<RecceReportCard> {
         // Really store the PDF (Downloads/AdinnRecce) and show where it is;
         // a save failure is reported there with Retry.
         await savePdfAndNotify(context, bytes, name);
+        warnMissing();
       }
     } catch (e) {
       if (mounted) {
@@ -177,11 +212,14 @@ class _RecceReportCardState extends State<RecceReportCard> {
         if (SignageCatalog.media(b.mediaCode) != null) b,
     ];
     final c = context.read<AppController>();
-    final combinedOk = recceComplete(c, shop);
+    final combinedBlockers = recceReportBlockers(c, shop);
+    final combinedOk = combinedBlockers.isEmpty;
     final readyIds = {
       for (final b in groups)
         if (groupReportReady(c, shop, b)) b.id,
     };
+    final allGroupsReady =
+        groups.isNotEmpty && readyIds.length == groups.length;
     String? choice = combinedOk ? 'all' : readyIds.firstOrNull;
     bool allowed(String? v) =>
         v != null && (v == 'all' ? combinedOk : readyIds.contains(v));
@@ -217,13 +255,20 @@ class _RecceReportCardState extends State<RecceReportCard> {
                           context.ui('Combined PDF – All Media Types'),
                         ),
                         subtitle: Text(
-                          context.ui(
-                            combinedOk
-                                ? 'One PDF with shop details, every board, '
-                                      'drawings and 3D views.'
-                                : 'Disabled – every media type must be '
-                                      'completed first.',
-                          ),
+                          combinedOk
+                              ? context.ui(
+                                  'One PDF with shop details, every board, '
+                                  'drawings and 3D views.',
+                                )
+                              : allGroupsReady
+                              // Every media type is complete: say what else blocks the combined PDF.
+                              ? context.uf('Disabled – {0}', [
+                                  context.ui(combinedBlockers.first),
+                                ])
+                              : context.ui(
+                                  'Disabled – every media type must be '
+                                  'completed first.',
+                                ),
                         ),
                       ),
                       for (final b in groups)
@@ -288,9 +333,12 @@ class _RecceReportCardState extends State<RecceReportCard> {
     if (shop == null) return const SizedBox.shrink();
     // Enabled when the combined report OR at least one media group's
     // separate report is allowed.
-    final ready =
-        recceComplete(c, shop) ||
-        shop.boards.any((b) => groupReportReady(c, shop, b));
+    final combinedBlockers = recceReportBlockers(c, shop);
+    final complete = combinedBlockers.isEmpty;
+    final readyCount = shop.boards
+        .where((b) => groupReportReady(c, shop, b))
+        .length;
+    final ready = complete || readyCount > 0;
     return Container(
       key: const Key('recce_report_card'),
       padding: const EdgeInsets.all(14),
@@ -313,24 +361,37 @@ class _RecceReportCardState extends State<RecceReportCard> {
           ),
           const SizedBox(height: 6),
           Text(
-            recceComplete(c, shop)
+            complete
                 ? context.ui(
                     'Vendor recce complete. Download a combined or media-wise '
                     'report. (Does not change approval status.)',
                   )
                 : ready
-                ? context.uf(
-                    '{0} of {1} media type(s) complete – their separate PDF '
-                    'is available. The combined PDF needs every media type '
-                    'completed.',
-                    [
-                      shop.boards.where((b) => groupReportReady(c, shop, b)).length,
-                      shop.boards.length,
-                    ],
-                  )
+                ? readyCount == shop.boards.length
+                      // Every media type is complete, so what blocks the combined PDF is something else: say what.
+                      ? context.uf(
+                          '{0} of {1} media type(s) complete – their separate '
+                          'PDF is available. The combined PDF is blocked: {2}',
+                          [
+                            readyCount,
+                            shop.boards.length,
+                            combinedBlockers.take(2).map(context.ui).join('; '),
+                          ],
+                        )
+                      : context.uf(
+                          '{0} of {1} media type(s) complete – their separate PDF '
+                          'is available. The combined PDF needs every media type '
+                          'completed.',
+                          [readyCount, shop.boards.length],
+                        )
                 : [
                     context.ui(kRecceIncompleteMessage),
-                    ...shopLevelBlockers(reportSource(shop)).map(context.ui),
+                    ...shopLevelBlockers(
+                      reportSource(shop),
+                      live: c.isLiveShop(shop.id),
+                    ).map(context.ui),
+                    // The real reason is usually a board: show the first open item of the first unfinished board.
+                    ..._firstBoardIssue(c, shop).map(context.ui),
                   ].join(' '),
             key: const Key('recce_report_reason'),
             style: TextStyle(

@@ -10,6 +10,7 @@ import '../../core/utils/formatters.dart';
 import '../../data/models/models.dart';
 import '../../data/storage/media_storage.dart';
 import '../../state/app_controller.dart';
+import '../photos/site_photo_view.dart' show readPhotoBytes;
 import '../survey/photo_render.dart';
 import '../survey/site_markup_painter.dart';
 import '../model3d/signage_spec.dart';
@@ -17,6 +18,7 @@ import '../model3d/technical_drawing.dart';
 import 'model_image_renderer.dart';
 import 'report_data.dart';
 import 'report_pdf.dart';
+import 'shop_level_issues.dart';
 import 'tamil_summary.dart';
 
 /// Long side of pictures placed in the PDF (pixels).
@@ -39,41 +41,49 @@ abstract class ReportImageLoader {
   Future<ReportImage?> file(String path);
 }
 
-class _RgbaJob {
-  const _RgbaJob(this.rgba, this.width, this.height, this.quality);
-
-  final Uint8List rgba;
-  final int width;
-  final int height;
-  final int quality;
-}
-
-Uint8List _encodeJpeg(_RgbaJob job) {
-  final image = img.Image.fromBytes(
-    width: job.width,
-    height: job.height,
-    bytes: job.rgba.buffer,
-    numChannels: 4,
-  );
-  return img.encodeJpg(image, quality: job.quality);
+/// A loader that remembers what it downloaded for the report being built ([ReportService] clears it before and after each report).
+abstract interface class ReportImageCache {
+  void clearCache();
 }
 
 /// Default loader: renders with the engine (fast, downscaled decode) and
 /// JPEG-compresses in a background isolate.
-class DeviceReportImageLoader implements ReportImageLoader {
-  const DeviceReportImageLoader({this.maxSide = kReportImageMaxSide});
+///
+/// A photo with markings is asked for twice in a row (original, then annotated) and a server photo is a download: the bytes of the
+/// LAST link are kept so it is fetched once. Only one entry (never the whole shop) so memory stays small; [clearCache] drops it.
+class DeviceReportImageLoader implements ReportImageLoader, ReportImageCache {
+  DeviceReportImageLoader({this.maxSide = kReportImageMaxSide, Future<Uint8List?> Function(String path)? fetch})
+    : _fetch = fetch ?? readPhotoBytes;
 
   final int maxSide;
+  final Future<Uint8List?> Function(String path) _fetch;
+  String? _cachedPath;
+  Future<Uint8List?>? _cachedBytes;
+
+  @override
+  void clearCache() {
+    _cachedPath = null;
+    _cachedBytes = null;
+  }
+
+  Future<Uint8List?> _bytes(String path) {
+    if (!path.startsWith('http')) return _fetch(path);
+    if (_cachedPath == path && _cachedBytes != null) return _cachedBytes!;
+    _cachedPath = path;
+    final f = _fetch(path);
+    _cachedBytes = f;
+    // A failed download is not remembered: the next ask tries again.
+    unawaited(f.then((b) {
+      if (b == null && identical(_cachedBytes, f)) clearCache();
+    }));
+    return f;
+  }
 
   Future<ReportImage?> _compress(ui.Image? image) async {
     if (image == null) return null;
     try {
-      final rgba = await rgbaBytes(image);
-      if (rgba == null) return null;
-      final jpeg = await compute(
-        _encodeJpeg,
-        _RgbaJob(rgba, image.width, image.height, kReportJpegQuality),
-      );
+      final jpeg = await jpegOf(image, quality: kReportJpegQuality);
+      if (jpeg == null) return null;
       return ReportImage(jpeg, image.width, image.height);
     } catch (_) {
       return null;
@@ -95,6 +105,7 @@ class DeviceReportImageLoader implements ReportImageLoader {
         annotations: annotated,
         markup: annotated ? photo.markup : null,
         labels: labels,
+        readBytes: _bytes,
       );
       // awaited so a failure is handled here, not lost as a stray Future
       return await _compress(image);
@@ -106,7 +117,7 @@ class DeviceReportImageLoader implements ReportImageLoader {
   @override
   Future<ReportImage?> file(String path) async {
     if (path.isEmpty || path.startsWith(SitePhoto.demoPrefix)) return null;
-    return _compress(await decodeImageFile(path, maxSide: maxSide));
+    return _compress(await decodeImageFile(path, maxSide: maxSide, readBytes: _bytes));
   }
 }
 
@@ -121,13 +132,10 @@ const kGroupIncompleteMessage =
 Shop reportSource(Shop live) =>
     reportUsesSnapshot(live) ? live.latestSubmission!.shopSnapshot : live;
 
-/// Shop-level mandatory details (same rules as Review & Submit).
-List<String> shopLevelBlockers(Shop s) => [
-  if (s.name.trim().isEmpty) 'Shop name is missing',
-  if (s.phone.trim().isEmpty) 'Shop contact number is missing',
-  if (s.address.trim().isEmpty) 'Shop address is missing',
-  if (s.geo == null) 'Capture the shop GPS location',
-];
+/// Shop-level mandatory details (same rules as Review & Submit: one shared helper, [shopLevelIssues]). [live] = the shop
+/// comes from the server (see there for what that relaxes).
+List<String> shopLevelBlockers(Shop s, {bool live = false}) =>
+    shopLevelIssues(s, live: live);
 
 /// Why a final Vendor Recce PDF of this scope cannot be generated (empty =
 /// allowed). [groupIds] null = Combined PDF (every media group of the
@@ -144,7 +152,7 @@ List<String> recceReportBlockers(
   // details such as phone / address / GPS never block a completed media
   // group (missing ones simply show as not available).
   final out = groupIds == null
-      ? [...shopLevelBlockers(s)]
+      ? [...shopLevelBlockers(s, live: c.isLiveShop(live.id))]
       : [if (s.name.trim().isEmpty) 'Shop name is missing'];
   if (groupIds == null) {
     if (s.boards.isEmpty) out.add('Add at least one board');
@@ -199,7 +207,7 @@ class ReportService {
     DateTime Function()? clock,
     this.useIsolate = true,
     this.compress = true,
-  }) : images = images ?? const DeviceReportImageLoader(),
+  }) : images = images ?? DeviceReportImageLoader(),
        // Device default renders offscreen; a custom (test) image loader
        // without a model renderer gets none – the PDF then reports the
        // 2D / 3D images as not generated.
@@ -209,6 +217,10 @@ class ReportService {
        clock = clock ?? DateTime.now;
 
   final ReportImageLoader images;
+
+  /// Pictures of the LAST report built that could not be loaded (a site photo that was asked for and did not come): shown as
+  /// "Image not available" in the PDF, so the screen tells the person how many.
+  int lastMissingPhotos = 0;
 
   /// 2D drawing / 3D model pictures (null = not available).
   final ModelImageRenderer? models;
@@ -238,6 +250,9 @@ class ReportService {
     void Function(String)? onProgress,
   ) async {
     final out = <String, ReportImage>{};
+    final cache = images is ReportImageCache ? images as ReportImageCache : null;
+    cache?.clearCache();
+    lastMissingPhotos = 0;
     var i = 0;
     for (final ref in build.images) {
       i++;
@@ -288,8 +303,13 @@ class ReportService {
       } catch (_) {
         image = null;
       }
-      if (image != null) out[ref.key] = image;
+      if (image != null) {
+        out[ref.key] = image;
+      } else if (ref.kind == ReportImageKind.photo || ref.kind == ReportImageKind.annotated) {
+        lastMissingPhotos++;
+      }
     }
+    cache?.clearCache();
     return out;
   }
 

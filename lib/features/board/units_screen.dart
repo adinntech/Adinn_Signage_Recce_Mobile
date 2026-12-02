@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/common_widgets.dart';
+import '../../core/widgets/input_formats.dart';
 import '../../data/catalog/measurement_fields.dart';
 import '../../data/catalog/signage_catalog.dart';
 import '../../data/catalog/site_checklists.dart';
@@ -282,6 +283,7 @@ class _UnitsScreenState extends State<UnitsScreen> {
           TextField(
             key: Key('unit_place_$i'),
             controller: ctl[0],
+            inputFormatters: lengthFormat(maxPlacementLength),
             enabled: editable,
             decoration: InputDecoration(
               labelText: context.ui('Placement location'),
@@ -333,6 +335,7 @@ class _UnitsScreenState extends State<UnitsScreen> {
           TextField(
             key: Key('unit_inst_details_$i'),
             controller: ctl[1],
+            inputFormatters: lengthFormat(maxNoteLength),
             enabled: editable,
             maxLines: 2,
             minLines: 1,
@@ -350,6 +353,7 @@ class _UnitsScreenState extends State<UnitsScreen> {
           TextField(
             key: Key('unit_notes_$i'),
             controller: ctl[2],
+            inputFormatters: lengthFormat(maxNoteLength),
             enabled: editable,
             maxLines: 3,
             minLines: 1,

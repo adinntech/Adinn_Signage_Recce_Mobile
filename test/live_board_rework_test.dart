@@ -188,7 +188,8 @@ void main() {
       expect(a.open, 5);
       expect(a.summary, '1 photo rejected, 1 photo to redo, 3 board details to correct');
       expect(a.requestKey, 'rw1');
-      expect(a.photos.first.angle, 'Front View');
+      // the fixture's server label is the old wording ('Front View'); the phone's own name for the key wins
+      expect(a.photos.first.angle, 'Front view');
       expect(a.photos.first.board, 'GSB-01');
       expect(a.photos.first.reason, 'Board is cut off');
       expect(a.photos.first.rejected, isTrue);
@@ -280,8 +281,8 @@ void main() {
       expect(find.text('Rework requested'), findsOneWidget);
       expect(find.text('1 photo rejected, 1 photo to redo, 3 board details to correct'), findsOneWidget);
       expect(find.text('Asked by Asha (Recce Operations)'), findsOneWidget);
-      expect(find.text('Front View'), findsOneWidget);
-      expect(find.text('Left View'), findsOneWidget);
+      expect(find.text('Front view'), findsOneWidget);
+      expect(find.text('Left angle'), findsOneWidget);
       expect(find.text('Reason: Board is cut off'), findsOneWidget);
       expect(find.text('Not clear'), findsOneWidget);
       expect(find.text('Rejected'), findsOneWidget);

@@ -142,7 +142,7 @@ void main() {
       final missing = [MissingEvidence.fromJson(_missing('SHOP_FRONT'))];
       final photos = _allBoardPhotos().where((p) => p.category != 'SHOP_FRONT').toList();
       final p = validateForSubmit(photos: photos, boards: [BoardItem(key: 'b1', width: 6, height: 4)], installation: _answered(), serverMissing: missing);
-      expect(p, ['Front View photo is missing']);
+      expect(p, ['Front view photo is missing']);
     });
 
     test('ADDITIONAL_PHOTO shows an "additional photo" request with the reviewer note, answered by a new draft of that category', () {
@@ -396,11 +396,12 @@ void main() {
       final copied = await c.queueFirstPhotoForAll(f, c.photoSlots(), (path) async => '$path.copy${++n}');
       await Future<void>.delayed(Duration.zero);
 
-      // GSB-01: Front is stored, Left is the one taken, Long Shot waits, so 4 places remain. GSB-02 has nothing: all 7.
+      // GSB-01: Front is stored (a draft, so it never changes the list of places), Left is the one taken, Long shot waits, so 4 places
+      // remain (Right angle, Back view, Close-up, Surroundings). GSB-02 has nothing: all 7.
       expect(copied, 11);
       final made = queue.forShop('s1').where((u) => u.id != 'c-wait-0001' && u.id != f.id).toList();
       Set<String> placesOf(String board) => {for (final u in made.where((u) => u.mediaKey == board)) u.category};
-      expect(placesOf('b1'), {'RIGHT_SIDE', 'ANNOTATED_VIEW', 'LOCATION_VIEW', 'ACCESS_PATH'});
+      expect(placesOf('b1'), {'RIGHT_SIDE', 'BACK_VIEW', 'CLOSE_UP', 'SURROUNDINGS'});
       expect(placesOf('b2'), {for (final c in boardPhotoCategories) c.key});
       expect(made.map((u) => u.path).toSet(), hasLength(11)); // a file each: the queue deletes a file once it is uploaded
       expect(made.every((u) => u.path.startsWith('/shots/first.jpg.copy')), isTrue);

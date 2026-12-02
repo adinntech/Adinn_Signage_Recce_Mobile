@@ -3,9 +3,11 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../../l10n/l10n.dart';
 import '../../../state/app_controller.dart';
 import '../../live_auth/presentation/live_auth_controller.dart';
 import '../../shop/shop_detail_screen.dart';
+import '../data/live_draft_cache.dart';
 import '../data/live_services.dart';
 import '../data/recce_controllers.dart';
 import '../presentation/live_shop_screen.dart';
@@ -29,16 +31,28 @@ class _LiveSaranShopScreenState extends State<LiveSaranShopScreen> with WidgetsB
   late final LiveShopBridge _bridge;
   late final AppController _app;
 
+  /// Kept while the screen is open: the root messenger outlives the screen, so a failed last save can still be shown after leaving.
+  ScaffoldMessengerState? _messenger;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _messenger = ScaffoldMessenger.maybeOf(context);
+  }
+
   @override
   void initState() {
     super.initState();
     final s = context.read<LiveServices>();
     final user = context.read<LiveAuthController>().user;
     _app = context.read<AppController>();
-    _ctrl = ShopDetailController(s.api, s.queue, widget.siteId, catalog: s.catalog);
-    _bridge = LiveShopBridge(app: _app, ctrl: _ctrl, userId: user?.id ?? 'live-user', userName: user?.name ?? 'Vendor', userPhone: user?.phone ?? '');
+    _ctrl = ShopDetailController(s.api, s.queue, widget.siteId, catalog: s.catalog, marked: s.marked);
+    _bridge = LiveShopBridge(app: _app, ctrl: _ctrl, userId: user?.id ?? 'live-user', userName: user?.name ?? 'Vendor', userPhone: user?.phone ?? '', cache: LiveDraftCache());
     unawaited(s.catalog.refresh());
-    unawaited(_ctrl.load().then((_) => _bridge.hydrate()));
+    unawaited(_ctrl.load().then((_) async {
+      _bridge.hydrate();
+      await _bridge.restoreJournal(); // an unsent draft of an earlier visit (no network, app closed) is shown and sent again
+    }));
     WidgetsBinding.instance.addObserver(this);
   }
 
@@ -55,12 +69,30 @@ class _LiveSaranShopScreenState extends State<LiveSaranShopScreen> with WidgetsB
     WidgetsBinding.instance.removeObserver(this);
     final bridge = _bridge;
     final ctrl = _ctrl;
-    // What was typed last still goes to the server before the screen lets go of the shop.
-    unawaited((bridge.hasPending ? bridge.saveDraft() : Future<String?>.value()).whenComplete(() {
+    final messenger = _messenger;
+    // What was typed last still goes to the server before the screen lets go of the shop. A failed last save is never dropped
+    // silently: leaving is not blocked, but the person is told that the latest changes did not reach the server.
+    unawaited(() async {
+      String? error;
+      try {
+        error = bridge.hasPending ? await bridge.saveDraft() : null;
+      } catch (e) {
+        error = e.toString();
+      }
       bridge.dispose();
       ctrl.dispose();
-    }));
+      if (error != null) showLeaveSaveFailed(messenger, error);
+    }());
     super.dispose();
+  }
+
+  /// Tells the person (on the root messenger, so it still shows after the screen is gone) that the changes made last were not saved.
+  static void showLeaveSaveFailed(ScaffoldMessengerState? messenger, String error) {
+    if (messenger == null) return;
+    messenger.showSnackBar(SnackBar(
+      duration: const Duration(seconds: 10),
+      content: Text(messenger.context.uf('The last changes to this shop were not saved on the server: {0}', [error])),
+    ));
   }
 
   void _openClassic(BuildContext context) {
@@ -85,6 +117,30 @@ class _LiveSaranShopScreenState extends State<LiveSaranShopScreen> with WidgetsB
         return Stack(
           children: [
             ShopDetailScreen(shopId: widget.siteId),
+            if (err != null)
+              Positioned(
+                left: 0,
+                right: 0,
+                top: 0,
+                child: SafeArea(
+                  bottom: false,
+                  child: Material(
+                    key: const Key('live_sync_error_banner'),
+                    color: Colors.red.shade700,
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 8, 6, 8),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.error_outline, color: Colors.white, size: 20),
+                          const SizedBox(width: 8),
+                          Expanded(child: Text(context.uf('Not saved on the server: {0}', [err]), style: const TextStyle(color: Colors.white, fontSize: 13))),
+                          TextButton(onPressed: _bridge.syncing ? null : () => unawaited(_bridge.saveDraft()), child: const Text('Retry', style: TextStyle(color: Colors.white))),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             Positioned(
               right: 16,
               bottom: 92,
@@ -95,14 +151,6 @@ class _LiveSaranShopScreenState extends State<LiveSaranShopScreen> with WidgetsB
                     crossAxisAlignment: CrossAxisAlignment.end,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (err != null)
-                        Container(
-                          constraints: const BoxConstraints(maxWidth: 280),
-                          margin: const EdgeInsets.only(bottom: 8),
-                          padding: const EdgeInsets.all(10),
-                          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(10), border: Border.all(color: Colors.red.shade200), boxShadow: const [BoxShadow(blurRadius: 6, color: Colors.black26)]),
-                          child: Text('Not saved on the server: $err', style: const TextStyle(fontSize: 12)),
-                        ),
                       if (_bridge.syncing) const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2)),
                       FloatingActionButton.small(
                         heroTag: 'live-classic-${widget.siteId}',

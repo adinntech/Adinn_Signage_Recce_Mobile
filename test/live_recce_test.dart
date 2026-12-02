@@ -382,16 +382,16 @@ void main() {
     });
 
     test('lists missing photos by name', () {
-      final photos = _allBoardPhotos().where((p) => p.category != 'LEFT_SIDE' && p.category != 'ACCESS_PATH').toList();
+      final photos = _allBoardPhotos().where((p) => p.category != 'LEFT_SIDE' && p.category != 'SURROUNDINGS').toList();
       final p = validateForSubmit(photos: photos, boards: [BoardItem(key: 'b1', width: 6, height: 4)], installation: _answered());
-      expect(p, containsAll(['Left View photo is missing', 'Access Path photo is missing']));
+      expect(p, containsAll(['Left angle photo is missing', 'Surroundings photo is missing']));
       expect(p, hasLength(2));
     });
 
     test('a photo without GPS blocks submit', () {
       final photos = _allBoardPhotos(lat: {'LONG_SHOT': null});
       final p = validateForSubmit(photos: photos, boards: [BoardItem(key: 'b1', width: 6, height: 4)], installation: _answered());
-      expect(p.single, contains('Long Shot'));
+      expect(p.single, contains('Long shot'));
       expect(p.single, contains('GPS'));
     });
 

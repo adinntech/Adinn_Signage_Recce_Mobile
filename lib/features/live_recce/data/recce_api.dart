@@ -251,7 +251,7 @@ class RecceApi {
   Future<ShopDetail> saveDraft(String siteId, {List<BoardItem>? mediaItems, Installation? installation, String? notes}) => _run(() async {
         if (mediaItems != null && mediaItems.isEmpty) throw const RecceInputException(noBoardsSaveMessage);
         final body = <String, dynamic>{
-          if (mediaItems != null) 'mediaItems': [for (final b in mediaItems) b.toJson()],
+          if (mediaItems != null) 'mediaItems': [for (final b in mediaItems) b.toJson(forServer: true)],
           'installation': ?installation?.toDraftJson(),
           'notes': notes ?? '',
         };
@@ -292,6 +292,31 @@ class RecceApi {
   Future<ShopDetail> saveBoardRender(String siteId, String mediaKey, String kind, Uint8List png) => _run(() async {
         final form = FormData.fromMap({'file': MultipartFile.fromBytes(png, filename: 'board_${mediaKey}_$kind.png')});
         return ShopDetail.fromJson(_data(await _dio.put<dynamic>('/recce/shops/$siteId/boards/${Uri.encodeComponent(mediaKey)}/renders/$kind', data: form)));
+      });
+
+  /// Stores the marked copy of ONE draft photo (`PUT /recce/shops/:siteId/photos/:photoId/annotation`): [edited] is the picture with the
+  /// marks burned in (a copy of its own, the original is never touched) and [annotations] the vector marks. Sending it again replaces the
+  /// earlier marked copy; [edited] null with an EMPTY [annotations] list removes the marked copy (the person removed every mark).
+  Future<void> annotatePhoto(
+    String siteId,
+    String photoId, {
+    required List<Json> annotations,
+    Uint8List? edited,
+    String filename = 'marked.jpg',
+    void Function(double)? onProgress,
+    CancelToken? cancel,
+  }) =>
+      _run(() async {
+        final form = FormData.fromMap({
+          'annotations': jsonEncode(annotations),
+          if (edited != null) 'edited': MultipartFile.fromBytes(edited, filename: filename),
+        });
+        await _dio.put<dynamic>(
+          '/recce/shops/$siteId/photos/${Uri.encodeComponent(photoId)}/annotation',
+          data: form,
+          cancelToken: cancel,
+          onSendProgress: (s, t) => onProgress?.call(t <= 0 ? 0 : s / t),
+        );
       });
 
   Future<void> deletePhoto(String siteId, String photoId, {String? reason}) => _run(() async {

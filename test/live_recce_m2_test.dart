@@ -735,7 +735,7 @@ void main() {
 
     test('category names of non-live-flow photos read as words', () {
       expect(photoCategoryLabel('NAME_BOARD'), 'Name board');
-      expect(photoCategoryLabel('SHOP_FRONT'), 'Front View');
+      expect(photoCategoryLabel('SHOP_FRONT'), 'Front view');
     });
   });
 

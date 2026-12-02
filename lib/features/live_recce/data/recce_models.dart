@@ -208,29 +208,53 @@ class PhotoCategoryDef {
   final IconData icon;
 }
 
-/// The six GPS-tagged photos of the live flow: the checklist the product owner wants on every shop. The SERVER decides what
-/// else is required (`RecceConfig.requiredPhotos`, reported in `progress.missing`): see [ShopDetail.extraPhotoSlots].
+/// The six photos of the OLD shop-wide checklist (before boards had their own photos). No board is asked for them any more; the
+/// list is kept as a LABEL source only, so an old photo (for example `SIDE_VIEW`) still reads "Side View". The SERVER decides
+/// what is required (`RecceConfig.requiredPhotos`, reported in `progress.missing`): see [ShopDetail.extraTilesFor].
 const requiredPhotoCategories = <PhotoCategoryDef>[
-  PhotoCategoryDef('SHOP_FRONT', 'Front View', Icons.storefront_outlined),
+  PhotoCategoryDef('SHOP_FRONT', 'Front view', Icons.storefront_outlined),
   PhotoCategoryDef('SIDE_VIEW', 'Side View', Icons.swap_horiz),
-  PhotoCategoryDef('LONG_SHOT', 'Long Shot', Icons.panorama_horizontal_outlined),
+  PhotoCategoryDef('LONG_SHOT', 'Long shot', Icons.panorama_horizontal_outlined),
   PhotoCategoryDef('ANNOTATED_VIEW', 'Annotated View', Icons.draw_outlined),
   PhotoCategoryDef('LOCATION_VIEW', 'Location View', Icons.place_outlined),
   PhotoCategoryDef('ACCESS_PATH', 'Access Path', Icons.alt_route),
 ];
 
-/// The photos EVERY physical board needs (2026-11-23), in capture order. The existing server categories are reused, none is
-/// renamed: Front View = `SHOP_FRONT`, Left View = `LEFT_SIDE`, Right View = `RIGHT_SIDE`. Each photo is sent with the board's
-/// key as its `mediaKey`, so one board's Front View never stands in for another board's.
+/// The seven photos EVERY physical board needs (product owner, 2026-12-02), in capture order: Front view, Left angle, Right angle,
+/// Back view, Close-up, Long shot, Surroundings. The first three and `LONG_SHOT` are the server categories that always existed
+/// (only their labels changed); `BACK_VIEW`, `CLOSE_UP` and `SURROUNDINGS` were added to the server for this. The labels are the
+/// same words as `SignageCatalog.photoLabels` (so the Tamil entries and the GSB view lookup keep working) and as the server's
+/// own category labels. Each photo is sent with the board's key as its `mediaKey`, so one board's Front view never stands in for
+/// another board's. A board that was already submitted under the previous seven keeps those: see [ShopDetail.photoCategoriesFor].
 const boardPhotoCategories = <PhotoCategoryDef>[
-  PhotoCategoryDef('SHOP_FRONT', 'Front View', Icons.storefront_outlined),
-  PhotoCategoryDef('LEFT_SIDE', 'Left View', Icons.arrow_back),
-  PhotoCategoryDef('RIGHT_SIDE', 'Right View', Icons.arrow_forward),
-  PhotoCategoryDef('LONG_SHOT', 'Long Shot', Icons.panorama_horizontal_outlined),
+  PhotoCategoryDef('SHOP_FRONT', 'Front view', Icons.storefront_outlined),
+  PhotoCategoryDef('LEFT_SIDE', 'Left angle', Icons.arrow_back),
+  PhotoCategoryDef('RIGHT_SIDE', 'Right angle', Icons.arrow_forward),
+  PhotoCategoryDef('BACK_VIEW', 'Back view', Icons.flip_to_back_outlined),
+  PhotoCategoryDef('CLOSE_UP', 'Close-up', Icons.zoom_in),
+  PhotoCategoryDef('LONG_SHOT', 'Long shot', Icons.panorama_horizontal_outlined),
+  PhotoCategoryDef('SURROUNDINGS', 'Surroundings', Icons.landscape_outlined),
+];
+
+/// The seven photos a board was asked for from 2026-11-23 until [boardPhotoCategories] replaced them. Only a board that was
+/// already submitted with them (and has no Back view, Close-up or Surroundings photo) is still checked against this list, so a
+/// rework resubmit is never blocked by photos nobody asked for. The first four use the new wording (key and server label say so).
+const legacyBoardPhotoCategories = <PhotoCategoryDef>[
+  PhotoCategoryDef('SHOP_FRONT', 'Front view', Icons.storefront_outlined),
+  PhotoCategoryDef('LEFT_SIDE', 'Left angle', Icons.arrow_back),
+  PhotoCategoryDef('RIGHT_SIDE', 'Right angle', Icons.arrow_forward),
+  PhotoCategoryDef('LONG_SHOT', 'Long shot', Icons.panorama_horizontal_outlined),
   PhotoCategoryDef('ANNOTATED_VIEW', 'Annotated View', Icons.draw_outlined),
   PhotoCategoryDef('LOCATION_VIEW', 'Location View', Icons.place_outlined),
   PhotoCategoryDef('ACCESS_PATH', 'Access Path', Icons.alt_route),
 ];
+
+/// The categories only the new seven have: a board that holds a submitted photo of one of them is on the new set.
+const _newOnlyPhotoCategories = {'BACK_VIEW', 'CLOSE_UP', 'SURROUNDINGS'};
+
+/// The generated pictures of a board (2D drawing, 3D preview). They are not site photos: they carry no GPS, are never one of the
+/// board's photo places and never decide which set of places a board uses. Same two keys as the server's `isRenderCategory`.
+bool isRenderCategory(String key) => key == 'DRAWING_2D' || key == 'VIEW_3D';
 
 /// One photo place of one board: a category on a board (`mediaKey` = the board's key).
 class PhotoSlot {
@@ -239,8 +263,14 @@ class PhotoSlot {
   final String mediaKey;
 }
 
-/// A category that has its own standard tile (the six of the old shop checklist or the seven of a board).
-bool isLiveFlowCategory(String key) => requiredPhotoCategories.any((c) => c.key == key) || boardPhotoCategories.any((c) => c.key == key);
+/// The name the PHONE gives a photo category it knows (the new seven, the previous seven and the old six), or null for any other
+/// key. It wins over the server's own label, so a photo reads the same on every screen whatever wording the server sends.
+String? localPhotoLabel(String key) {
+  for (final c in [...boardPhotoCategories, ...legacyBoardPhotoCategories, ...requiredPhotoCategories]) {
+    if (c.key == key) return c.label;
+  }
+  return null;
+}
 
 /// One entry of `progress.missing`: a required photo category (or `DIMENSIONS`) that a board still lacks.
 class MissingEvidence {
@@ -267,7 +297,7 @@ class MissingEvidence {
       );
 }
 
-/// A photo category the server requires on top of the six (for example NAME_BOARD): it gets its own capture tile.
+/// A photo category the server requires on top of the board's standard places (for example NAME_BOARD): it gets its own capture tile.
 class ExtraPhotoSlot {
   const ExtraPhotoSlot({required this.category, required this.label});
   final String category;
@@ -376,6 +406,8 @@ class ShopPhoto {
     this.removedAt,
     this.removedBy,
     this.removeReason,
+    this.width,
+    this.height,
   });
 
   final String id;
@@ -406,6 +438,10 @@ class ShopPhoto {
   final DateTime? removedAt;
   final String? removedBy;
   final String? removeReason;
+
+  /// Pixel size of the stored picture as the server saw it (null when the server does not know it).
+  final int? width;
+  final int? height;
 
   bool get isDraft => state == 'DRAFT';
   bool get isApproved => review.status == 'APPROVED';
@@ -451,15 +487,22 @@ class ShopPhoto {
         removedAt: _dt(j['removedAt']),
         removedBy: _s(j['removedBy']),
         removeReason: _s(j['removeReason']),
+        width: _px(j['width']),
+        height: _px(j['height']),
       );
+
+  /// A usable pixel size (positive whole number), else null.
+  static int? _px(dynamic v) {
+    final n = v is num ? v.round() : int.tryParse('${v ?? ''}');
+    return n != null && n > 0 ? n : null;
+  }
 }
 
-/// Label of a photo category: the live-flow names (the board's seven first, then the old six), else the key written in words
-/// ("NAME_BOARD" -> "Name board").
+/// Label of a photo category: the phone's own name when it knows the key ([localPhotoLabel]: the board's seven, the previous seven,
+/// the old six), else the key written in words ("NAME_BOARD" -> "Name board").
 String photoCategoryLabel(String key) {
-  for (final c in [...boardPhotoCategories, ...requiredPhotoCategories]) {
-    if (c.key == key) return c.label;
-  }
+  final known = localPhotoLabel(key);
+  if (known != null) return known;
   if (key.isEmpty) return 'Photo';
   final words = key.toLowerCase().split('_').join(' ');
   return words[0].toUpperCase() + words.substring(1);
@@ -492,6 +535,8 @@ class BoardItem {
     this.condition = 'PROPOSED',
     this.position = '',
     this.notes = '',
+    this.details,
+    this.detailsUpdatedAt,
   }) : answers = answers ?? {};
 
   String key;
@@ -521,6 +566,17 @@ class BoardItem {
   String position;
   String notes;
 
+  /// The phone-only detail of this board (`{v, data}`, see board_details_codec.dart): per-unit answers, photo markings and so on.
+  /// Null = the server holds none (old server, or nothing saved yet).
+  Map<String, dynamic>? details;
+
+  /// When the server stored [details] (its own clock); null for a blob that was never read from the server.
+  DateTime? detailsUpdatedAt;
+
+  /// Set by the bridge when [details] changed since the server last acknowledged it: only then it goes into the save
+  /// (an absent `details` keeps what the server stores). Not part of any JSON.
+  bool detailsDirty = false;
+
   /// A board that has its own number (made with "Add boards").
   bool get isNumbered => mediaType.isNotEmpty && seq > 0;
 
@@ -544,10 +600,19 @@ class BoardItem {
         condition: j['condition'] == 'EXISTING' ? 'EXISTING' : 'PROPOSED',
         position: (j['position'] ?? '').toString(),
         notes: (j['notes'] ?? '').toString(),
+        details: _detailsOf(j['details']),
+        detailsUpdatedAt: j['details'] is Map ? _dt((j['details'] as Map)['updatedAt']) : null,
       );
 
-  /// Body item of `PUT /recce/shops/:siteId/draft`.
-  Json toJson() => {
+  /// `{v, data}` when [j] is a map with a whole-number version and a map of data, else null (a damaged blob is ignored).
+  static Map<String, dynamic>? _detailsOf(dynamic j) {
+    if (j is! Map || j['v'] is! int || j['data'] is! Map) return null;
+    return {'v': j['v'], 'data': Map<String, dynamic>.from(j['data'] as Map)};
+  }
+
+  /// Body item of `PUT /recce/shops/:siteId/draft`. [forServer] leaves `details` out while it is unchanged since the server
+  /// stored it (absent = keep what is stored); every other use (copies, the on-device journal, test fakes) carries it whenever set.
+  Json toJson({bool forServer = false}) => {
         'key': key,
         'name': name.trim(),
         if (isNumbered) ...{'mediaType': mediaType, 'seq': seq},
@@ -562,9 +627,12 @@ class BoardItem {
         'condition': condition,
         if (position.trim().isNotEmpty) 'position': position.trim(),
         if (notes.trim().isNotEmpty) 'notes': notes.trim(),
+        if (details != null && (!forServer || detailsDirty)) 'details': {'v': details!['v'], 'data': details!['data']},
       };
 
-  BoardItem copy() => BoardItem.fromJson({...toJson(), 'required': requiredPhotos});
+  BoardItem copy() => BoardItem.fromJson({...toJson(), 'required': requiredPhotos})
+    ..detailsUpdatedAt = detailsUpdatedAt
+    ..detailsDirty = detailsDirty;
 
   bool get hasSize => (width ?? 0) > 0 && (height ?? 0) > 0;
 }
@@ -897,6 +965,8 @@ class ShopDetail {
     this.address = '',
     this.contactPerson,
     this.mobile,
+    this.lat,
+    this.lng,
     required this.project,
     required this.status,
     this.editable = false,
@@ -921,6 +991,10 @@ class ShopDetail {
   final String address;
   final String? contactPerson;
   final String? mobile;
+
+  /// The shop's own map location (from its address); a photo is checked against it. Null = not known.
+  final double? lat;
+  final double? lng;
   final ProjectInfo project;
   final String status;
   final bool editable;
@@ -977,12 +1051,32 @@ class ShopDetail {
   /// How many photos of the board [boardKey] were resubmitted in the current version.
   int resubmittedCount(String boardKey) => photos.where((p) => p.mediaKey == boardKey && isResubmitted(p)).length;
 
-  /// Photo categories the server requires for [board] beyond the seven standard ones (for example NAME_BOARD): its own required
-  /// list plus anything `progress.missing` names for it. Each gets a capture tile in the board's section.
+  /// The standard photo places of [board]: the new seven ([boardPhotoCategories]), except for a board that was already SUBMITTED
+  /// under the previous seven. A board that has a stored, non-draft photo and none of Back view, Close-up or Surroundings among
+  /// them keeps the previous seven ([legacyBoardPhotoCategories]), so a rework resubmit is not blocked by three photos nobody asked
+  /// for. Only submitted photos decide: a draft the person is taking now never changes the list, and the generated 2D / 3D pictures
+  /// are not site photos. A new board, or any board of a shop that was never submitted, always has the new seven.
+  ///
+  /// THE one place that decides a board's photo places: the capture tiles, the upload places, the angle picker and the submit
+  /// check all read it.
+  List<PhotoCategoryDef> photoCategoriesFor(BoardItem board) {
+    var submitted = false;
+    for (final p in photos) {
+      if (p.isDraft || p.removedAt != null || p.mediaKey != board.key || isRenderCategory(p.category)) continue;
+      if (_newOnlyPhotoCategories.contains(p.category)) return boardPhotoCategories;
+      submitted = true;
+    }
+    return submitted ? legacyBoardPhotoCategories : boardPhotoCategories;
+  }
+
+  /// Photo categories the server requires for [board] beyond its standard places ([photoCategoriesFor]), for example NAME_BOARD:
+  /// its own required list plus anything `progress.missing` names for it. Each gets a capture tile in the board's section. A
+  /// category that is one of the board's own places (the Front view the server also requires) is not repeated.
   List<PhotoCategoryDef> extraTilesFor(BoardItem board) {
     final out = <String, PhotoCategoryDef>{};
+    final own = {for (final c in photoCategoriesFor(board)) c.key};
     void add(String category, String? label) {
-      if (category.isEmpty || category == MissingEvidence.dimensions || isLiveFlowCategory(category) || out.containsKey(category)) return;
+      if (category.isEmpty || category == MissingEvidence.dimensions || own.contains(category) || out.containsKey(category)) return;
       out[category] = PhotoCategoryDef(category, categoryLabel(category, fallback: label), Icons.add_a_photo_outlined);
     }
 
@@ -995,20 +1089,24 @@ class ShopDetail {
     return out.values.toList();
   }
 
-  /// Name of a photo category: the live-flow name for the standard ones, else the server's label ([fallback] when the list lacks
-  /// it), else the key written in words.
+  /// Name of a photo category: the phone's own name for the categories it knows ([localPhotoLabel]), else the server's label
+  /// ([fallback] when the list lacks it), else the key written in words. THE label rule: every screen, the angle picker, the
+  /// photo cards and the PDF caption read their names through it.
   String categoryLabel(String key, {String? fallback}) {
-    if (isLiveFlowCategory(key)) return photoCategoryLabel(key);
+    final own = localPhotoLabel(key);
+    if (own != null) return own;
     final name = categoryNames[key] ?? ((fallback ?? '').isNotEmpty ? fallback : null);
     return name ?? photoCategoryLabel(key);
   }
 
-  /// Photo categories the server needs beyond the six (for example NAME_BOARD, MEASUREMENT): every required category of the
-  /// boards plus anything `progress.missing` names. Each one gets a capture tile so the shop can actually be completed.
+  /// Photo categories the server needs beyond the standard places (for example NAME_BOARD, MEASUREMENT): every required category of
+  /// the boards plus anything `progress.missing` names. Each one gets a capture tile so the shop can actually be completed. A
+  /// category is only "extra" when some board has no standard place for it (with no board at all: the new seven).
   List<ExtraPhotoSlot> get extraPhotoSlots {
     final out = <String, ExtraPhotoSlot>{};
+    final places = mediaItems.isEmpty ? [boardPhotoCategories] : [for (final b in mediaItems) photoCategoriesFor(b)];
     void add(String category, String? label) {
-      if (category.isEmpty || category == MissingEvidence.dimensions || isLiveFlowCategory(category) || out.containsKey(category)) return;
+      if (category.isEmpty || category == MissingEvidence.dimensions || places.every((list) => list.any((c) => c.key == category)) || out.containsKey(category)) return;
       out[category] = ExtraPhotoSlot(category: category, label: categoryLabel(category, fallback: label));
     }
 
@@ -1091,6 +1189,8 @@ class ShopDetail {
       address: (j['address'] ?? '').toString(),
       contactPerson: _s(j['contactPerson']),
       mobile: _s(j['mobile']),
+      lat: (j['lat'] as num?)?.toDouble(),
+      lng: (j['lng'] as num?)?.toDouble(),
       project: ProjectInfo.fromJson(j['project']),
       status: (j['status'] ?? 'NOT_STARTED').toString(),
       editable: j['editable'] == true,

@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
+import '../../core/widgets/input_formats.dart';
 import '../../data/catalog/signage_catalog.dart';
 import '../../data/models/models.dart';
 import '../../l10n/l10n.dart';
@@ -159,6 +160,7 @@ class _SiteQuestionsFormState extends State<SiteQuestionsForm> {
           key: Key('q_${q.id}'),
           controller: _ctrl(q),
           enabled: widget.enabled,
+          inputFormatters: lengthFormat(maxTextAnswerLength),
           decoration: InputDecoration(isDense: true, hintText: q.hint),
           onChanged: (t) => widget.onChanged(q.id, t.trim().isEmpty ? null : t),
         );

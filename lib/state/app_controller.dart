@@ -20,6 +20,7 @@ import '../data/storage/local_store.dart';
 import '../data/storage/media_storage.dart';
 import '../features/model3d/signage_spec.dart';
 import '../features/references/reference_rules.dart';
+import '../features/report/shop_level_issues.dart';
 import '../features/survey/feasibility.dart';
 import 'live_link.dart';
 
@@ -334,6 +335,12 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Before a report downloads the photos of a live shop: fresh signed links (no effect for an offline shop or a link without it).
+  Future<void> refreshLivePhotoLinks(String shopId) async {
+    final link = _links[shopId];
+    if (link is LiveLinkPhotoRefresh) await (link as LiveLinkPhotoRefresh).refreshPhotoLinks();
+  }
+
   /// Replaces the local copy of a live shop with a fresh read (the link is not told: it is not a local edit).
   void replaceLiveShop(Shop shop) {
     final i = _data.shops.indexWhere((x) => x.id == shop.id);
@@ -345,7 +352,11 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void detachLiveShop(String shopId, {String? projectId, String? taskId}) {
+  /// Removes the live copy of [shopId]. With [link] given, only when that link is still the registered one: a screen that closes
+  /// slowly (its last save is still on the way) must not remove the copy a newer screen of the same shop has attached meanwhile.
+  void detachLiveShop(String shopId, {String? projectId, String? taskId, LiveShopLink? link}) {
+    final registered = _links[shopId];
+    if (link != null && registered != null && !identical(registered, link)) return;
     _links.remove(shopId);
     _data.shops.removeWhere((x) => x.id == shopId);
     if (taskId != null) {
@@ -3154,10 +3165,7 @@ class AppController extends ChangeNotifier {
 
   List<String> shopIssues(Shop s) {
     final issues = <String>[];
-    if (s.name.trim().isEmpty) issues.add('Shop name is missing');
-    if (s.phone.trim().isEmpty) issues.add('Shop contact number is missing');
-    if (s.address.trim().isEmpty) issues.add('Shop address is missing');
-    if (s.geo == null) issues.add('Capture the shop GPS location');
+    issues.addAll(shopLevelIssues(s, live: isLiveShop(s.id)));
     if (s.boards.isEmpty) issues.add('Add at least one board');
     for (final b in s.boards) {
       for (final i in boardIssues(b)) {

@@ -254,6 +254,21 @@ class TamilReport {
     if (pics != null) {
       return 'புகைப்படங்கள் மற்றும் வரைபடங்கள் - ${pics.group(1)}';
     }
+    // Per-photo meta line: the fixed words are translated, the time and the coordinates stay as printed.
+    final gpsMeta = RegExp(
+      r'^Captured (.+) \| Lat (.+), Long (.+?) \(±(.+) m\)$',
+    ).firstMatch(t);
+    if (gpsMeta != null) {
+      return 'எடுத்த நேரம் ${gpsMeta.group(1)} | அட்சரேகை '
+          '${gpsMeta.group(2)}, தீர்க்கரேகை ${gpsMeta.group(3)} '
+          '(±${gpsMeta.group(4)} மீ)';
+    }
+    final noGpsMeta = RegExp(
+      r'^Captured (.+) \| GPS: not available$',
+    ).firstMatch(t);
+    if (noGpsMeta != null) {
+      return 'எடுத்த நேரம் ${noGpsMeta.group(1)} | GPS கிடைக்கவில்லை';
+    }
     // Photo captions (data inside is user-entered and stays as written).
     final orig = RegExp(r'^Original site photo [–-] (.+)$').firstMatch(t);
     if (orig != null) return 'அசல் தளப் புகைப்படம் – ${orig.group(1)}';

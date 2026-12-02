@@ -39,4 +39,10 @@ M3 = {
 'Mounting height (ground clearance)': 'பொருத்தும் உயரம் (தரை இடைவெளி)', 'Pole height above ground': 'தரைக்கு மேல் கம்ப உயரம்', 'Pole embedment depth': 'கம்பம் புதைக்கும் ஆழம்', 'Pole spacing': 'கம்ப இடைவெளி',
 'Support pipe count': 'தாங்கு குழாய் எண்ணிக்கை', 'Support pipe spacing': 'தாங்கு குழாய் இடைவெளி', 'Material thickness': 'பொருள் தடிமன்', 'Standoff offset': 'Standoff இடைவெளி', 'Opening angle': 'திறப்புக் கோணம்',
 'Rooftop frame height': 'மேற்கூரை ஃபிரேம் உயரம்', 'Overall height': 'மொத்த உயரம்', 'Illustrative Model': 'விளக்க மாடல்', 'Reference Pending': 'குறிப்புப் படம் நிலுவை', 'Technically Reviewed': 'தொழில்நுட்ப மதிப்பாய்வு முடிந்தது',
+'Captured {0}': 'எடுத்த நேரம் {0}',
+'No GPS tag': 'GPS குறி இல்லை',
+'Disabled – {0}': 'முடக்கப்பட்டது – {0}',
+'{0} of {1} media type(s) complete – their separate PDF is available. The combined PDF is blocked: {2}': '{1} மீடியா வகைகளில் {0} நிறைவடைந்தன – அவற்றின் தனி PDF கிடைக்கும். ஒருங்கிணைந்த PDF தடைபட்டுள்ளது: {2}',
+'{0} photo(s) could not be loaded and show as "Image not available" in this PDF. Check the connection and create it again.': '{0} புகைப்படம்(கள்) ஏற்ற முடியவில்லை; இந்த PDF-இல் "படம் கிடைக்கவில்லை" எனக் காட்டப்படும். இணைப்பைச் சரிபார்த்து மீண்டும் உருவாக்கவும்.',
+'The last changes to this shop were not saved on the server: {0}': 'இந்தக் கடையில் கடைசியாகச் செய்த மாற்றங்கள் சர்வரில் சேமிக்கப்படவில்லை: {0}',
 }

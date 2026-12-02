@@ -8,6 +8,7 @@ import '../../../core/widgets/app_file_row.dart';
 import '../../../core/widgets/common_widgets.dart';
 import '../../live_auth/presentation/live_auth_controller.dart';
 import '../data/live_services.dart';
+import '../data/marked_copy_outbox.dart' show MarkedView;
 import '../data/recce_api.dart';
 import '../data/recce_controllers.dart';
 import '../data/recce_models.dart';
@@ -18,9 +19,10 @@ import 'live_widgets.dart';
 import 'rework_alert.dart' show SectionReworkBanner;
 import 'rework_sheet.dart';
 
-/// Photos: one section per physical board (GSB-01, GSB-02, Acrylic-01 ...), each with its own seven photo tiles (Front, Left,
-/// Right, Long Shot, Annotated, Location, Access Path) plus any extra the server requires for that board, and the photos a
-/// reviewer asked for. Tap a box to capture (GPS first, then camera). Pull down to read the shop again (fresh photo links).
+/// Photos: one section per physical board (GSB-01, GSB-02, Acrylic-01 ...), each with its own seven photo tiles (Front view, Left
+/// angle, Right angle, Back view, Close-up, Long shot, Surroundings; a board already submitted under the previous seven keeps
+/// those) plus any extra the server requires for that board, and the photos a reviewer asked for. Tap a box to capture (GPS first,
+/// then camera). Pull down to read the shop again (fresh photo links).
 class PhotosTab extends StatelessWidget {
   const PhotosTab({super.key, required this.ctrl, this.onAddBoards});
 
@@ -87,8 +89,9 @@ class PhotosTab extends StatelessWidget {
     ];
   }
 
-  /// The tiles of one board: its seven standard photos, then the extra ones the server requires for it (for example NAME_BOARD).
-  List<PhotoCategoryDef> _tilesOf(ShopDetail d, BoardItem b) => [...boardPhotoCategories, ...d.extraTilesFor(b)];
+  /// The tiles of one board: its seven standard photos ([ShopDetail.photoCategoriesFor]), then the extra ones the server requires
+  /// for it (for example NAME_BOARD).
+  List<PhotoCategoryDef> _tilesOf(ShopDetail d, BoardItem b) => [...d.photoCategoriesFor(b), ...d.extraTilesFor(b)];
 
   /// Capture for a photo the reviewer asked for. A second take swaps the draft that already answers the request.
   void _captureRequested(BuildContext context, RequestedPhoto req, ShopPhoto? answer) {
@@ -826,7 +829,7 @@ class _FilesSectionState extends State<_FilesSection> {
 
   ShopDetailController get ctrl => widget.ctrl;
 
-  /// "GSB-02 · Front View" when the shop has several boards and the photo belongs to one; else just the category name.
+  /// "GSB-02 · Front view" when the shop has several boards and the photo belongs to one; else just the category name.
   String _name(String category, String mediaKey) {
     final label = photoCategoryLabel(category);
     if (ctrl.boards.length < 2 || mediaKey.isEmpty) return label;
@@ -916,15 +919,30 @@ class _FilesSectionState extends State<_FilesSection> {
       if (p.replaces != null) (ctrl.detail?.isResubmitted(p) ?? false) ? 'Resubmitted' : 'Replacement',
       if (why.isNotEmpty) 'Reason: $why',
     ].join(' | ');
+    // The marked copy (the photo with its marks burned in) goes after the photo: waiting for it, uploading, failed (Retry) or saved.
+    final marked = ctrl.markedViewOf(p);
+    final job = ctrl.markedJobOf(p);
+    final shownSubtitle = [if (subtitle.isNotEmpty) subtitle, if (marked != MarkedView.none) 'Marked copy'].join(' | ');
     return AppFileRow(
       key: ValueKey('ph-${p.id}'),
       name: _name(p.category, p.mediaKey),
       url: p.displayUrl,
-      subtitle: subtitle.isEmpty ? null : subtitle,
+      subtitle: shownSubtitle.isEmpty ? null : shownSubtitle,
+      state: switch (marked) {
+        MarkedView.none => AppFileState.done,
+        MarkedView.waiting => AppFileState.waiting,
+        MarkedView.uploading => AppFileState.uploading,
+        MarkedView.failed => AppFileState.failed,
+      },
+      progress: job?.progress ?? 0,
+      message: marked == MarkedView.failed ? 'The marked copy was not saved: ${job?.error ?? 'try again'}' : null,
+      onRetry: marked == MarkedView.failed ? () => ctrl.retryMarked(p) : null,
       flagged: p.needsRework,
       badge: p.needsRework
           ? (hasNew ? const TagChip('New photo ready', icon: Icons.check_circle, color: AdinnColors.success) : ReworkTag(text: p.attentionLabel))
-          : (p.isApproved ? const TagChip('Approved', icon: Icons.check_circle, color: AdinnColors.success) : null),
+          : (p.isApproved
+              ? const TagChip('Approved', icon: Icons.check_circle, color: AdinnColors.success)
+              : (marked == MarkedView.none && p.editedUrl != null ? const TagChip('Marked', icon: Icons.edit, color: AdinnColors.success) : null)),
       onTap: p.needsRework ? () => widget.onOpenRework(p) : null,
       onRemove: ctrl.canEdit && p.isDraft ? () => widget.onRemoveDraft(p) : null,
     );
