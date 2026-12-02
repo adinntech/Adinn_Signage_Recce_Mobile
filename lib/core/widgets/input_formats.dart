@@ -72,3 +72,13 @@ class PhonePrefix extends StatelessWidget {
     );
   }
 }
+
+/// The longest text the server accepts in each place of a recce draft. The boxes stop at these lengths while typing, so a save is
+/// never refused as a whole because one text was too long (the server checks the same limits again).
+const int maxBoardNameLength = 80;
+const int maxNoteLength = 500;
+const int maxPlacementLength = 120;
+const int maxTextAnswerLength = 300;
+
+/// Stops typing and pasting at [max] characters (line breaks are allowed, for notes).
+List<TextInputFormatter> lengthFormat(int max) => [LengthLimitingTextInputFormatter(max)];

@@ -74,7 +74,7 @@ class _BoardViewsScreenState extends State<BoardViewsScreen> with SingleTickerPr
   @override
   Widget build(BuildContext context) {
     final d = widget.detail;
-    final photos = [for (final p in d.photos) if (p.displayUrl != null && p.category != 'DRAWING_2D' && p.category != 'VIEW_3D') p];
+    final photos = [for (final p in d.photos) if (p.displayUrl != null && !isRenderCategory(p.category)) p];
     return Scaffold(
       appBar: AppBar(
         title: const Text('2D / 3D view'),

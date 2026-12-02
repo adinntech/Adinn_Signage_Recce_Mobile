@@ -336,9 +336,12 @@ class GeoFix {
   final double accuracyM;
   final DateTime capturedAt;
 
+  /// "10.86270" / "78.68970"
+  String get latText => latitude.toStringAsFixed(5);
+  String get lngText => longitude.toStringAsFixed(5);
+
   /// "10.86270, 78.68970"
-  String get coordinates =>
-      '${latitude.toStringAsFixed(5)}, ${longitude.toStringAsFixed(5)}';
+  String get coordinates => '$latText, $lngText';
 
   /// Great-circle distance in metres (haversine).
   double distanceTo(GeoFix other) =>

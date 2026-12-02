@@ -595,6 +595,24 @@ class SignageCatalog {
     for (final c in selectableCodes) media(c)!,
   ];
 
+  /// Media offered for a DOUBLE-sided board. GSB and NLB stay (their card
+  /// reopens the Single / Double sheet, so the vendor can go back to single);
+  /// the double-sided catalog types are added.
+  static const doubleSelectableCodes = [
+    gsb,
+    nlb,
+    acp2dDouble,
+    acp3dDouble,
+    mdfGsbDouble,
+  ];
+
+  /// The media cards for one side choice: single board = [selectableCodes],
+  /// double board = [doubleSelectableCodes].
+  static List<MediaType> selectableMediaFor({required bool doubleSided}) => [
+    for (final c in doubleSided ? doubleSelectableCodes : selectableCodes)
+      media(c)!,
+  ];
+
   /// Distinct media groups offered by the Add Media Type popup (the seven
   /// approved media, with GSB / NLB split into their fabrication subtypes).
   static const mediaOptions = <MediaOption>[

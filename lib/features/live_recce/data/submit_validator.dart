@@ -1,11 +1,17 @@
 import 'recce_models.dart';
 
+/// How many of a board's angle photos must be taken (any of them). The others are optional.
+const minAnglesPerBoard = 2;
+
 /// Local check before "Submit Version N". The server validates again and its error text is shown if it disagrees.
 /// Returns human-readable problems; an empty list means the shop can be submitted.
 ///
-/// Photos: the seven board categories ([boardPhotoCategories]) are required for EVERY board (the product owner's checklist). On top of them, whatever the SERVER
-/// reports as still missing ([serverMissing] = `detail.progress.missing`, e.g. a NAME_BOARD the office requires) is required too.
-/// Nothing else is: the phone never blocks on a photo the server does not need.
+/// Photos: the seven board categories ([boardPhotoCategories]: Front view, Left angle, Right angle, Back view, Close-up, Long shot,
+/// Surroundings) are required for EVERY board (the product owner's checklist), each with GPS. A board that was already submitted
+/// under the previous seven is checked against those instead: [photoCategoriesFor] is `ShopDetail.photoCategoriesFor` (without it
+/// every board has the new seven). On top of them, whatever the SERVER reports as still missing ([serverMissing] =
+/// `detail.progress.missing`, e.g. a NAME_BOARD the office requires) is required too. Nothing else is: the phone never blocks on a
+/// photo the server does not need.
 ///
 /// During rework (V2, V3...) the photos already stored with the earlier version, approved or not, count as present, so nothing
 /// that is unrelated to the reviewer's request has to be taken again. The only extra rule is the server's own: every photo the
@@ -20,23 +26,34 @@ List<String> validateForSubmit({
   Set<String> pendingCategories = const {},
   List<MissingEvidence> serverMissing = const [],
   List<String> installationProblems = const [],
+  List<PhotoCategoryDef> Function(BoardItem board)? photoCategoriesFor,
 }) {
   final problems = <String>[];
 
   // Every physical board needs its own seven photos. A photo with no board (taken before boards had their own) counts for all.
-  // With one board the lines read "Front View photo is missing"; with several they name the board: "GSB-02: Front View photo is missing".
+  // With one board the lines read "Front view photo is missing"; with several they name the board: "GSB-02: Front view photo is missing".
+  final placesOf = photoCategoriesFor ?? (_) => boardPhotoCategories;
+  final standardOf = <String, Set<String>>{};
   for (final b in boards) {
     final prefix = boards.length > 1 ? '${b.label}: ' : '';
-    for (final c in boardPhotoCategories) {
+    final places = placesOf(b);
+    standardOf[b.key] = {for (final c in places) c.key};
+    // Any [minAnglesPerBoard] of the angles are enough: the rest stay optional. A photo that exists must still have GPS.
+    var taken = 0;
+    for (final c in places) {
       final inCategory = photos.where((p) => p.category == c.key && (p.mediaKey == b.key || p.mediaKey.isEmpty)).toList();
-      if (inCategory.isEmpty) {
-        problems.add('$prefix${c.label} photo is missing');
-      } else if (!inCategory.any((p) => p.hasGps)) {
+      if (inCategory.isEmpty) continue;
+      taken++;
+      if (!inCategory.any((p) => p.hasGps)) {
         problems.add('$prefix${c.label} photo has no GPS location. Retake it with location on');
       }
     }
+    if (taken < minAnglesPerBoard) {
+      final need = minAnglesPerBoard - taken;
+      problems.add('${prefix}Take at least $minAnglesPerBoard angle photos (any of the ${places.length}). $need more needed');
+    }
   }
-  problems.addAll(missingExtraPhotos(serverMissing, photos, boardLabels: {for (final b in boards) b.key: b.label}));
+  problems.addAll(missingExtraPhotos(serverMissing, photos, boardLabels: {for (final b in boards) b.key: b.label}, standardOf: standardOf));
 
   if (boards.isEmpty) problems.add('Add at least one board');
   for (final b in boards) {
@@ -63,14 +80,22 @@ List<String> validateForSubmit({
   return problems;
 }
 
-/// The photos the server reports as missing that are NOT a standard tile (those have their own lines), one line per category and
-/// board, unless a live photo of that category already exists for the board. `DIMENSIONS` is not a photo and is checked with the
-/// boards. [boardLabels] (board key to "GSB-02") names the board when the shop has more than one.
-List<String> missingExtraPhotos(List<MissingEvidence> serverMissing, List<ShopPhoto> photos, {Map<String, String> boardLabels = const {}}) {
+/// The photos the server reports as missing that are NOT a standard tile of THAT board (those have their own lines), one line per
+/// category and board, unless a live photo of that category already exists for the board. `DIMENSIONS` is not a photo and is checked
+/// with the boards. [boardLabels] (board key to "GSB-02") names the board when the shop has more than one. [standardOf] (board key to
+/// the keys of its standard places) says which categories the board's own lines already cover; a board it does not list has the new
+/// seven. A category the board has no standard place for (NAME_BOARD, or an older SIDE_VIEW the server still requires) gets a line here.
+List<String> missingExtraPhotos(
+  List<MissingEvidence> serverMissing,
+  List<ShopPhoto> photos, {
+  Map<String, String> boardLabels = const {},
+  Map<String, Set<String>> standardOf = const {},
+}) {
   final out = <String>[];
   final seen = <String>{};
+  final defaults = {for (final c in boardPhotoCategories) c.key};
   for (final m in serverMissing) {
-    if (!m.isPhoto || isLiveFlowCategory(m.category) || m.satisfiedBy(photos) || !seen.add('${m.mediaKey}|${m.category}')) continue;
+    if (!m.isPhoto || (standardOf[m.mediaKey] ?? defaults).contains(m.category) || m.satisfiedBy(photos) || !seen.add('${m.mediaKey}|${m.category}')) continue;
     final board = boardLabels.length > 1 ? boardLabels[m.mediaKey] : null;
     out.add('${board == null ? '' : '$board: '}${m.label.isEmpty ? photoCategoryLabel(m.category) : m.label} photo is missing');
   }

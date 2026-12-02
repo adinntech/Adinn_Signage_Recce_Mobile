@@ -6,6 +6,7 @@ import '../../data/catalog/site_checklists.dart';
 import '../../data/models/models.dart';
 import '../../state/app_controller.dart';
 import '../model3d/signage_spec.dart';
+import '../photos/photo_meta.dart';
 import '../model3d/technical_drawing.dart';
 import '../survey/feasibility.dart';
 
@@ -294,7 +295,11 @@ ReportBuild buildReportData(
           photoId: p.id,
         ),
       );
-      pictures.add({'key': k, 'caption': images.last.caption});
+      pictures.add({
+        'key': k,
+        'caption': images.last.caption,
+        'meta': photoMetaLine(p),
+      });
       final marked = p.annotations.isNotEmpty || !p.markup.isEmpty;
       if (marked && canAdd()) {
         final parts = [
@@ -317,7 +322,11 @@ ReportBuild buildReportData(
             photoId: p.id,
           ),
         );
-        pictures.add({'key': k2, 'caption': images.last.caption});
+        pictures.add({
+          'key': k2,
+          'caption': images.last.caption,
+          'meta': photoMetaLine(p),
+        });
       }
     }
     for (final pv in b.previews) {

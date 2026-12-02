@@ -22,6 +22,7 @@ import '../review_comments/photo_comments_screen.dart';
 import '../survey/markup_entry.dart';
 import '../survey/site_markup_controller.dart';
 import 'annotation_apply.dart';
+import 'photo_meta.dart';
 import 'photo_workspace_screen.dart';
 import 'site_photo_view.dart';
 import '../../core/widgets/adinn_app_bar.dart';
@@ -132,7 +133,8 @@ class _PhotoSectionState extends State<PhotoSection> {
   }
 
   /// Angles the picker offers. A shop from the server offers exactly the photo places of THIS board that are still free (so the
-  /// angle picked is the angle stored and shown); a device-only shop offers the seven catalog angles.
+  /// angle picked is the angle stored and shown); a device-only shop offers the seven catalog angles, which are the same seven
+  /// names (Front view ... Surroundings) a live board's places carry.
   List<String> _angleOptions({String? current}) {
     final live =
         context.read<AppController>().liveLink(widget.shopId)?.photoAngles(widget.board.id) ?? const <String>[];
@@ -262,8 +264,9 @@ class _PhotoSectionState extends State<PhotoSection> {
       );
       if (picked == null) return;
       // Geotag camera shots: read GPS while the photo is being saved.
-      // Gallery images are not tagged (we can't prove where they were taken).
-      final geoFuture = source == ImageSource.camera
+      // A gallery image carries no location of its own. On a live shop it is tagged with where the person stands now (at the shop);
+      // the tag is checked against the shop's map location below. Device-only demo shops keep gallery images untagged.
+      final geoFuture = source == ImageSource.camera || _isLive
           ? _tryFix(location)
           : Future<GeoFix?>.value();
       final bytes = await picked.readAsBytes();
@@ -303,7 +306,7 @@ class _PhotoSectionState extends State<PhotoSection> {
             context,
             context.ui(source == ImageSource.camera
                 ? 'Photo not added: GPS location is not available. Turn on location, move to an open area and take it again.'
-                : 'Photo not added: a gallery picture has no GPS location. Take the photo with the camera.'),
+                : 'Photo not added: GPS location is not available. Turn on location, move to an open area and pick the picture again.'),
             error: true,
           );
         }
@@ -320,6 +323,18 @@ class _PhotoSectionState extends State<PhotoSection> {
         unitIds: _newPhotoUnits,
       );
       c.addPhoto(widget.shopId, widget.board.id, photo);
+      // Verify the tag against the shop's address location on the map (a warning, the photo is kept).
+      final shopAt = c.liveLink(widget.shopId)?.shopMapLocation;
+      if (geo != null && shopAt != null && mounted) {
+        final away = geo.distanceTo(shopAt);
+        if (away > AppController.photoDistanceWarningM) {
+          showSnack(
+            context,
+            context.uf('Location saved, but it is {0} away from the shop address on the map. Check you are at the right shop.', [fmtDistance(away)]),
+            error: true,
+          );
+        }
+      }
       if (source == ImageSource.camera && geo == null && mounted) {
         showSnack(
           context,
@@ -579,7 +594,7 @@ class _PhotoSectionState extends State<PhotoSection> {
             padding: EdgeInsets.symmetric(vertical: 8),
             child: Text(
               context.ui(
-                'No photos yet. Capture front, left and right angles.',
+                'No photos yet. Capture front view, left angle, right angle, back view, close-up, long shot and surroundings.',
               ),
               style: TextStyle(color: AdinnColors.muted),
             ),
@@ -597,7 +612,7 @@ class _PhotoSectionState extends State<PhotoSection> {
                   crossAxisCount: cols,
                   mainAxisSpacing: 10,
                   crossAxisSpacing: 10,
-                  childAspectRatio: 0.92,
+                  childAspectRatio: 0.78,
                 ),
                 itemBuilder: (_, i) {
                   final p = photos[i];
@@ -667,8 +682,23 @@ class _PhotoSectionState extends State<PhotoSection> {
                                   padding: EdgeInsets.all(2),
                                   child: Icon(Icons.more_vert, size: 18),
                                 ),
-                              ),
+              ),
                             ],
+                          ),
+                          // Every photo shows when and where it was taken (the same words as the full-screen viewer).
+                          Text(
+                            context.uf('Captured {0}', [fmtDateTime(p.capturedAt)]),
+                            key: Key('photo_time_${p.id}'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 10.5, color: AdinnColors.muted),
+                          ),
+                          Text(
+                            p.geo == null ? context.ui('No GPS tag') : 'GPS ${p.geo!.coordinates}',
+                            key: Key('photo_gps_${p.id}'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 10.5, color: p.geo == null ? AdinnColors.warning : AdinnColors.muted),
                           ),
                         ],
                       ),
@@ -704,13 +734,7 @@ class PhotoViewerScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final g = photo.geo;
-    final distance = g != null && shopGeo != null
-        ? ' • ${fmtDistance(g.distanceTo(shopGeo!))} from shop'
-        : '';
-    final gpsLine = g == null
-        ? 'No GPS tag'
-        : 'GPS ${g.coordinates} (±${g.accuracyM.round()} m)$distance';
+    final gpsLine = photoGpsText(photo, shopGeo: shopGeo);
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AdinnAppBar(
@@ -726,7 +750,7 @@ class PhotoViewerScreen extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.all(12),
           child: Text(
-            'Captured ${fmtDateTime(photo.capturedAt)} • '
+            '${photoCapturedText(photo)} • '
             '${photo.width}×${photo.height}px • '
             '${photo.annotations.length} marking(s)\n$gpsLine',
             textAlign: TextAlign.center,

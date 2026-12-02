@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/common_widgets.dart';
+import '../../core/widgets/input_formats.dart';
 import '../../data/catalog/question_equivalence.dart';
 import '../../data/catalog/signage_catalog.dart';
 import '../../data/catalog/site_checklists.dart';
@@ -856,8 +857,11 @@ class _BoardEditorScreenState extends State<BoardEditorScreen> {
                 editable: editable,
                 onMap: (code, sides) => _mapLegacy(c, board, code, sides),
               ),
-            MediaTypeGrid(
+            // Single board: the 7 media + Other. Double board (GSB / NLB double
+            // picked in the sheet, or a double-sided type): the double types.
+            BoardMediaGrid(
               selected: board.mediaCode,
+              doubleSided: SignageCatalog.isDoubleSided(board),
               enabled: editable,
               onSelect: (m) => _onMediaTap(c, board, m),
             ),
@@ -1257,6 +1261,7 @@ class _BoardEditorScreenState extends State<BoardEditorScreen> {
             TextField(
               key: const Key('board_text_note'),
               controller: _note,
+              inputFormatters: lengthFormat(maxNoteLength),
               enabled: editable,
               maxLines: 4,
               minLines: 2,
@@ -1967,6 +1972,7 @@ class _BoardDetailsForm extends StatelessWidget {
         TextField(
           key: const Key('board_name'),
           controller: name,
+          inputFormatters: lengthFormat(maxBoardNameLength),
           enabled: enabled,
           decoration: InputDecoration(
             hintText: context.ui('Board 1'),

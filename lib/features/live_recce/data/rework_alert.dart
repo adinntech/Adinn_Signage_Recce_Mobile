@@ -16,7 +16,7 @@ class FlaggedPhoto {
 
   final ShopPhoto photo;
 
-  /// The angle the photo shows ("Front View", "Left Side View" ...).
+  /// The angle the photo shows ("Front view", "Left angle" ...).
   final String angle;
 
   /// The board number ("GSB-01"); empty when the photo belongs to no board.

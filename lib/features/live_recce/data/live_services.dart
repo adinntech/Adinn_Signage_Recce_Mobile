@@ -10,6 +10,8 @@ import '../../live_auth/data/auth_repository.dart';
 import '../../live_auth/presentation/live_auth_controller.dart';
 import 'catalog_controller.dart';
 import 'chat_controller.dart';
+import 'live_draft_cache.dart';
+import 'marked_copy_outbox.dart';
 import 'dashboard_controller.dart';
 import 'notifications_controller.dart';
 import 'recce_api.dart';
@@ -28,6 +30,7 @@ class LiveServices {
     required this.dashboard,
     required this.notifications,
     required this.catalog,
+    required this.marked,
   }) {
     // The thread read in a shop also reads that shop's message notifications; new "shops added" news reads the shop list again.
     chat.onThreadRead ??= notifications.markSiteMessagesRead;
@@ -40,7 +43,7 @@ class LiveServices {
     final repo = AuthRepository(plainDio: createPlainDio(), tokens: tokens, store: session);
     final api = RecceApi(createAuthedDio(tokens));
     final queue = UploadQueue(api);
-    return LiveServices.withParts(auth: LiveAuthController(repo), api: api, queue: queue, shops: ShopListController(api, queue));
+    return LiveServices.withParts(auth: LiveAuthController(repo), api: api, queue: queue, shops: ShopListController(api, queue), marked: MarkedCopyOutbox(api));
   }
 
   /// The same wiring with parts you provide (tests use fakes: no network, no secure storage). The Milestone 3 parts are built over
@@ -55,6 +58,7 @@ class LiveServices {
     FieldDashboardController? dashboard,
     NotificationsController? notifications,
     CatalogController? catalog,
+    MarkedCopyOutbox? marked,
   }) : this._(
           auth: auth,
           api: api,
@@ -64,11 +68,15 @@ class LiveServices {
           dashboard: dashboard ?? FieldDashboardController(api),
           notifications: notifications ?? NotificationsController(api),
           catalog: catalog ?? CatalogController(api),
+          marked: marked ?? MarkedCopyOutbox(api, autoRetry: false),
         );
 
   final LiveAuthController auth;
   final RecceApi api;
   final UploadQueue queue;
+
+  /// The marked (burned-in) copies of photos on their way to the server (retry, saved on the phone).
+  final MarkedCopyOutbox marked;
   final ShopListController shops;
 
   /// Open shop threads and their unread counts.
@@ -92,6 +100,7 @@ class LiveServices {
     auth.addListener(_onAuth);
     await auth.restore();
     await queue.load();
+    await marked.load();
     await catalog.init();
   }
 
@@ -108,7 +117,11 @@ class LiveServices {
     try {
       final prefs = await SharedPreferences.getInstance();
       final previous = _lastUser ?? prefs.getString(_lastUserKey);
-      if (previous != null && previous != id) await queue.clearAll();
+      if (previous != null && previous != id) {
+        await queue.clearAll();
+        await marked.clearAll();
+        await LiveDraftCache().clearAll();
+      }
       await prefs.setString(_lastUserKey, id);
     } catch (_) {
       // storage unavailable: keep going
@@ -132,6 +145,8 @@ class LiveServices {
   Future<void> signOut() async {
     clearLive();
     await queue.clearAll();
+    await marked.clearAll();
+    await LiveDraftCache().clearAll();
     await auth.logout();
   }
 }

@@ -55,8 +55,8 @@ class TaUi {
     'Storage not available': 'சேமிப்பிடம் கிடைக்கவில்லை',
     'Tap a photo to annotate it, preview the 3D signage on it (Live Preview) or open Camera AR.':
         'புகைப்படத்தைத் தட்டிக் குறிக்கலாம்; Live Preview-இல் 3D பலகையைப் பார்க்கலாம்; அல்லது Camera AR திறக்கலாம்.',
-    'No photos yet. Capture front, left and right angles.':
-        'இன்னும் புகைப்படங்கள் இல்லை. முன், இடது, வலது கோணங்களை எடுக்கவும்.',
+    'No photos yet. Capture front view, left angle, right angle, back view, close-up, long shot and surroundings.':
+        'இன்னும் புகைப்படங்கள் இல்லை. முன்புறத் தோற்றம், இடது கோணம், வலது கோணம், பின்புறத் தோற்றம், அருகிலிருந்து, தொலைவிலிருந்து, சுற்றுப்புறம் ஆகியவற்றை எடுக்கவும்.',
     // Tooltips
     'Save as Draft ': 'வரைவாகச் சேமி',
     '2D drawing': '2D வரைபடம்',

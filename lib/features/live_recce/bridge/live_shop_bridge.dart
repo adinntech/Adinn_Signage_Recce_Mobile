@@ -3,12 +3,18 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../../../data/catalog/signage_catalog.dart';
+import '../../../core/widgets/input_formats.dart';
 import '../../../data/models/models.dart';
 import '../../../state/app_controller.dart';
 import '../../../state/live_link.dart';
+import '../../../features/survey/photo_render.dart' show renderMarkedPhotoJpeg;
+import '../../../features/survey/site_markup_painter.dart' show MarkupLabels;
+import '../data/live_draft_cache.dart';
+import '../data/marked_copy_outbox.dart';
 import '../data/recce_api.dart';
 import '../data/recce_controllers.dart';
 import '../data/recce_models.dart';
+import 'board_details_codec.dart';
 
 /// The server's catalog has no "Other" media type, so a custom ("+ Other") media group is stored as an ordinary board line without
 /// a media code; its description travels in this answer (the server keeps answers of any key, text up to 300 characters). The
@@ -26,10 +32,18 @@ const otherMediaVoiceMarker = 'Voice note';
 ///  * screens -> server: a local edit ([localChanged]) is copied into the controller's boards and saved as the server draft
 ///    after a short pause; a photo taken on the phone goes through the upload queue into the first free photo place of its board.
 ///  * submit goes through [ShopDetailController.submit], so the server's own checks apply.
-class LiveShopBridge extends ChangeNotifier implements LiveShopLink {
-  LiveShopBridge({required this.app, required this.ctrl, required this.userId, required this.userName, this.userPhone = ''}) {
+class LiveShopBridge extends ChangeNotifier implements LiveShopLink, LiveLinkPhotoRefresh {
+  LiveShopBridge({required this.app, required this.ctrl, required this.userId, required this.userName, this.userPhone = '', this.cache, this.renderMarked = _renderMarked}) {
     ctrl.addListener(_onCtrl);
   }
+
+  /// The on-device retry journal (null = none, e.g. in a test that does not need it).
+  final LiveDraftCache? cache;
+
+  /// Draws the marked copy of a photo (a test gives its own: the real one reads the picture from its file or link).
+  final Future<Uint8List?> Function(SitePhoto photo, MarkupLabels labels) renderMarked;
+
+  static Future<Uint8List?> _renderMarked(SitePhoto photo, MarkupLabels labels) => renderMarkedPhotoJpeg(photo, labels: labels);
 
   final AppController app;
   final ShopDetailController ctrl;
@@ -58,6 +72,13 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink {
   Set<String> _serverPhotoIds = {};
   final Set<String> _queuedIds = {};
 
+  /// Board key -> signature of the phone-only detail the server last acknowledged (null = it holds none). Only a detail that
+  /// differs goes into a save.
+  Map<String, String?> _acked = {};
+
+  /// Boards whose detail broke a server limit in the last copy ("too much detail on GSB-01"): not sent, shown to the person.
+  List<String> _detailsProblems = [];
+
   /// A local edit waits to be saved (or is being saved): the server's copy must not overwrite it meanwhile.
   bool get _localPending => (_debounce?.isActive ?? false) || syncing || ctrl.dirty;
 
@@ -76,12 +97,13 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink {
   }
 
   /// Builds the local shop from the current server read and gives it to the [AppController].
-  void hydrate() {
+  void hydrate({List<BoardItem>? items, bool keepLocal = true}) {
     final d = ctrl.detail;
     if (d == null || _disposed) return;
     _hydratedFor = d;
     _hydratedPending = ctrl.pending.map((u) => '${u.id}:${u.status.name}').join(',');
-    final shop = _shopFrom(d);
+    if (items == null) _ackFrom(d);
+    final shop = _shopFrom(d, items ?? d.mediaItems, keepLocal: keepLocal);
     if (!_attached) {
       _attached = true;
       app.attachLiveShop(
@@ -114,6 +136,7 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink {
       app.replaceLiveShop(shop);
     }
     notifyListeners();
+    _syncMarkedSoon();
   }
 
   /// A fresh shop (nothing saved yet) comes with one blank placeholder board from the server. It is not shown: the shop starts with
@@ -151,7 +174,18 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink {
         p.annotations = List.of(was.annotations);
         p.markup = was.markup;
         p.unitIds = List.of(was.unitIds);
+        p.gsbView = was.gsbView;
       }
+      // Phone-only extras of the line: voice notes, live previews / AR / exported marked photos, comparisons, the drawing, the GSB
+      // overrides and LED side and the archived answers of a media type the line had before. The server holds none of them.
+      b.voiceNotes = List.of(before.voiceNotes);
+      b.previews = List.of(before.previews);
+      b.comparisons = List.of(before.comparisons);
+      b.drawingPath = before.drawingPath;
+      b.gsbOverrides = List.of(before.gsbOverrides);
+      b.gsbLedSide = before.gsbLedSide;
+      b.answersArchive = Map.of(before.answersArchive);
+      b.legacyMediaCode ??= before.legacyMediaCode;
       // "Different sizes" lives on this phone only: the server holds ONE width and height per line (the first board's, see
       // AppController._mirrorPrimarySize). When the server copy is still that same size, the boards keep their own sizes.
       final first = before.units.firstOrNull;
@@ -181,12 +215,21 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink {
         u.customInstallation ??= was.customInstallation;
         u.installationCode ??= was.installationCode;
       }
+      // The server holds ONE position per line (unit 1's): the placement of units 2..n lives on this phone only.
+      for (final u in b.units.skip(1)) {
+        final was = before.units.where((x) => x.id == u.id).firstOrNull;
+        if (was != null) u.placement = was.placement;
+      }
     }
   }
 
-  Shop _shopFrom(ShopDetail d) {
-    final boards = [for (final b in d.mediaItems) if (!_isSeed(d, b)) _boardFrom(d, b)];
-    _keepLocalAnswers(app.shop(siteId), boards);
+  void _ackFrom(ShopDetail d) {
+    _acked = {for (final b in d.mediaItems) b.key: b.details == null ? null : detailsSignature(b.details!['data'])};
+  }
+
+  Shop _shopFrom(ShopDetail d, List<BoardItem> items, {bool keepLocal = true}) {
+    final boards = [for (final b in items) if (!_isSeed(d, b)) _boardFrom(d, b)];
+    if (keepLocal) _keepLocalAnswers(app.shop(siteId), boards);
     final firstFix = boards.expand((b) => b.photos).map((p) => p.geo).whereType<GeoFix>().firstOrNull;
     return Shop(
       id: siteId,
@@ -222,15 +265,14 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink {
     final catalog = ctrl.catalog;
     final media = b.mediaCode.isEmpty ? null : catalog.mediaByCode(b.mediaCode);
     final photos = <SitePhoto>[
-      for (final p in d.photos)
-        if (p.mediaKey == b.key && p.removedAt == null && p.supersededBy == null && (p.url ?? '').isNotEmpty) _photoFrom(d, p),
+      ..._orderedServerPhotos(d, b).map((p) => _photoFrom(d, p)),
       // Photos taken on this phone that are still on their way up.
       for (final u in ctrl.pending)
         if (u.mediaKey == b.key)
           SitePhoto(
             id: u.id,
             path: u.path,
-            label: _angleName(d, u.category),
+            label: d.categoryLabel(u.category),
             capturedAt: u.capturedAt ?? DateTime.now(),
             width: u.width ?? 1200,
             height: u.height ?? 900,
@@ -263,22 +305,43 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink {
     for (final u in board.units) {
       u.placement = b.position;
     }
+    // What the server's board fields cannot hold (per-unit data, the markings on the photos ...): rebuilt from the saved detail.
+    applyBoardDetails(board, b.details);
     return board;
+  }
+
+  /// The live photos of board [b] that the screens show, in the order the board's places read: the seven standard photos (Front view,
+  /// Left angle, Right angle, Back view, Close-up, Long shot, Surroundings), then every other category in the order the server sent
+  /// them. Superseded and removed photos, photos without a picture yet and the generated 2D / 3D pictures (not site photos, see
+  /// [isRenderCategory]) are left out. The order is stable and no photo id changes (markings are copied by id).
+  static List<ShopPhoto> _orderedServerPhotos(ShopDetail d, BoardItem b) {
+    final shown = [
+      for (final p in d.photos)
+        if (p.mediaKey == b.key && p.removedAt == null && p.supersededBy == null && !isRenderCategory(p.category) && (p.url ?? '').isNotEmpty) p,
+    ];
+    int rank(ShopPhoto p) {
+      final i = boardPhotoCategories.indexWhere((c) => c.key == p.category);
+      return i < 0 ? boardPhotoCategories.length : i;
+    }
+
+    // List.sort is not stable: the arrival position breaks ties, so photos of one category keep the server's order.
+    final order = {for (var i = 0; i < shown.length; i++) shown[i]: i};
+    return shown..sort((x, y) => rank(x) != rank(y) ? rank(x).compareTo(rank(y)) : order[x]!.compareTo(order[y]!));
   }
 
   SitePhoto _photoFrom(ShopDetail d, ShopPhoto p) => SitePhoto(
         id: p.clientId ?? p.id,
         path: p.url!,
-        label: _angleName(d, p.category),
+        label: d.categoryLabel(p.category),
         capturedAt: p.capturedAt ?? p.uploadedAt ?? DateTime.now(),
-        width: 1200,
-        height: 900,
+        width: p.width ?? 1200,
+        height: p.height ?? 900,
         geo: _fix(p.lat, p.lng, p.gpsAccuracy, p.capturedAt),
       );
 
-  /// The name a photo of [category] is shown with. The angle picker offers the same names, so what is picked is what is shown.
-  static String _angleName(ShopDetail d, String category) => d.categoryNames[category] ?? photoCategoryLabel(category);
-
+  /// The angle names a new photo of board [boardId] can be taken for: the names of its photo places ([ShopDetail.photoCategoriesFor]
+  /// plus what the server requires on top), written by [ShopDetail.categoryLabel] like every photo card, so the angle picked is the
+  /// angle stored and shown. A board the server does not hold yet is a new board: the new seven.
   @override
   List<String> photoAngles(String boardId) {
     final d = ctrl.detail;
@@ -287,7 +350,13 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink {
     final categories = saved != null
         ? [for (final s in ctrl.photoSlotsOf(saved)) s.category]
         : [for (final c in boardPhotoCategories) c.key];
-    return [for (final c in categories) _angleName(d, c)];
+    return [for (final c in categories) d.categoryLabel(c)];
+  }
+
+  @override
+  GeoFix? get shopMapLocation {
+    final d = ctrl.detail;
+    return d == null ? null : _fix(d.lat, d.lng, 0, null);
   }
 
   GeoFix? _fix(double? lat, double? lng, double? acc, DateTime? at) =>
@@ -341,17 +410,27 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink {
     try {
       _copyBoards(shop);
       await _syncPhotos(shop);
+      _syncMarkedSoon(fromEdit: true);
       if (ctrl.boards.isEmpty) {
         // The server needs one board to save; with none there is nothing to keep yet.
         ctrl.dirty = false;
       } else if (ctrl.dirty) {
+        // The journal is written before the request: a save that never arrives (no network, app killed) is not lost with the screen.
+        await _journalWrite();
         error = await ctrl.saveDraft();
+        if (error == null) {
+          final saved = ctrl.detail;
+          if (saved != null) _ackFrom(saved);
+          if (_editSeq == editsAtStart) await cache?.clear(userId, siteId);
+        }
       }
     } catch (e) {
       error = e.toString();
     } finally {
       syncing = false;
     }
+    // A board whose detail is over a server limit is never cut silently: the rest is saved, and this says what was left out.
+    if (error == null && _detailsProblems.isNotEmpty) error = _detailsProblems.map((n) => 'Too much detail on $n').join('; ');
     syncError = error;
     if (_disposed) return error;
     if (error == null && (_editSeq != editsAtStart || (_debounce?.isActive ?? false))) {
@@ -367,10 +446,58 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink {
     return error;
   }
 
+  static String _cap(String s, int max) => s.length > max ? s.substring(0, max) : s;
+
+  static String _detailsSig(BoardItem b) => b.details == null ? '' : detailsSignature(b.details!['data']);
+
+  /// The newest time the server stored a board detail, as of the last read (the journal's base).
+  DateTime? get _serverDetailsAt {
+    DateTime? top;
+    for (final b in ctrl.detail?.mediaItems ?? const <BoardItem>[]) {
+      final at = b.detailsUpdatedAt;
+      if (at != null && (top == null || at.isAfter(top))) top = at;
+    }
+    return top;
+  }
+
+  Future<void> _journalWrite() async {
+    final c = cache;
+    if (c != null) await c.save(userId, siteId, ctrl.boards, baseAt: _serverDetailsAt);
+  }
+
+  /// Puts the boards of the last unacknowledged draft (the journal) over the server's copy, and sends them again. Called once after
+  /// the shop is read. A journal is used only when the server has nothing newer than what it was written against (a newer copy
+  /// came from the web or another phone and wins); otherwise it is deleted. Returns whether a journal was applied.
+  Future<bool> restoreJournal() async {
+    final c = cache;
+    final d = ctrl.detail;
+    if (c == null || d == null || _disposed || !ctrl.canEdit || _localPending) return false;
+    final journal = await c.load(userId, siteId);
+    if (journal == null || _disposed) return false;
+    final serverAt = _serverDetailsAt;
+    final base = journal.baseAt;
+    if (journal.boards.isEmpty || (serverAt != null && (base == null || serverAt.isAfter(base)))) {
+      await c.clear(userId, siteId);
+      return false;
+    }
+    final items = [
+      for (final j in journal.boards)
+        BoardItem.fromJson({...j.toJson(), 'required': d.mediaItems.where((m) => m.key == j.key).firstOrNull?.requiredPhotos ?? const <String>[]})
+          ..detailsDirty = j.details != null,
+    ];
+    ctrl.boards = items;
+    ctrl.markDirty();
+    hydrate(items: items, keepLocal: false); // the journal is newer than the copy just read: it is not overlaid by it
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 300), () => unawaited(_push()));
+    return true;
+  }
+
   void _copyBoards(Shop shop) {
     final catalog = ctrl.catalog;
-    final before = ctrl.boards.map((b) => '${b.key}|${b.mediaCode}|${b.installationType}|${b.width}|${b.height}|${b.unit}|${b.quantity}|${b.sided}|${b.notes}|${b.position}|${b.answers}').join(';');
+    final before = '${ctrl.boards.map((b) => '${b.key}|${b.mediaCode}|${b.installationType}|${b.width}|${b.height}|${b.unit}|${b.quantity}|${b.sided}|${b.notes}|${b.position}|${b.answers}').join(';')}#${ctrl.boards.map(_detailsSig).join(';')}';
     final next = <BoardItem>[];
+    final problems = <String>[];
     for (final b in shop.boards) {
       final item = ctrl.boards.where((x) => x.key == b.id).firstOrNull ?? BoardItem(key: b.id);
       final isOther = SignageCatalog.isOtherMedia(b.mediaCode);
@@ -392,7 +519,7 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink {
       item.installationType = SignageCatalog.isOtherInstallation(b.installationCode) ? null : b.installationCode;
       item.answers
         ..clear()
-        ..addAll(b.answers);
+        ..addAll({for (final e in b.answers.entries) e.key: e.value is String ? _cap(e.value as String, maxTextAnswerLength) : e.value});
       if (isOther) {
         final text = (b.customMedia?.text ?? '').trim();
         item.answers[otherMediaAnswerKey] = text.isEmpty
@@ -404,11 +531,31 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink {
       item.unit = _unitCode(b.unit);
       item.quantity = b.quantity;
       item.sided = b.doubleSided == true || b.isNlbBoxFrame ? 'DOUBLE' : 'SINGLE';
-      item.notes = b.textNote;
-      item.position = b.units.isEmpty ? '' : b.units.first.placement;
+      // The boxes already stop at the server's limits; text from before that rule is cut here so one long text never refuses the save.
+      item.notes = _cap(b.textNote, maxNoteLength);
+      item.position = _cap(b.units.isEmpty ? '' : b.units.first.placement, maxPlacementLength);
+      // The phone-only detail of the board (per-unit answers, markings ...). Over a server limit it is not sent (the stored copy
+      // stays) and the person is told which board.
+      final enc = encodeBoardDetails(b);
+      if (boardDetailsProblem(enc) == null) {
+        item.details = enc;
+        item.detailsDirty = detailsSignature(enc['data']) != _acked[item.key];
+      } else {
+        item.detailsDirty = false;
+        problems.add(b.name);
+      }
       next.add(item);
     }
-    final after = next.map((b) => '${b.key}|${b.mediaCode}|${b.installationType}|${b.width}|${b.height}|${b.unit}|${b.quantity}|${b.sided}|${b.notes}|${b.position}|${b.answers}').join(';');
+    // All details of one request together must stay under the server's request limit: the biggest ones wait (and are reported).
+    var total = next.where((i) => i.detailsDirty).fold<int>(0, (s, i) => s + _detailsSig(i).length);
+    while (total > detailsMaxRequestBytes) {
+      final big = (next.where((i) => i.detailsDirty).toList()..sort((a, b) => _detailsSig(b).length.compareTo(_detailsSig(a).length))).first;
+      big.detailsDirty = false;
+      total -= _detailsSig(big).length;
+      problems.add(shop.boards.where((x) => x.id == big.key).firstOrNull?.name ?? big.key);
+    }
+    _detailsProblems = problems;
+    final after = '${next.map((b) => '${b.key}|${b.mediaCode}|${b.installationType}|${b.width}|${b.height}|${b.unit}|${b.quantity}|${b.sided}|${b.notes}|${b.position}|${b.answers}').join(';')}#${next.map(_detailsSig).join(';')}';
     if (before != after || next.length != ctrl.boards.length) {
       ctrl.boards
         ..clear()
@@ -454,13 +601,97 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink {
     }
   }
 
+  /* ------------------------------------------------------------------ marked copies */
+
+  var _markedBusy = false;
+  var _markedAgain = false;
+  var _markedAgainFromEdit = false;
+
+  /// Photos seen WITH marks in this visit: only for these may "no marks any more" remove the stored marked copy.
+  final Set<String> _markedSeen = {};
+
+  /// Marked copies are sent in the background and never hold a draft save: one run at a time, a change that comes meanwhile runs after.
+  /// [fromEdit]: the run follows an edit of the person (a save), not just a fresh read of the shop.
+  void _syncMarkedSoon({bool fromEdit = false}) {
+    if (_disposed || ctrl.marked == null || !ctrl.canEdit) return;
+    if (_markedBusy) {
+      _markedAgain = true;
+      _markedAgainFromEdit = _markedAgainFromEdit || fromEdit;
+      return;
+    }
+    _markedBusy = true;
+    unawaited(syncMarkedCopies(fromEdit: fromEdit).whenComplete(() {
+      _markedBusy = false;
+      if (_markedAgain && !_disposed) {
+        final again = _markedAgainFromEdit;
+        _markedAgain = false;
+        _markedAgainFromEdit = false;
+        _syncMarkedSoon(fromEdit: again);
+      }
+    }));
+  }
+
+  /// Hands the marked copy of every photo whose marks changed to the outbox: the photo drawn with its board marks, text, arrows and
+  /// freehand (the advanced markup too) at its real pixel size, sent to the server as a copy of its own next to the untouched original.
+  /// A photo that is still uploading waits for its server id. Every mark removed = the marked copy is removed from the server.
+  /// The screens keep showing the ORIGINAL picture with the marks drawn over it ([_photoFrom] never uses the marked copy, or the marks
+  /// would be drawn twice). Never throws.
+  ///
+  /// A stored marked copy is removed only when the person removed the marks: the run follows their edit ([fromEdit]) and the photo was
+  /// seen with marks in this visit. A shop read again that merely shows no marks (the saved detail did not come back) never deletes it.
+  @visibleForTesting
+  Future<void> syncMarkedCopies({bool fromEdit = false}) async {
+    final out = ctrl.marked;
+    final d = ctrl.detail;
+    final shop = app.shop(siteId);
+    if (out == null || d == null || shop == null || _disposed || !ctrl.canEdit) return;
+    try {
+      final server = <String, ShopPhoto>{};
+      for (final p in d.photos) {
+        if (p.removedAt != null) continue;
+        server[p.id] = p;
+        if (p.clientId != null) server[p.clientId!] = p;
+      }
+      out.bind(siteId, {for (final e in server.entries) if (e.value.isDraft) e.key: e.value.id});
+      out.retainOnly(siteId, {for (final b in shop.boards) for (final p in b.photos) p.id});
+      final labels = MarkupLabels.forShop(shop);
+      for (final b in shop.boards) {
+        for (final p in b.photos) {
+          if (_disposed) return;
+          final sp = server[p.id];
+          if (p.isDemo || (sp != null && !sp.isDraft)) continue; // a submitted photo is evidence: its marked copy cannot change
+          final empty = p.annotations.isEmpty && p.markup.isEmpty;
+          final ann = markedAnnotationsJson([for (final a in p.annotations) a.toJson()]);
+          final sig = marksSignature(ann, empty ? const {} : p.markup.toJson(), empty: empty);
+          if (!empty) _markedSeen.add(p.id);
+          if (!empty && sp?.editedUrl != null) out.adopt(siteId, p.id, sig); // the server already holds a marked copy: not sent again
+          if (!out.needs(siteId, p.id, sig)) continue;
+          if (empty) {
+            if (!fromEdit || !_markedSeen.contains(p.id)) continue;
+            await out.submit(siteId: siteId, photoId: p.id, signature: sig, annotations: const [], serverId: sp?.id);
+            continue;
+          }
+          final bytes = await renderMarked(p, labels);
+          if (bytes == null) continue; // the picture cannot be read now: the next save tries again
+          await out.submit(siteId: siteId, photoId: p.id, signature: sig, annotations: ann, bytes: bytes, serverId: sp?.id);
+        }
+      }
+    } catch (_) {
+      // the marked copy is an extra: a failure here never disturbs the shop; the next change tries again
+    }
+  }
+
+  /// The photo place a photo labelled [label] goes to: the free place whose name is exactly that label (the angle picker offers the
+  /// places' own names, so a picked angle always finds its place). A label no place carries (an unsynced photo from an older build,
+  /// a name typed by hand) is still never dropped: it takes the first free place. The server's own name for a place is accepted too,
+  /// so a label such as "Full Shop Front View" written by an older build still finds the Front view place.
   PhotoSlot? _freeSlot(BoardItem saved, String label) {
     final d = ctrl.detail!;
     final slots = ctrl.photoSlotsOf(saved);
     bool free(PhotoSlot s) => d.photoOf(s.category, s.mediaKey) == null && !ctrl.pending.any((u) => u.category == s.category && u.mediaKey == s.mediaKey);
     final want = label.trim().toLowerCase();
-    final named = slots.where((s) => (_angleName(d, s.category).toLowerCase() == want || photoCategoryLabel(s.category).toLowerCase() == want) && free(s)).firstOrNull;
-    return named ?? slots.where(free).firstOrNull;
+    bool named(PhotoSlot s) => [d.categoryLabel(s.category), photoCategoryLabel(s.category), ?d.categoryNames[s.category]].any((n) => n.toLowerCase() == want);
+    return slots.where((s) => named(s) && free(s)).firstOrNull ?? slots.where(free).firstOrNull;
   }
 
   /* ------------------------------------------------------------------ submit */
@@ -474,9 +705,18 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink {
     final out = await ctrl.submit();
     if (out.problems.isNotEmpty) return LiveSubmitResult(problems: out.problems);
     if (out.serverError != null) return LiveSubmitResult(problems: [out.serverError!]);
+    await cache?.clear(userId, siteId);
     _hydratedFor = null;
     hydrate();
     return LiveSubmitResult(version: out.version);
+  }
+
+  /// Signed photo links last only minutes: read the shop again when they may have run out (the fresh read is shown by the listener).
+  /// Skipped while an edit waits to be saved (a read now must not put the server's older copy over it; the save re-reads anyway).
+  @override
+  Future<void> refreshPhotoLinks() async {
+    if (_disposed || _localPending) return;
+    if (ctrl.urlsStale) await ctrl.refresh();
   }
 
   /// Reads the shop from the server again and shows it.
@@ -491,7 +731,7 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink {
     _disposed = true;
     _debounce?.cancel();
     ctrl.removeListener(_onCtrl);
-    app.detachLiveShop(siteId, projectId: projectId, taskId: taskId);
+    app.detachLiveShop(siteId, projectId: projectId, taskId: taskId, link: this);
     super.dispose();
   }
 }

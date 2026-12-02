@@ -6,6 +6,7 @@ import '../../../core/network/api_exception.dart';
 import '../../../data/catalog/signage_catalog.dart' show SiteQuestion;
 import 'catalog_controller.dart';
 import 'catalog_data.dart';
+import 'marked_copy_outbox.dart';
 import 'recce_api.dart';
 import 'recce_models.dart';
 import 'submit_validator.dart';
@@ -143,10 +144,14 @@ enum BoardSection { size, installation }
 
 /// Everything the shop recce screen edits: server detail plus the local board / installation / notes edits.
 class ShopDetailController extends ChangeNotifier {
-  ShopDetailController(this._api, this.queue, this.siteId, {DateTime Function()? clock, CatalogController? catalog})
+  ShopDetailController(this._api, this.queue, this.siteId, {DateTime Function()? clock, CatalogController? catalog, this.marked})
       : _clock = clock ?? DateTime.now,
         _catalogCtl = catalog {
     queue.addListener(_onQueue);
+    marked?.addListener(_onQueue); // the Photos list shows the state of each marked copy
+    _markedSub = marked?.saved.listen((s) {
+      if (s == siteId) unawaited(refresh()); // the stored marked copy is now on the shop
+    });
     _catalogCtl?.addListener(_onCatalog);
     _sub = queue.uploaded.listen((s) {
       if (s == siteId) unawaited(refresh());
@@ -160,10 +165,14 @@ class ShopDetailController extends ChangeNotifier {
 
   final RecceApi _api;
   final UploadQueue queue;
+
+  /// The marked (burned-in) copies of this shop's photos on their way to the server; null in a screen that does not send them.
+  final MarkedCopyOutbox? marked;
   final String siteId;
   final DateTime Function() _clock;
   final CatalogController? _catalogCtl;
   StreamSubscription<String>? _sub;
+  StreamSubscription<String>? _markedSub;
 
   static final CatalogData _builtIn = CatalogData.builtIn();
 
@@ -199,6 +208,11 @@ class ShopDetailController extends ChangeNotifier {
 
   bool get canEdit => detail != null && detail!.editable && !detail!.project.closed;
   List<UploadItem> get pending => queue.forShop(siteId);
+
+  /// Where the marked copy of [photo] is (waiting for the photo to be stored, uploading, failed) for the Photos list.
+  MarkedView markedViewOf(ShopPhoto photo) => marked?.viewOf(siteId, photo.clientId ?? photo.id) ?? MarkedView.none;
+  MarkedJob? markedJobOf(ShopPhoto photo) => marked?.jobOf(siteId, photo.clientId ?? photo.id);
+  void retryMarked(ShopPhoto photo) => marked?.retry(siteId, photo.clientId ?? photo.id);
 
   /// Rework: the server's own status says the reviewers asked for changes and the field person may edit again.
   bool get inRework => detail?.status == 'REWORK_REQUIRED' && canEdit;
@@ -286,12 +300,13 @@ class ShopDetailController extends ChangeNotifier {
     return queued;
   }
 
-  /// Every photo place of ONE saved board: the seven standard categories plus what the server requires on top for it.
+  /// Every photo place of ONE saved board: its seven standard categories ([ShopDetail.photoCategoriesFor]) plus what the server
+  /// requires on top for it.
   List<PhotoSlot> photoSlotsOf(BoardItem b) {
     final d = detail;
     if (d == null) return const [];
     return [
-      for (final c in boardPhotoCategories) PhotoSlot(c.key, b.key),
+      for (final c in d.photoCategoriesFor(b)) PhotoSlot(c.key, b.key),
       for (final c in d.extraTilesFor(b)) PhotoSlot(c.key, b.key),
     ];
   }
@@ -822,6 +837,7 @@ class ShopDetailController extends ChangeNotifier {
         pendingReplaces: {for (final u in pending) ?u.replaces},
         pendingCategories: {for (final u in pending) u.category},
         serverMissing: detail?.missing ?? const [],
+        photoCategoriesFor: detail?.photoCategoriesFor,
       );
 
   /// Validates locally, saves the draft, then submits the next version.
@@ -879,8 +895,10 @@ class ShopDetailController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     queue.removeListener(_onQueue);
+    marked?.removeListener(_onQueue);
     _catalogCtl?.removeListener(_onCatalog);
     _sub?.cancel();
+    _markedSub?.cancel();
     super.dispose();
   }
 }

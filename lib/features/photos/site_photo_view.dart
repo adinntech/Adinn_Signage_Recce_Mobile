@@ -252,17 +252,23 @@ class DemoShopfrontPainter extends CustomPainter {
       oldDelegate.seed != seed;
 }
 
-/// The bytes of a photo: a file on the device, or (a photo of the server) the picture behind its link. Null when it cannot be read.
-Future<Uint8List?> readPhotoBytes(String path) async {
+/// How long a photo of the server may take to arrive before it is given up (the report then shows it as not available).
+const kPhotoFetchTimeout = Duration(seconds: 30);
+
+/// The bytes of a photo: a file on the device, or (a photo of the server) the picture behind its link. Null when it cannot be read
+/// (missing, refused, expired link) or does not arrive within [timeout]; never throws and never waits forever.
+Future<Uint8List?> readPhotoBytes(String path, {Duration timeout = kPhotoFetchTimeout}) async {
   try {
     if (path.startsWith('http')) {
-      final client = HttpClient();
+      final client = HttpClient()..connectionTimeout = timeout;
       try {
-        final res = await (await client.getUrl(Uri.parse(path))).close();
-        if (res.statusCode != 200) return null;
-        return await consolidateHttpClientResponseBytes(res);
+        return await () async {
+          final res = await (await client.getUrl(Uri.parse(path))).close();
+          if (res.statusCode != 200) return null;
+          return await consolidateHttpClientResponseBytes(res);
+        }().timeout(timeout);
       } finally {
-        client.close();
+        client.close(force: true);
       }
     }
     if (isMemPath(path)) return getMem(path);

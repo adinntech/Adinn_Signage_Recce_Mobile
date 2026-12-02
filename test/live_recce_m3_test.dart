@@ -1194,7 +1194,7 @@ void main() {
       expect(find.byType(ChatDayChip), findsNWidgets(2));
       expect(find.text('Today'), findsOneWidget);
 
-      expect(find.text('Photo: Front View'), findsOneWidget);
+      expect(find.text('Photo: Front view'), findsOneWidget);
       expect(find.text('Board b1 (GSB 6 x 4 ft)'), findsOneWidget);
       expect(find.text('Version 1'), findsOneWidget);
       expect(tester.takeException(), isNull);

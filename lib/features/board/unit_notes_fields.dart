@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/widgets/input_formats.dart';
 import '../../data/models/models.dart';
 import '../../l10n/l10n.dart';
 import '../../state/app_controller.dart';
@@ -51,6 +52,7 @@ class _UnitNotesFieldsState extends State<UnitNotesFields> {
         TextField(
           key: Key('unit_placement_${widget.unit.id}'),
           controller: _placement,
+          inputFormatters: lengthFormat(maxPlacementLength),
           enabled: widget.enabled,
           decoration: InputDecoration(
             labelText: context.t.placementOptional,
@@ -65,6 +67,7 @@ class _UnitNotesFieldsState extends State<UnitNotesFields> {
         TextField(
           key: Key('unit_notes_${widget.unit.id}'),
           controller: _notes,
+          inputFormatters: lengthFormat(maxNoteLength),
           enabled: widget.enabled,
           minLines: 1,
           maxLines: 3,

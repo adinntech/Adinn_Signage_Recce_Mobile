@@ -125,11 +125,15 @@ void main() {
       expect(d.photoOf('RIGHT_SIDE', 'b1'), isNull);
     });
 
-    test('the seven standard photos are the existing server categories, none renamed', () {
-      expect(boardPhotoCategories.map((c) => c.key), ['SHOP_FRONT', 'LEFT_SIDE', 'RIGHT_SIDE', 'LONG_SHOT', 'ANNOTATED_VIEW', 'LOCATION_VIEW', 'ACCESS_PATH']);
-      expect(boardPhotoCategories.map((c) => c.label), ['Front View', 'Left View', 'Right View', 'Long Shot', 'Annotated View', 'Location View', 'Access Path']);
-      expect(photoCategoryLabel('LEFT_SIDE'), 'Left View');
+    test('the seven standard photos: four existing server categories (keys kept) and three added ones, in capture order', () {
+      expect(boardPhotoCategories.map((c) => c.key), ['SHOP_FRONT', 'LEFT_SIDE', 'RIGHT_SIDE', 'BACK_VIEW', 'CLOSE_UP', 'LONG_SHOT', 'SURROUNDINGS']);
+      expect(boardPhotoCategories.map((c) => c.label), ['Front view', 'Left angle', 'Right angle', 'Back view', 'Close-up', 'Long shot', 'Surroundings']);
+      expect(photoCategoryLabel('LEFT_SIDE'), 'Left angle');
       expect(photoCategoryLabel('SIDE_VIEW'), 'Side View'); // the earlier six keep their names
+      // the previous seven stay known (old photos, a board already submitted under them) and share the four kept keys
+      expect(legacyBoardPhotoCategories.map((c) => c.key), ['SHOP_FRONT', 'LEFT_SIDE', 'RIGHT_SIDE', 'LONG_SHOT', 'ANNOTATED_VIEW', 'LOCATION_VIEW', 'ACCESS_PATH']);
+      expect(photoCategoryLabel('ANNOTATED_VIEW'), 'Annotated View');
+      expect(photoCategoryLabel('ACCESS_PATH'), 'Access Path');
     });
 
     test('a category the server requires beyond the seven gets its own tile, only on the board that needs it', () {
@@ -157,7 +161,8 @@ void main() {
       final p = validateForSubmit(photos: allFor('b1'), boards: two, installation: answered());
       expect(p, hasLength(7));
       expect(p.every((e) => e.startsWith('GSB-02: ') && e.endsWith('photo is missing')), isTrue);
-      expect(p, contains('GSB-02: Front View photo is missing'));
+      expect(p, contains('GSB-02: Front view photo is missing'));
+      expect(p, contains('GSB-02: Surroundings photo is missing')); // the new places are asked for too
     });
 
     test('the first board is not satisfied by the second board photos', () {
@@ -179,7 +184,7 @@ void main() {
 
     test('one board keeps the short lines without a board name', () {
       final p = validateForSubmit(photos: const [], boards: [two.first], installation: answered());
-      expect(p, contains('Front View photo is missing'));
+      expect(p, contains('Front view photo is missing'));
       expect(p.any((e) => e.contains('GSB-01')), isFalse);
     });
   });

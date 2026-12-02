@@ -1022,6 +1022,14 @@ pw.Widget _picture(Map<String, dynamic> p, Map<String, ReportImage> images) {
             fontStyle: pw.FontStyle.italic,
           ),
         ),
+        // When and where the photo was taken (capture time, latitude / longitude); also under the placeholder.
+        if ('${p['meta'] ?? ''}'.isNotEmpty)
+          _txt(
+            '${p['meta']}',
+            maxW: 480,
+            translate: true,
+            pw.TextStyle(fontSize: 7, color: _muted),
+          ),
       ],
     ),
   );

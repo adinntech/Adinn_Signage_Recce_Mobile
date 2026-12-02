@@ -57,7 +57,7 @@ class _HostState extends State<_Host> {
           child: ElevatedButton(
             key: const Key('open'),
             onPressed: () async {
-              final r = await Navigator.of(context).push<Object?>(MaterialPageRoute(builder: (_) => capturePreviewForTest(photo: _shot(), label: 'Front View', otherAngles: widget.angles)));
+              final r = await Navigator.of(context).push<Object?>(MaterialPageRoute(builder: (_) => capturePreviewForTest(photo: _shot(), label: 'Front view', otherAngles: widget.angles)));
               setState(() => result = r);
             },
             child: const Text('open'),
@@ -66,7 +66,7 @@ class _HostState extends State<_Host> {
       );
 }
 
-final _angles = boardPhotoCategories.where((c) => c.key != 'SHOP_FRONT').toList(); // Left, Right, Long Shot, Annotated, Location, Access Path
+final _angles = boardPhotoCategories.where((c) => c.key != 'SHOP_FRONT').toList(); // Left, Right, Back, Close-up, Long shot, Surroundings
 
 Future<_HostState> _open(WidgetTester tester, List<PhotoCategoryDef> angles) async {
   tester.view.physicalSize = const Size(1080, 2400);
@@ -178,7 +178,7 @@ void main() {
       final queue = UploadQueue(api, autoRetry: false);
       final c = ShopDetailController(api, queue, 's1');
       await c.load();
-      // b2 already has its Left View (p1)
+      // b2 already has its Left angle (p1)
       expect(await c.queueFirstPhotoForAll(first().copyAs(id: 'c-first-0002', path: '/none/b2.jpg', category: 'SHOP_FRONT', mediaKey: 'b2'), [const PhotoSlot('LEFT_SIDE', 'b2'), const PhotoSlot('RIGHT_SIDE', 'b2')], (p) async => '$p.c'), 1);
       // asking again for the same angle does not queue a second upload
       expect(await c.queueFirstPhotoForAll(first().copyAs(id: 'c-first-0003', path: '/none/b2.jpg', category: 'SHOP_FRONT', mediaKey: 'b2'), [const PhotoSlot('RIGHT_SIDE', 'b2')], (p) async => '$p.c'), 0);
