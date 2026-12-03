@@ -404,6 +404,9 @@ ReportBuild buildReportData(
       ],
       // Optional shop-level GST number (only when entered).
       if (s.gstNumber.isNotEmpty) 'gst': s.gstNumber,
+      // Portal check result (same in Combined and Separate reports).
+      if (s.gstNumber.isNotEmpty && s.gstCheck != null)
+        'gstCheck': s.gstCheck!.toJson(),
       'note': b.textNote,
       'items': items,
       'pictures': pictures,

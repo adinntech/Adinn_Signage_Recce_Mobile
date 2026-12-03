@@ -3,6 +3,7 @@
 /// the value used by logic; anything unknown (user content, ids) is shown
 /// unchanged. Technical terms (GSB, NLB, GST, AR, PDF, 2D, 3D) stay as is.
 import 'ta_ui_extra.dart';
+import 'ta_ui_live.dart';
 
 class TaUi {
   TaUi._();
@@ -380,7 +381,7 @@ class TaUi {
 
   /// Tamil for [en] when known (also the generated pending messages).
   static String? tr(String en) {
-    final d = _m[en] ?? taUiExtra[en];
+    final d = _m[en] ?? taUiExtra[en] ?? taUiLive[en];
     if (d != null) return d;
     final a = _answerQs.firstMatch(en);
     if (a != null) {

@@ -9,6 +9,7 @@ import 'package:image_picker/image_picker.dart' show XFile;
 
 import '../../../core/network/api_config.dart';
 import '../../../core/network/api_exception.dart';
+import '../../../core/utils/gst.dart';
 import '../../../data/storage/web_media.dart';
 import 'photo_shrink.dart';
 import 'catalog_data.dart';
@@ -182,6 +183,9 @@ class RecceApi {
     final data = (r.data as Map)['data'];
     return data is Map ? Map<String, dynamic>.from(data) : <String, dynamic>{};
   }
+
+  /// GST portal check of a (format-valid) GST number. Never blocks the recce.
+  Future<GstCheck> checkGst(String gstin) => _run(() async => GstCheck.fromJson(_data(await _dio.get<dynamic>('/recce/gst/${Uri.encodeComponent(gstin)}'))));
 
   /// All shops of this login (pages of 200); `summary` counts every status.
   Future<ShopListPage> shops() => _run(() async {

@@ -3159,8 +3159,18 @@ class AppController extends ChangeNotifier {
     final n = Gst.normalize(value);
     if (n == shop.gstNumber) return true;
     shop.gstNumber = n;
+    // A changed number invalidates the earlier portal check.
+    shop.gstCheck = null;
     touchShop(shop);
     return true;
+  }
+
+  /// Stores the portal check of the shop's CURRENT number. A late answer for
+  /// a number that was edited meanwhile is ignored.
+  void setShopGstCheck(Shop shop, GstCheck check) {
+    if (check.gstin != shop.gstNumber) return;
+    shop.gstCheck = check;
+    touchShop(shop);
   }
 
   List<String> shopIssues(Shop s) {

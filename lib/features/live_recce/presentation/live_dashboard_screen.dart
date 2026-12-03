@@ -4,6 +4,8 @@ import 'package:provider/provider.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/common_widgets.dart';
+import '../../../l10n/l10n.dart';
+import '../../../core/widgets/language_switcher.dart';
 import '../../live_auth/presentation/live_auth_controller.dart';
 import '../data/chat_controller.dart';
 import '../data/dashboard_controller.dart';
@@ -100,13 +102,14 @@ class _LiveDashboardScreenState extends State<LiveDashboardScreen> {
         title: Row(children: [
           const AdinnLogo(size: 22),
           Container(width: 1, height: 24, margin: const EdgeInsets.symmetric(horizontal: 8), color: AdinnColors.line),
-          const Flexible(child: Text('Signage Recce', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800))),
+          Flexible(child: Text(context.ui('Signage Recce'), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800))),
           if (user != null) ...[
             const SizedBox(width: 6),
             Flexible(child: TagChip(user.role.label, color: AdinnColors.red)),
           ],
         ]),
         actions: [
+          const LanguageSwitcher(),
           const NotificationBell(),
           Padding(padding: const EdgeInsets.only(right: 12), child: Avatar(_initials(user?.name ?? '?'), size: 34)),
         ],
@@ -158,7 +161,7 @@ class _LiveDashboardScreenState extends State<LiveDashboardScreen> {
                         ],
                         const SizedBox(height: 8),
                       ] else if (c.total == 0)
-                        const EmptyState(icon: Icons.inbox_outlined, title: 'No shops assigned yet', message: 'Operations will assign shops to you. Pull down to refresh.'),
+                        EmptyState(icon: Icons.inbox_outlined, title: context.ui('No shops assigned yet'), message: context.ui('Operations will assign shops to you. Pull down to refresh.')),
                       if (resume.isNotEmpty) ...[
                         DashSectionHeader('Continue Where You Left Off', onAction: () => _open('In progress', ShopFilter.inProgress)),
                         for (final s in resume.take(3)) ...[
@@ -233,7 +236,7 @@ class _SearchRow extends StatelessWidget {
           key: const ValueKey('home-search'),
           readOnly: true,
           onTap: onTap,
-          decoration: const InputDecoration(hintText: 'Search shops, projects, areas...', prefixIcon: Icon(Icons.search)),
+          decoration: InputDecoration(hintText: context.ui('Search shops, projects, areas...'), prefixIcon: Icon(Icons.search)),
         ),
       ),
       const SizedBox(width: 10),
@@ -268,10 +271,10 @@ class _ExtraNumbers extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
         child: Row(children: [
-          cell('Completed', '${d.completed}', AdinnColors.success),
-          cell('Pending', '${d.pending}', AdinnColors.warning),
-          cell('Avg. completion', fmtHours(d.avgCompletionHours), AdinnColors.info),
-          cell('Rework rate', fmtPercent(d.reworkPercent), AdinnColors.red),
+          cell(context.ui('Completed'), '${d.completed}', AdinnColors.success),
+          cell(context.ui('Pending'), '${d.pending}', AdinnColors.warning),
+          cell(context.ui('Avg. completion'), fmtHours(d.avgCompletionHours), AdinnColors.info),
+          cell(context.ui('Rework rate'), fmtPercent(d.reworkPercent), AdinnColors.red),
         ]),
       ),
     );
@@ -290,11 +293,11 @@ class _BarLegend extends StatelessWidget {
           Text(text, style: const TextStyle(fontSize: 11, color: AdinnColors.muted)),
         ]);
     return Wrap(spacing: 12, runSpacing: 4, children: [
-      dot('Approved', progressBarColors.approved),
-      dot('Rework', progressBarColors.rework),
-      dot('Waiting for review', progressBarColors.inReview),
-      dot('Started', progressBarColors.working),
-      dot('Not started', progressBarColors.notStarted),
+      dot(context.ui('Approved'), progressBarColors.approved),
+      dot(context.ui('Rework'), progressBarColors.rework),
+      dot(context.ui('Waiting for review'), progressBarColors.inReview),
+      dot(context.ui('Started'), progressBarColors.working),
+      dot(context.ui('Not started'), progressBarColors.notStarted),
     ]);
   }
 }

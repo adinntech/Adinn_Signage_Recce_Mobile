@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
+import '../../core/utils/gst.dart';
 import '../../l10n/ta_report.dart';
 import 'report_sheet.dart';
 
@@ -868,6 +869,7 @@ List<pw.Widget> _overview(Map<String, dynamic> o) => [
   ],
 ];
 
+// GstCheck rows come from core/utils/gst.dart (shared with the Tamil summary).
 List<pw.Widget> _group(
   Map<String, dynamic> g,
   Map<String, ReportImage> images,
@@ -891,6 +893,8 @@ List<pw.Widget> _group(
       _label('Site Details Summary'),
       _kv([
         if ('${g['gst'] ?? ''}'.isNotEmpty) ['GST No.', '${g['gst']}'],
+        if (g['gstCheck'] is Map)
+          ...GstCheck.fromJson(_map(g['gstCheck'])).reportRows(tamil: false),
         ..._rows(g['siteAnswers']),
       ], keyFlex: 1.6),
     ],

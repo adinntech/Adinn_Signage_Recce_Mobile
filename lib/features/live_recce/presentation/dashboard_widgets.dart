@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/common_widgets.dart';
+import '../../../l10n/l10n.dart';
 import '../data/recce_models.dart';
 import 'live_widgets.dart';
 import 'notifications_screen.dart' show notificationColor;
@@ -35,7 +36,7 @@ class DashTile extends StatelessWidget {
             const SizedBox(width: 8),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.center, children: [
-                FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(label, maxLines: 1, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AdinnColors.ink))),
+                FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(context.ui(label), maxLines: 1, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AdinnColors.ink))),
                 FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(value, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: AdinnColors.ink, height: 1.15))),
               ]),
             ),
@@ -76,7 +77,7 @@ class DashSectionHeader extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Row(children: [
-        Expanded(child: Text(title, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17))),
+        Expanded(child: Text(context.ui(title), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17))),
         if (onAction != null)
           InkWell(
             onTap: onAction,
@@ -84,7 +85,7 @@ class DashSectionHeader extends StatelessWidget {
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
               child: Row(mainAxisSize: MainAxisSize.min, children: [
-                Text(action, style: const TextStyle(color: AdinnColors.red, fontWeight: FontWeight.w700, fontSize: 13)),
+                Text(context.ui(action), style: const TextStyle(color: AdinnColors.red, fontWeight: FontWeight.w700, fontSize: 13)),
                 const Icon(Icons.chevron_right, color: AdinnColors.red, size: 18),
               ]),
             ),
@@ -111,7 +112,7 @@ class OverallProgressCard extends StatelessWidget {
           padding: const EdgeInsets.only(top: 10),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children: [
-              Expanded(child: Text(label, style: const TextStyle(fontWeight: FontWeight.w500))),
+              Expanded(child: Text(context.ui(label), style: const TextStyle(fontWeight: FontWeight.w500))),
               Text('$pct%', style: TextStyle(color: color, fontWeight: FontWeight.w800)),
             ]),
             const SizedBox(height: 6),
@@ -122,10 +123,10 @@ class OverallProgressCard extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Row(children: [
-            Icon(Icons.bar_chart_rounded, color: AdinnColors.red, size: 24),
-            SizedBox(width: 8),
-            Flexible(child: Text('Overall Progress', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17))),
+          Row(children: [
+            const Icon(Icons.bar_chart_rounded, color: AdinnColors.red, size: 24),
+            const SizedBox(width: 8),
+            Flexible(child: Text(context.ui('Overall Progress'), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17))),
           ]),
           row('Submitted Progress', sub, AdinnColors.red),
           row('Final Approved Progress', app, AdinnColors.success),
@@ -175,7 +176,7 @@ class AttentionCard extends StatelessWidget {
           child: FilledButton.icon(
             onPressed: onTap,
             style: FilledButton.styleFrom(minimumSize: const Size(0, 42), padding: const EdgeInsets.symmetric(horizontal: 20)),
-            label: const Text('Continue Rework'),
+            label: Text(context.ui('Continue Rework')),
             icon: const Icon(Icons.chevron_right),
             iconAlignment: IconAlignment.end,
           ),
@@ -322,7 +323,7 @@ class KpiCard extends StatelessWidget {
               Row(children: [
                 Icon(icon, color: color, size: 20),
                 const SizedBox(width: 6),
-                Expanded(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: AdinnColors.muted, fontWeight: FontWeight.w600))),
+                Expanded(child: Text(context.ui(label), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: AdinnColors.muted, fontWeight: FontWeight.w600))),
               ]),
               FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(value, style: TextStyle(fontSize: 28, fontWeight: FontWeight.w800, color: color))),
               if (subtitle != null) Text(subtitle!, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, color: AdinnColors.muted)),
@@ -411,7 +412,7 @@ class ProjectProgressCard extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(children: [
-                Expanded(child: Text(p.projectCode.isEmpty ? 'Project' : p.projectCode, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15))),
+                Expanded(child: Text(p.projectCode.isEmpty ? context.ui('Project') : p.projectCode, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15))),
                 if (p.assigned > 0) TagChip('${(p.approved * 100 / p.assigned).round()}%', color: AdinnColors.red),
                 const Icon(Icons.chevron_right, color: AdinnColors.muted),
               ]),
@@ -452,7 +453,7 @@ class DashboardNote extends StatelessWidget {
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         const Icon(Icons.info_outline, size: 18, color: AdinnColors.info),
         const SizedBox(width: 8),
-        Expanded(child: Text(text, style: const TextStyle(fontSize: 13))),
+        Expanded(child: Text(context.ui(text), style: const TextStyle(fontSize: 13))),
       ]),
     );
   }
@@ -474,7 +475,7 @@ class DashboardErrorNotice extends StatelessWidget {
         const Icon(Icons.cloud_off_outlined, color: AdinnColors.red, size: 20),
         const SizedBox(width: 8),
         Expanded(child: Text('Could not load the full dashboard. $message', style: const TextStyle(color: AdinnColors.redDark, fontSize: 13, fontWeight: FontWeight.w600))),
-        TextButton(onPressed: onRetry, child: const Text('Retry')),
+        TextButton(onPressed: onRetry, child: Text(context.ui('Retry'))),
       ]),
     );
   }

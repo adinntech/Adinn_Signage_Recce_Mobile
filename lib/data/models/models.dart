@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:math' as math;
 
+import '../../core/utils/gst.dart';
 import 'ar_layout.dart';
 import 'enums.dart';
 import 'gsb_override.dart';
@@ -1302,6 +1303,7 @@ class Shop {
     this.landmark = '',
     this.remarks = '',
     this.gstNumber = '',
+    this.gstCheck,
     this.geo,
     this.status = RecceStatus.notStarted,
     List<Board>? boards,
@@ -1331,6 +1333,9 @@ class Shop {
   /// Optional shop-level GST identification number (normalized upper case).
   /// Format-checked only; never claimed to prove registration.
   String gstNumber;
+
+  /// Portal check of [gstNumber] (null = not checked yet / no number).
+  GstCheck? gstCheck;
 
   /// GPS location of the shop, captured on site by the vendor.
   GeoFix? geo;
@@ -1385,6 +1390,7 @@ class Shop {
     'landmark': landmark,
     'remarks': remarks,
     if (gstNumber.isNotEmpty) 'gstNumber': gstNumber,
+    if (gstNumber.isNotEmpty && gstCheck != null) 'gstCheck': gstCheck!.toJson(),
     'geo': geo?.toJson(),
     'status': status.name,
     'boards': boards.map((b) => b.toJson()).toList(),
@@ -1409,6 +1415,9 @@ class Shop {
     landmark: _s(j['landmark']),
     remarks: _s(j['remarks']),
     gstNumber: _s(j['gstNumber']),
+    gstCheck: j['gstCheck'] is Map
+        ? GstCheck.fromJson(Map<String, dynamic>.from(j['gstCheck'] as Map))
+        : null,
     geo: GeoFix.fromJson(j['geo']),
     status: enumByName(RecceStatus.values, j['status'], RecceStatus.notStarted),
     boards: _list(j['boards'], Board.fromJson),

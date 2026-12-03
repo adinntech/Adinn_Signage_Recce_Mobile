@@ -7,6 +7,7 @@ import 'package:image/image.dart' as img;
 
 import '../../core/branding/adinn_brand.dart';
 import '../../core/utils/formatters.dart';
+import '../../core/utils/gst.dart';
 import '../../data/models/models.dart';
 import '../../data/storage/media_storage.dart';
 import '../../state/app_controller.dart';
@@ -324,6 +325,10 @@ class ReportService {
       if (g is! Map<String, dynamic>) continue;
       final rows = <List<String>>[
         if ('${g['gst'] ?? ''}'.isNotEmpty) ['GST எண்', '${g['gst']}'],
+        if (g['gstCheck'] is Map)
+          ...GstCheck.fromJson(
+            Map<String, dynamic>.from(g['gstCheck'] as Map),
+          ).reportRows(tamil: true),
         for (final r in (g['siteAnswers'] as List? ?? const []))
           if (r is List && r.length >= 2)
             ['${r[0]}', '${r[1]}', if (r.length > 2) '${r[2]}'],

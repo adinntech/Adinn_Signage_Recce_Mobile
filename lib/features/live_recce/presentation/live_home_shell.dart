@@ -5,6 +5,7 @@ import '../data/notifications_controller.dart';
 import '../data/recce_models.dart' show ShopFilter;
 import 'live_dashboard_screen.dart';
 import 'live_profile_screen.dart';
+import '../../../l10n/l10n.dart';
 import 'live_projects_screen.dart';
 import 'live_shops_screen.dart';
 import 'notifications_screen.dart';
@@ -64,12 +65,12 @@ class _LiveHomeShellState extends State<LiveHomeShell> with WidgetsBindingObserv
       bottomNavigationBar: NavigationBar(
         selectedIndex: _index,
         onDestinationSelected: _go,
-        destinations: const [
-          NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home), label: 'Home'),
-          NavigationDestination(icon: Icon(Icons.folder_open_outlined), selectedIcon: Icon(Icons.folder), label: 'Projects'),
-          NavigationDestination(icon: Icon(Icons.outbox_outlined), selectedIcon: Icon(Icons.outbox), label: 'Submitted'),
-          NavigationDestination(icon: Icon(Icons.timeline_outlined), selectedIcon: Icon(Icons.timeline), label: 'Activity'),
-          NavigationDestination(icon: Icon(Icons.person_outline), selectedIcon: Icon(Icons.person), label: 'Profile'),
+        destinations: [
+          NavigationDestination(icon: const Icon(Icons.home_outlined), selectedIcon: const Icon(Icons.home), label: context.ui('Home')),
+          NavigationDestination(icon: const Icon(Icons.folder_open_outlined), selectedIcon: const Icon(Icons.folder), label: context.ui('Projects')),
+          NavigationDestination(icon: const Icon(Icons.outbox_outlined), selectedIcon: const Icon(Icons.outbox), label: context.ui('Submitted')),
+          NavigationDestination(icon: const Icon(Icons.timeline_outlined), selectedIcon: const Icon(Icons.timeline), label: context.ui('Activity')),
+          NavigationDestination(icon: const Icon(Icons.person_outline), selectedIcon: const Icon(Icons.person), label: context.ui('Profile')),
         ],
       ),
     );
