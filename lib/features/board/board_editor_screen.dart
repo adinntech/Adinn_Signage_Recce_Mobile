@@ -1206,15 +1206,24 @@ class _BoardEditorScreenState extends State<BoardEditorScreen> {
       Step(
         title: Text(context.t.stepSitePhotos),
         subtitle: Text(
-          context.uf('Photos: {0} / {1} • Boards Marked: {2} / {3}', [
-                board.photoRequirement.photoCount,
-                PhotoRequirement.minPhotos,
-                board.photoRequirement.markedCount,
-                board.photoRequirement.totalUnits,
-              ]) +
-              (board.photoRequirement.isComplete
-                  ? ' • ${context.ui('Photo evidence complete')}'
-                  : ''),
+          () {
+            // Quantity > 1: each physical board has its own count (its own photos, its own marking), not the group's total.
+            final req = unit != null && board.activeUnits.length > 1
+                ? board.photoRequirementOf(unit)
+                : board.photoRequirement;
+            return context.uf('Photos: {0} / {1} • Boards Marked: {2} / {3}', [
+                  req.photoCount,
+                  PhotoRequirement.minPhotos,
+                  req.markedCount,
+                  req.totalUnits,
+                ]) +
+                (unit != null && board.activeUnits.length > 1
+                    ? ' • ${board.unitTitle(unit)}'
+                    : '') +
+                (req.isComplete
+                    ? ' • ${context.ui('Photo evidence complete')}'
+                    : '');
+          }(),
         ),
         state: _state(board.photoRequirement.photoCount > 0, 4, editable),
         isActive: _step >= 4,

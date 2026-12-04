@@ -453,9 +453,16 @@ class ShopDetailController extends ChangeNotifier {
     markDirty();
   }
 
+  /// False when another layer owns the answers of each board (see [_pruneAnswers]).
+  bool pruneAnswersOnSave = true;
+
   /// Before a save: an answer to a question this catalog knows but that no longer applies to the board's installation is dropped
   /// (the server holds at most 60 answers per board). An answer whose key this phone does not know is kept as it is.
   void _pruneAnswers() {
+    // The phone's board editor (LiveShopBridge) keeps answers per physical board and an installation per unit, while the server
+    // item only carries the group's installation (often empty). Pruning there deleted the answers of unit 1 (e.g. "Wall type")
+    // right after they were picked, so the editor tidies them itself and this one is skipped.
+    if (!pruneAnswersOnSave) return;
     final known = {for (final q in catalog.questions) q.id};
     for (final b in boards) {
       final media = mediaOf(b);

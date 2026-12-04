@@ -34,6 +34,7 @@ const otherMediaVoiceMarker = 'Voice note';
 ///  * submit goes through [ShopDetailController.submit], so the server's own checks apply.
 class LiveShopBridge extends ChangeNotifier implements LiveShopLink, LiveLinkPhotoRefresh {
   LiveShopBridge({required this.app, required this.ctrl, required this.userId, required this.userName, this.userPhone = '', this.cache, this.renderMarked = _renderMarked}) {
+    ctrl.pruneAnswersOnSave = false;
     ctrl.addListener(_onCtrl);
   }
 
@@ -302,7 +303,8 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink, LiveLinkPho
       quantity: b.quantity < 1 ? 1 : b.quantity,
       textNote: b.notes,
       photos: photos,
-      doubleSided: b.sided == 'DOUBLE' ? true : null,
+      // A GSB line always has an explicit side on the server (single or double), so the type sheet preselects it; other media keep null.
+      doubleSided: b.sided == 'DOUBLE' ? true : (b.mediaCode == SignageCatalog.gsb ? false : null),
       checklistRequired: true,
     );
     for (final u in board.units) {
