@@ -70,7 +70,8 @@ GsbComparisonData gsbComparisonData({
     source: source,
     projectName: app.project(shop.projectId)?.name ?? shop.projectId,
     taskTitle: app.task(shop.taskId)?.title,
-    shopName: shop.name,
+    shopName: shop.label,
+    gstText: shop.gstNumber,
     siteId:
         [
           shop.city,

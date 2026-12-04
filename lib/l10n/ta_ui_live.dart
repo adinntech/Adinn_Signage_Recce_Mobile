@@ -1,6 +1,17 @@
 // Hand-written Tamil wording for the logged-in (live) home screens.
 // Kept apart from the generated ta_ui_extra.dart so a regeneration never drops it.
 const taUiLive = <String, String>{
+  // GST number field of a shop.
+  'Valid GST number': 'சரியான GST எண்',
+  'Checking GST number…': 'GST எண் சரிபார்க்கப்படுகிறது…',
+  'Verified on GST portal': 'GST போர்டலில் சரிபார்க்கப்பட்டது',
+  'GST status': 'GST நிலை',
+  'Not found on GST portal': 'GST போர்டலில் கிடைக்கவில்லை',
+  'Could not be verified (format check only)': 'சரிபார்க்க முடியவில்லை (வடிவம் மட்டும் சரிபார்க்கப்பட்டது)',
+  'Shop-level. Checked with the GST portal when online.': 'கடைக்கானது. ஆன்லைனில் இருக்கும்போது GST போர்டலில் சரிபார்க்கப்படும்.',
+  'Enter a 15-character GST number': '15 எழுத்துகள் கொண்ட GST எண்ணை உள்ளிடவும்',
+  'Invalid GST number: unknown state code': 'தவறான GST எண்: மாநிலக் குறியீடு தெரியவில்லை',
+  'Invalid GST number: a character is wrong (check character does not match)': 'தவறான GST எண்: ஓர் எழுத்து தவறு (சரிபார்ப்பு எழுத்து பொருந்தவில்லை)',
   'Home': 'முகப்பு',
   'Activity': 'செயல்பாடு',
   'Profile': 'சுயவிவரம்',

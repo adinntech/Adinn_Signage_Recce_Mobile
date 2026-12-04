@@ -1288,12 +1288,22 @@ class Submission {
   );
 }
 
+/// "CODE (Shop name)", or only the name / only the code when the other is empty or the same.
+String shopLabel(String code, String name) {
+  final c = code.trim();
+  final n = name.trim();
+  if (c.isEmpty) return n;
+  if (n.isEmpty || n == c) return c;
+  return '$c ($n)';
+}
+
 class Shop {
   Shop({
     required this.id,
     required this.projectId,
     required this.taskId,
     required this.name,
+    this.code = '',
     this.ownerName = '',
     this.phone = '',
     this.address = '',
@@ -1321,6 +1331,9 @@ class Shop {
   final String projectId;
   final String taskId;
   String name;
+
+  /// The shop's project-shop code from the server, for example "22702231-S001" (empty for an offline demo shop).
+  String code;
   String ownerName;
   String phone;
   String address;
@@ -1350,6 +1363,9 @@ class Shop {
   List<PhotoReviewComment> reviewComments;
 
   int get currentVersion => submissions.length;
+
+  /// How a report names the shop: "22702231-S001 (Iruvar paintings)" (just the name when there is no code).
+  String get label => shopLabel(code, name);
 
   Submission? get latestSubmission =>
       submissions.isEmpty ? null : submissions.last;
@@ -1381,6 +1397,7 @@ class Shop {
     'projectId': projectId,
     'taskId': taskId,
     'name': name,
+    if (code.isNotEmpty) 'code': code,
     'ownerName': ownerName,
     'phone': phone,
     'address': address,
@@ -1406,6 +1423,7 @@ class Shop {
     projectId: _s(j['projectId']),
     taskId: _s(j['taskId']),
     name: _s(j['name']),
+    code: _s(j['code']),
     ownerName: _s(j['ownerName']),
     phone: _s(j['phone']),
     address: _s(j['address']),

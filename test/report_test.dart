@@ -426,6 +426,32 @@ void main() {
       expect(out.pageCount, greaterThanOrEqualTo(1));
     });
 
+    test('every report names the shop as CODE (Shop name) and carries the GST number only when entered', () async {
+      final r = await Rig.create();
+      r.login(DemoAccounts.vendorPin);
+      final shop = r.c.shop('s_sriranga')!;
+      shop.code = '22702231-S001';
+      shop.name = 'Iruvar paintings';
+
+      Map<String, dynamic> header({Set<String>? groupIds}) =>
+          Map<String, dynamic>.from(buildReportData(r.c, shop, now: DateTime(2026, 12, 4), groupIds: groupIds).data['header'] as Map);
+
+      var h = header();
+      expect(h['shopLabel'], '22702231-S001 (Iruvar paintings)');
+      expect(h.containsKey('gst'), isFalse, reason: 'no GST entered: nothing printed');
+
+      expect(r.c.setShopGst(shop, '33AFOPU0177R1ZL'), isTrue);
+      h = header();
+      expect(h['gst'], '33AFOPU0177R1ZL');
+      // The same in a Separate (one media group) report.
+      h = header(groupIds: {shop.boards.first.id});
+      expect(h['gst'], '33AFOPU0177R1ZL');
+      expect(h['shopLabel'], '22702231-S001 (Iruvar paintings)');
+
+      final out = await compute(buildReportPdf, ReportInput(data: buildReportData(r.c, shop, now: DateTime(2026, 12, 4)).data));
+      expectValidPdf(out.bytes);
+    });
+
     test('review section lists rejections and open comments', () async {
       final r = await Rig.create();
       r.login(DemoAccounts.vendorPin);

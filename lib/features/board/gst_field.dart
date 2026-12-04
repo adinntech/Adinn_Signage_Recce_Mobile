@@ -28,6 +28,17 @@ class _GstFieldState extends State<GstField> {
   String? _error;
 
   @override
+  void initState() {
+    super.initState();
+    // A number typed earlier that the server never got (offline, or typed before it was kept on the server) is sent now.
+    if (widget.enabled && widget.shop.gstNumber.isNotEmpty && widget.shop.gstCheck == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _sync();
+      });
+    }
+  }
+
+  @override
   void dispose() {
     _c.dispose();
     super.dispose();
@@ -42,15 +53,15 @@ class _GstFieldState extends State<GstField> {
     // field without overwriting the saved number.
     if (err == null) {
       context.read<AppController>().setShopGst(widget.shop, v);
-      if (Gst.normalize(v).isNotEmpty) _verify();
+      _sync();
     }
   }
 
-  /// Asks the server (GST portal) once per stored number. Offline / no
-  /// lookup / any failure = "could not be verified"; the recce never blocks.
-  Future<void> _verify() async {
+  /// Saves the number on the server (it checks it again and asks the GST portal once), so it follows the shop to every device and
+  /// stays after a logout or reinstall. Offline / no lookup / any failure = "could not be verified"; the recce never blocks.
+  Future<void> _sync() async {
     final number = widget.shop.gstNumber;
-    if (number.isEmpty || widget.shop.gstCheck?.gstin == number) return;
+    if (number.isNotEmpty && widget.shop.gstCheck?.gstin == number) return;
     final app = context.read<AppController>();
     LiveServices? services;
     try {
@@ -58,25 +69,40 @@ class _GstFieldState extends State<GstField> {
     } catch (_) {
       return; // not a live (logged-in) run: nothing to ask
     }
-    setState(() => _checking = true);
-    GstCheck result;
+    if (number.isNotEmpty) setState(() => _checking = true);
+    GstCheck? result;
     try {
-      result = await services.api.checkGst(number);
+      result = (await services.api.saveGst(widget.shop.id, number)).gstCheck;
     } catch (_) {
-      result = GstCheck(gstin: number, state: 'UNAVAILABLE', checkedAt: DateTime.now());
+      if (number.isNotEmpty) result = GstCheck(gstin: number, state: 'UNAVAILABLE', checkedAt: DateTime.now());
     }
     if (!mounted) return;
-    app.setShopGstCheck(widget.shop, result);
+    if (result != null) app.setShopGstCheck(widget.shop, result);
     setState(() => _checking = false);
   }
+
+  /// What else the server knows of the registration: PAN, type and address (only the lines that exist).
+  List<String> _details(GstCheck c) => [
+    if (c.pan.isNotEmpty) 'PAN ${c.pan}${c.entityType.isNotEmpty ? ' · ${c.entityType}' : ''}',
+    if (c.address.isNotEmpty) c.address,
+  ];
 
   String? _verdict(BuildContext context) {
     final c = widget.shop.gstCheck;
     if (_checking) return context.ui('Checking GST number…');
-    if (c == null || c.gstin != widget.shop.gstNumber) return null;
+    if (c == null || c.gstin != widget.shop.gstNumber) {
+      // Instant, offline answer while the portal has not been asked (or cannot be): the number is complete and its check
+      // character is right.
+      final n = Gst.normalize(_c.text);
+      if (n.isNotEmpty && _error == null) return '✔ ${context.ui('Valid GST number')} · ${Gst.stateOf(n)}';
+      return null;
+    }
     return switch (c.state) {
-      'VERIFIED' => '✔ ${c.legalName.isNotEmpty ? c.legalName : context.ui('Verified on GST portal')}',
-      'INACTIVE' => '⚠ ${context.ui('GST status')}: ${c.status}',
+      'VERIFIED' => [
+        '✔ ${c.legalName.isNotEmpty ? c.legalName : context.ui('Verified on GST portal')}',
+        ..._details(c),
+      ].join('\n'),
+      'INACTIVE' => ['⚠ ${context.ui('GST status')}: ${c.status}', if (c.legalName.isNotEmpty) c.legalName, ..._details(c)].join('\n'),
       'NOT_FOUND' => '⚠ ${context.ui('Not found on GST portal')}',
       _ => context.ui('Could not be verified (format check only)'),
     };
@@ -91,14 +117,16 @@ class _GstFieldState extends State<GstField> {
       enabled: widget.enabled,
       textCapitalization: TextCapitalization.characters,
       inputFormatters: [
-        FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z0-9 ]')),
-        LengthLimitingTextInputFormatter(20),
+        // A GST number is exactly 15 letters / digits: nothing else can be typed or pasted, and nothing after the 15th character.
+        FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z0-9]')),
+        LengthLimitingTextInputFormatter(15),
       ],
       decoration: InputDecoration(
         labelText: context.t.gstLabel,
         helperText: _verdict(context) ?? context.ui('Shop-level. Checked with the GST portal when online.'),
+        helperMaxLines: 6,
         isDense: true,
-        errorText: _error,
+        errorText: _error == null ? null : context.ui(_error!),
       ),
       onChanged: _changed,
     ),

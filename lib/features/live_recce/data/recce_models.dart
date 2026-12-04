@@ -4,6 +4,8 @@ library;
 
 import 'package:flutter/material.dart';
 
+import '../../../core/utils/gst.dart';
+
 part 'recce_history_models.dart';
 part 'chat_models.dart';
 part 'dashboard_models.dart';
@@ -962,6 +964,8 @@ class ShopDetail {
     required this.siteId,
     required this.siteCode,
     this.shopName,
+    this.gstNumber = '',
+    this.gstCheck,
     this.address = '',
     this.contactPerson,
     this.mobile,
@@ -988,6 +992,10 @@ class ShopDetail {
   final String siteId;
   final String siteCode;
   final String? shopName;
+
+  /// The shop's GST number kept on the server (empty = none) and the portal check of that number.
+  final String gstNumber;
+  final GstCheck? gstCheck;
   final String address;
   final String? contactPerson;
   final String? mobile;
@@ -1186,6 +1194,8 @@ class ShopDetail {
       siteId: j['siteId'].toString(),
       siteCode: (j['siteCode'] ?? '').toString(),
       shopName: _s(j['shopName']),
+      gstNumber: (j['gstNumber'] ?? '').toString(),
+      gstCheck: j['gstCheck'] is Map ? GstCheck.fromJson(Map<String, dynamic>.from(j['gstCheck'] as Map)) : null,
       address: (j['address'] ?? '').toString(),
       contactPerson: _s(j['contactPerson']),
       mobile: _s(j['mobile']),

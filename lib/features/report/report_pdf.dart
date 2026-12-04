@@ -371,7 +371,7 @@ Future<ReportOutput> _buildReportPdf(ReportInput input) async {
     compress: input.compress,
     title: pdfSafe(d['title']),
     author: 'Adinn Signage Recce',
-    subject: pdfSafe('${header['shopName']} – v${header['version']}'),
+    subject: pdfSafe('${header['shopLabel'] ?? header['shopName']} – v${header['version']}'),
   );
   // One image object for the whole document (embedded once).
   final logo = input.logo == null ? null : pw.MemoryImage(input.logo!.bytes);
@@ -409,7 +409,7 @@ Future<ReportOutput> _buildReportPdf(ReportInput input) async {
                           translate: true,
                         ),
                         _txt(
-                          '  |  ${header['shopName']}',
+                          '  |  ${header['shopLabel'] ?? header['shopName']}',
                           const pw.TextStyle(fontSize: 8, color: _muted),
                           maxW: 260,
                         ),
@@ -822,8 +822,17 @@ List<pw.Widget> _cover(
     ],
     ['Task', '${h['taskTitle']} (ID: ${h['taskId']})'],
     ['Brand', '${h['brand']}'],
-    ['Shop', '${h['shopName']} (ID: ${h['shopId']})'],
+    [
+      'Shop',
+      '${h['shopCode'] ?? ''}'.isNotEmpty
+          ? '${h['shopLabel']}'
+          : '${h['shopName']} (ID: ${h['shopId']})',
+    ],
     ['Shop address', '${h['shopAddress']}'],
+    // GST number is printed whenever it was entered, in the Combined and in every Separate report.
+    if ('${h['gst'] ?? ''}'.isNotEmpty) ['GST No.', '${h['gst']}'],
+    if (h['gstCheck'] is Map)
+      ...GstCheck.fromJson(_map(h['gstCheck'])).reportRows(tamil: false),
     if ('${h['landmark']}'.isNotEmpty) ['Landmark', '${h['landmark']}'],
     if ('${h['gps']}'.isNotEmpty) ['GPS', '${h['gps']}'],
     ['Recce person', '${h['reccePerson']}'],

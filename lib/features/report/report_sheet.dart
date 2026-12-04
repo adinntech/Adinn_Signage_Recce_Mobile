@@ -209,8 +209,10 @@ pw.Page reportSheetPage({
                   ),
                 pw.Divider(color: _red),
                 for (final (k, v) in [
-                  ('Shop', header['shopName']),
+                  ('Shop', header['shopLabel'] ?? header['shopName']),
                   ('Address', header['shopAddress']),
+                  if ('${header['gst'] ?? ''}'.isNotEmpty)
+                    ('GST No.', header['gst']),
                   ('Project', header['projectName'] ?? header['projectId']),
                   ('Task', header['taskTitle'] ?? header['taskId']),
                   ('Signage Item ID', item['unitId']),

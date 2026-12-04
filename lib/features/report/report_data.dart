@@ -142,6 +142,15 @@ ReportBuild buildReportData(
     'brand': project?.client ?? '',
     'shopId': live.id,
     'shopName': s.name,
+    // "22702231-S001 (Iruvar paintings)": the project-shop code with the shop name, used on every report page.
+    'shopCode': live.code.isNotEmpty ? live.code : s.code,
+    'shopLabel': shopLabel(live.code.isNotEmpty ? live.code : s.code, s.name),
+    // GST number (only when entered) with its portal check, printed on the cover of every report (Combined and Separate).
+    if ((s.gstNumber.isNotEmpty ? s.gstNumber : live.gstNumber).isNotEmpty) ...{
+      'gst': s.gstNumber.isNotEmpty ? s.gstNumber : live.gstNumber,
+      if ((s.gstNumber.isNotEmpty ? s.gstCheck : live.gstCheck) != null)
+        'gstCheck': (s.gstNumber.isNotEmpty ? s.gstCheck : live.gstCheck)!.toJson(),
+    },
     'shopAddress': s.fullAddress,
     'landmark': s.landmark,
     'gps': s.geo?.coordinates ?? '',

@@ -184,6 +184,17 @@ class RecceApi {
     return data is Map ? Map<String, dynamic>.from(data) : <String, dynamic>{};
   }
 
+  /// Saves the shop's GST number on the server (empty clears it); the server checks it again and asks the GST portal once. Returns the
+  /// stored number and its check (null when cleared).
+  Future<({String gstNumber, GstCheck? gstCheck})> saveGst(String siteId, String gstNumber) => _run(() async {
+        final d = _data(await _dio.put<dynamic>('/recce/shops/$siteId/gst', data: {'gstNumber': gstNumber}));
+        final c = d['gstCheck'];
+        return (
+          gstNumber: (d['gstNumber'] ?? '').toString(),
+          gstCheck: c is Map ? GstCheck.fromJson(Map<String, dynamic>.from(c)) : null,
+        );
+      });
+
   /// GST portal check of a (format-valid) GST number. Never blocks the recce.
   Future<GstCheck> checkGst(String gstin) => _run(() async => GstCheck.fromJson(_data(await _dio.get<dynamic>('/recce/gst/${Uri.encodeComponent(gstin)}'))));
 

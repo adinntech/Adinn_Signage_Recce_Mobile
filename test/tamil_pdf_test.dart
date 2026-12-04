@@ -125,7 +125,7 @@ void main() {
       final img = await TamilSummary.render(
         title: 'தள விவரச் சுருக்கம்',
         rows: const [
-          ['GST எண்', '33AAAAA0000A1Z5'],
+          ['GST எண்', '33AAAAA0000A1Z9'],
           ['Is there an existing board at this location?', 'Yes'],
           ['Existing board removal required?', 'No'],
           ['Shutter top height from ground', '10 ft'],
@@ -153,7 +153,7 @@ void main() {
         c.loginWithPin(DemoAccounts.vendorPin);
         final s = c.shop('s_lakshmi')!..boards.clear();
         c.setShopLocation(s, gpsAt(10.8627, 78.6897));
-        c.setShopGst(s, '33AAAAA0000A1Z5');
+        c.setShopGst(s, '33AAAAA0000A1Z9');
         final b =
             c.addMediaGroups('s_lakshmi', [
                 MediaGroupPlan(

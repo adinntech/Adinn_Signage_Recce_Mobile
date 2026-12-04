@@ -594,14 +594,34 @@ void main() {
   });
 
   group('Optional shop GST number', () {
+    test('check character, state code and shop label', () {
+      // A real number: right format, Tamil Nadu, check character L.
+      expect(Gst.error('33AFOPU0177R1ZL'), isNull);
+      expect(Gst.stateOf('33AFOPU0177R1ZL'), 'Tamil Nadu');
+      expect(Gst.checkCharOf('33AFOPU0177R1ZL'), 'L');
+      // One wrong character is caught as the person types.
+      expect(Gst.error('33AFOPU0177R1ZK'), contains('check character'));
+      expect(Gst.error('33AFOPU0178R1ZL'), contains('check character'));
+      expect(Gst.isAcceptable('33AFOPU0177R1ZK'), isFalse);
+      // Unknown state code (25 is not in use) and too short.
+      expect(Gst.error('25AFOPU0177R1ZL'), contains('state code'));
+      expect(Gst.error('33AFOPU0177R1Z'), contains('15-character'));
+      expect(Gst.error(''), isNull);
+      // Shop label: code with the name, never a doubled or empty bracket.
+      expect(shopLabel('22702231-S001', 'Iruvar paintings'), '22702231-S001 (Iruvar paintings)');
+      expect(shopLabel('', 'Iruvar paintings'), 'Iruvar paintings');
+      expect(shopLabel('22702231-S001', ''), '22702231-S001');
+      expect(shopLabel('22702231-S001', '22702231-S001'), '22702231-S001');
+    });
+
     test('format check only; empty is always acceptable', () {
       expect(Gst.isAcceptable(''), isTrue);
       expect(Gst.isAcceptable('   '), isTrue);
-      expect(Gst.isAcceptable('33aaaaa0000a1z5'), isTrue);
-      expect(Gst.isAcceptable(' 33AAAAA 0000A 1Z5 '), isTrue);
+      expect(Gst.isAcceptable('33aaaaa0000a1z9'), isTrue);
+      expect(Gst.isAcceptable(' 33AAAAA 0000A 1Z9 '), isTrue);
       expect(Gst.isAcceptable('33AAAAA0000A1Z'), isFalse);
       expect(Gst.isAcceptable('XX'), isFalse);
-      expect(Gst.normalize(' 33aaaaa 0000a1z5 '), '33AAAAA0000A1Z5');
+      expect(Gst.normalize(' 33aaaaa 0000a1z9 '), '33AAAAA0000A1Z9');
     });
 
     test('saved at shop level, optional for completion, round-trips', () async {
@@ -610,12 +630,12 @@ void main() {
       expect(s.gstNumber, '');
       expect(c.setShopGst(s, 'bad'), isFalse);
       expect(s.gstNumber, '');
-      expect(c.setShopGst(s, '33aaaaa0000a1z5'), isTrue);
-      expect(s.gstNumber, '33AAAAA0000A1Z5');
+      expect(c.setShopGst(s, '33aaaaa0000a1z9'), isTrue);
+      expect(s.gstNumber, '33AAAAA0000A1Z9');
       final copy = Shop.fromJson(
         jsonDecode(jsonEncode(s.toJson())) as Map<String, dynamic>,
       );
-      expect(copy.gstNumber, '33AAAAA0000A1Z5');
+      expect(copy.gstNumber, '33AAAAA0000A1Z9');
       // Older record without the field.
       final old = s.toJson()..remove('gstNumber');
       expect(Shop.fromJson(old).gstNumber, '');
@@ -658,9 +678,9 @@ void main() {
         }
 
         expect(group().containsKey('gst'), isFalse, reason: 'never invented');
-        c.setShopGst(s, '33AAAAA0000A1Z5');
+        c.setShopGst(s, '33AAAAA0000A1Z9');
         final g = group();
-        expect(g['gst'], '33AAAAA0000A1Z5');
+        expect(g['gst'], '33AAAAA0000A1Z9');
         final labels = [
           for (final r in g['siteAnswers'] as List) (r as List).first,
         ];

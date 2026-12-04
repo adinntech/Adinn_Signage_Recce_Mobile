@@ -46,6 +46,7 @@ class GsbComparisonData {
     this.dayLabelled,
     this.taskTitle,
     this.siteId,
+    this.gstText,
     this.mountingText,
     this.depthText,
     this.reviewNotes = const [],
@@ -55,7 +56,11 @@ class GsbComparisonData {
   /// "Live Preview" or "Camera AR".
   final String source;
   final String projectName;
+  /// The shop as "22702231-S001 (Shop name)".
   final String shopName;
+
+  /// Shop GST number, printed only when entered.
+  final String? gstText;
   final String boardName;
   final String unitLabel;
   final String variantLabel;
@@ -195,6 +200,7 @@ Future<Uint8List> buildGsbComparisonPdf(GsbComparisonData d) async {
       row('Project', d.projectName),
       if (d.taskTitle != null) row('Recce task', d.taskTitle),
       row('Shop / store', d.shopName),
+      if (d.gstText != null && d.gstText!.isNotEmpty) row('GST No.', d.gstText),
       if (d.siteId != null) row('Site ID', d.siteId),
       row('Media item', '${d.boardName} - ${d.unitLabel}'),
       row('Board type', d.variantLabel),

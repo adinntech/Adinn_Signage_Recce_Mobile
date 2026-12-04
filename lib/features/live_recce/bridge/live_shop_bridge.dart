@@ -234,11 +234,20 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink, LiveLinkPho
     final boards = [for (final b in items) if (!_isSeed(d, b)) _boardFrom(d, b)];
     if (keepLocal) _keepLocalAnswers(app.shop(siteId), boards);
     final firstFix = boards.expand((b) => b.photos).map((p) => p.geo).whereType<GeoFix>().firstOrNull;
+    // The shop's GST number comes from the server; a number typed here that the server does not have yet (offline, or the save is on
+    // its way) is kept until it does, so a refresh never wipes what the person typed.
+    final before = app.shop(siteId);
+    final serverGst = d.gstNumber.isNotEmpty;
+    final gst = serverGst ? d.gstNumber : (before?.gstNumber ?? '');
+    final gstCheck = serverGst && d.gstCheck?.gstin == d.gstNumber ? d.gstCheck : (before?.gstCheck?.gstin == gst ? before?.gstCheck : null);
     return Shop(
       id: siteId,
       projectId: projectId,
       taskId: taskId,
-      name: d.title,
+      name: d.shopName ?? d.siteCode,
+      code: d.siteCode,
+      gstNumber: gst,
+      gstCheck: gstCheck,
       ownerName: d.contactPerson ?? '',
       phone: d.mobile ?? '',
       address: d.address,
