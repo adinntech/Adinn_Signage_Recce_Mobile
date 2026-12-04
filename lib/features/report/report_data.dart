@@ -189,7 +189,7 @@ ReportBuild buildReportData(
     'scope': groupIds == null
         ? 'Combined report – all media types'
         : 'Separate report – '
-              '${scoped.map(SignageCatalog.mediaNameLabel).join(', ')}',
+              '${scoped.map((b) => SignageCatalog.mediaDisplayLabel(b)).join(', ')}',
     'mediaSummary': [
       for (final b in scoped)
         // Existing wording (media short name) is kept for the summary.

@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart';
 import '../../../data/catalog/signage_catalog.dart';
 import '../../../core/widgets/input_formats.dart';
 import '../../../data/models/models.dart';
+import '../../../data/models/rework_flags.dart';
+import '../data/rework_alert.dart';
 import '../../../state/app_controller.dart';
 import '../../../state/live_link.dart';
 import '../../../features/survey/photo_render.dart' show renderMarkedPhotoJpeg;
@@ -135,8 +137,44 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink, LiveLinkPho
     } else {
       app.replaceLiveShop(shop);
     }
+    app.setReworkFlags(siteId, _reworkFlagsFrom(d));
     notifyListeners();
     _syncMarkedSoon();
+  }
+
+  /// The reviewers' open requests as flags for the screens: every flagged photo by its stable id (server id and client id) with ALL
+  /// its open comments (Operations and Client Servicing can both ask), and the media groups with a board-detail request.
+  ReworkFlags _reworkFlagsFrom(ShopDetail d) {
+    final open = d.reworks.where((r) => r.isOpen).toList();
+    final alert = ReworkAlert.of(
+      d,
+      answeredPhoto: (p) => ctrl.draftReplacementOf(p) != null || ctrl.pendingReplacementOf(p) != null,
+    );
+    final photos = <ReworkPhotoFlag>[];
+    for (final fp in alert.photos) {
+      final p = fp.photo;
+      final comments = <ReworkComment>[
+        for (final r in open)
+          for (final i in r.items.where((i) => i.photo == p.id && !i.resolved))
+            ReworkComment(text: r.noteFor(i).reason, by: r.requestedBy, role: r.stageLabel, rejected: i.rejected),
+      ];
+      if (comments.isEmpty && fp.note != null) {
+        comments.add(ReworkComment(text: fp.note!.reason, by: fp.note!.by, role: fp.note!.role, rejected: fp.rejected));
+      }
+      photos.add(ReworkPhotoFlag(
+        photoIds: {p.id, if (p.clientId != null) p.clientId!},
+        boardId: p.mediaKey,
+        boardLabel: fp.board,
+        angle: fp.angle,
+        comments: comments,
+        answered: fp.answered,
+      ));
+    }
+    final fixes = <String, int>{};
+    for (final f in alert.boardFixes) {
+      if (f.mediaKey.isNotEmpty) fixes[f.mediaKey] = (fixes[f.mediaKey] ?? 0) + 1;
+    }
+    return ReworkFlags(photos: photos, boardFixes: fixes, shopOpen: open.isNotEmpty);
   }
 
   /// A fresh shop (nothing saved yet) comes with one blank placeholder board from the server. It is not shown: the shop starts with
@@ -337,7 +375,19 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink, LiveLinkPho
         width: p.width ?? 1200,
         height: p.height ?? 900,
         geo: _fix(p.lat, p.lng, p.gpsAccuracy, p.capturedAt),
+        rework: _reworkOf(d, p),
       );
+
+  /// Open reviewer request that names exactly this photo (matched by the server photo id, never by angle or position).
+  PhotoReworkFlag? _reworkOf(ShopDetail d, ShopPhoto p) {
+    final n = d.reworkNoteFor(p);
+    if (n == null) return null;
+    return PhotoReworkFlag(
+      comment: [n.note, n.reason, n.instructions].firstWhere((t) => t.trim().isNotEmpty, orElse: () => ''),
+      reviewerRole: n.role,
+      at: n.at,
+    );
+  }
 
   /// The angle names a new photo of board [boardId] can be taken for: the names of its photo places ([ShopDetail.photoCategoriesFor]
   /// plus what the server requires on top), written by [ShopDetail.categoryLabel] like every photo card, so the angle picked is the
@@ -503,16 +553,21 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink, LiveLinkPho
       // The server does not know the "Other" media type: it never gets a media code of it (see [otherMediaAnswerKey]).
       final media = (b.mediaCode ?? '').isEmpty || isOther ? null : catalog.mediaByCode(b.mediaCode);
       final isNew = !ctrl.boards.any((x) => x.key == b.id);
-      if (media != null && (isNew || item.mediaCode.isEmpty)) {
+      // A media type CHANGED on an existing board (same stable key) is sent too: the item follows the board's media code, and
+      // its number ("Foam Vinyl-01") is re-issued for the new type (the board keeps its key, quantity and photos).
+      final mediaChanged = media != null && !isNew && item.mediaCode != media.code;
+      final otherChanged = isOther && !isNew && item.mediaCode.isNotEmpty;
+      if (media != null && (isNew || item.mediaCode.isEmpty || mediaChanged)) {
         item.mediaCode = media.code;
         item.mediaType = media.shortName;
         item.name = media.name;
-        item.seq = nextBoardSeq([...ctrl.boards, ...next], media.shortName);
-      } else if (isOther && (isNew || item.mediaType.isEmpty)) {
+        item.seq = nextBoardSeq([...ctrl.boards.where((x) => x.key != item.key), ...next], media.shortName);
+      } else if (isOther && (isNew || item.mediaType.isEmpty || otherChanged)) {
         final other = SignageCatalog.media(SignageCatalog.otherMedia);
+        item.mediaCode = ''; // the server has no "Other" media code
         item.mediaType = other?.shortName ?? 'Other';
         item.name = other?.name ?? 'Other Media Type';
-        item.seq = nextBoardSeq([...ctrl.boards, ...next], item.mediaType);
+        item.seq = nextBoardSeq([...ctrl.boards.where((x) => x.key != item.key), ...next], item.mediaType);
       }
       // The server's catalog has no "Other" installation either: it stays on this phone ([_keepLocalAnswers]).
       item.installationType = SignageCatalog.isOtherInstallation(b.installationCode) ? null : b.installationCode;

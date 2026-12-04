@@ -36,6 +36,7 @@ Future<List<String>?> showBoardPicker(
   BuildContext context, {
   required Board board,
   required BoardView view,
+  String? initialUnitId,
 }) {
   final units = board.activeUnits;
   final blockers = {
@@ -46,7 +47,11 @@ Future<List<String>?> showBoardPicker(
       .where((u) => blockers[u.id] == null)
       .map((u) => u.id)
       .firstOrNull;
-  String? choice = firstReady;
+  // Default to the physical board the vendor is editing (by stable unit id) when it is eligible; never fall back
+  // silently to another board's data otherwise: the first ready board is only the preselection, still changeable.
+  String? choice = initialUnitId != null && blockers[initialUnitId] == null
+      ? initialUnitId
+      : firstReady;
   return showModalBottomSheet<List<String>>(
     context: context,
     isScrollControlled: true,

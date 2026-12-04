@@ -13,6 +13,7 @@ import '../data/catalog/signage_catalog.dart';
 import '../data/catalog/site_checklists.dart';
 import '../data/mock/mock_seed.dart';
 import '../data/models/models.dart';
+import '../data/models/rework_flags.dart';
 import '../core/utils/gst.dart';
 import '../data/models/evidence_policy.dart';
 import '../data/models/photo_requirement.dart';
@@ -307,6 +308,21 @@ class AppController extends ChangeNotifier {
   final Set<String> _liveTasks = {};
   final Set<String> _liveUsers = {};
 
+  /// What the reviewers flagged per live shop (display overlay from the server's persisted rework requests; never stored locally).
+  final Map<String, ReworkFlags> _reworkFlags = {};
+
+  ReworkFlags reworkFlagsOf(String shopId) => _reworkFlags[shopId] ?? ReworkFlags.empty;
+
+  void setReworkFlags(String shopId, ReworkFlags flags) {
+    if (reworkFlagsOf(shopId).signature == flags.signature) return;
+    if (flags.isEmpty) {
+      _reworkFlags.remove(shopId);
+    } else {
+      _reworkFlags[shopId] = flags;
+    }
+    notifyListeners();
+  }
+
   /// The server's link of [shopId], or null for an offline (prototype) shop.
   LiveShopLink? liveLink(String shopId) => _links[shopId];
   bool isLiveShop(String shopId) => _links.containsKey(shopId);
@@ -358,6 +374,7 @@ class AppController extends ChangeNotifier {
     final registered = _links[shopId];
     if (link != null && registered != null && !identical(registered, link)) return;
     _links.remove(shopId);
+    _reworkFlags.remove(shopId);
     _data.shops.removeWhere((x) => x.id == shopId);
     if (taskId != null) {
       _data.tasks.removeWhere((t) => t.id == taskId);
@@ -1323,7 +1340,10 @@ class AppController extends ChangeNotifier {
     final s = shop(shopId);
     if (s == null || SignageCatalog.media(b.mediaCode) == null) return;
     if (!SignageCatalog.isAutoBoardName(b.name)) return;
-    b.name = SignageCatalog.nextBoardName(b, s.boards);
+    final hyphen = RegExp(r'-\d{2}$').hasMatch(b.name.trim());
+    final next = SignageCatalog.nextBoardName(b, s.boards);
+    // A live board is numbered "<media>-NN": keep that style (the server numbering replaces it on the next read).
+    b.name = hyphen ? next.replaceFirstMapped(RegExp(r' (\d{2})$'), (m) => '-${m[1]}') : next;
   }
 
   /// After a media / subtype change: a unit override that is not valid for

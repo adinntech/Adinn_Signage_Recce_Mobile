@@ -11,6 +11,7 @@ import '../../data/models/models.dart';
 import '../../state/app_controller.dart';
 import '../approvals/review_screen.dart';
 import '../board/board_editor_screen.dart';
+import 'rework_ui.dart';
 import '../board/units_screen.dart';
 import '../history/activity_screen.dart';
 import '../history/version_history_screen.dart';
@@ -265,6 +266,10 @@ class ShopDetailScreen extends StatelessWidget {
               onContinue: (boardId, issue) =>
                   _openBoard(context, boardId, issue: issue),
             ),
+          ],
+          if (!c.reworkFlagsOf(shopId).isEmpty) ...[
+            const SizedBox(height: 12),
+            ReworkSummaryCard(shopId: shopId),
           ],
           const SizedBox(height: 16),
           Row(
@@ -525,8 +530,26 @@ class _BoardCard extends StatelessWidget {
         .where((i) => i.groupId == board.id)
         .length;
     final firstPhoto = board.photos.firstOrNull;
+    // Reviewer rework of THIS media group only (the shop being in rework never flags the others).
+    final rework = c.reworkFlagsOf(shop.id);
+    final reworkOpen = rework.openForBoard(board.id);
+    final reworkFlagged = rework.boardFlagged(board.id);
+    final reworkUnits = {
+      for (final p in board.photos)
+        if (rework.photo(p.id) != null && !rework.photo(p.id)!.answered) ...p.unitIds,
+    };
 
     return Card(
+      key: Key('board_card_${board.id}'),
+      shape: reworkFlagged
+          ? RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+              side: BorderSide(
+                color: reworkOpen > 0 ? AdinnColors.red : AdinnColors.success,
+                width: 1.4,
+              ),
+            )
+          : null,
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onOpen,
@@ -628,6 +651,14 @@ class _BoardCard extends StatelessWidget {
                             context.uf('{0} voice', [board.voiceNotes.length]),
                             icon: Icons.mic_none,
                           ),
+                        if (reworkFlagged)
+                          ReworkChip(
+                            key: Key('board_rework_${board.id}'),
+                            label: reworkOpen > 0
+                                ? '${reworkRequiredText(context)}${reworkOpen > 1 ? ' · $reworkOpen' : ''}'
+                                : correctionAddedText(context),
+                            done: reworkOpen == 0,
+                          ),
                         if (rejected > 0)
                           TagChip(
                             context.uf('{0} to correct', [rejected]),
@@ -664,6 +695,11 @@ class _BoardCard extends StatelessWidget {
                                 key: Key('unit_ready_${u.id}'),
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
+                                  if (reworkUnits.contains(u.id))
+                                    const Padding(
+                                      padding: EdgeInsets.only(right: 2),
+                                      child: ReworkFlagIcon(),
+                                    ),
                                   Text(
                                     'U${board.unitLabel(u).substring(5)} ',
                                     style: const TextStyle(
@@ -778,6 +814,55 @@ class _BottomAction extends StatelessWidget {
 
   final Shop shop;
 
+  /// Review & Submit needs a captured shop GPS. Without one the vendor is asked to capture it first; the submission
+  /// screen is NOT opened automatically after the capture.
+  Future<void> _openSubmit(BuildContext context) async {
+    final c = context.read<AppController>();
+    final id = shop.id;
+    if (c.shop(id)?.geo == null) {
+      final ta = context.isTamil;
+      final capture = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          key: const Key('gps_required_dialog'),
+          title: Text(ta ? 'கடையின் GPS இருப்பிடம் தேவை' : 'Shop GPS location required'),
+          content: Text(
+            ta
+                ? 'ரெக்கியைச் சமர்ப்பிப்பதற்கு முன் கடையின் GPS இருப்பிடத்தைப் பதிவு செய்யவும்.'
+                : 'Please capture the shop GPS location before submitting the recce.',
+          ),
+          actions: [
+            TextButton(
+              key: const Key('gps_required_cancel'),
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(ta ? 'இப்போது வேண்டாம்' : 'Not now'),
+            ),
+            FilledButton(
+              key: const Key('gps_required_capture'),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(ta ? 'GPS பதிவு செய்' : 'Capture GPS'),
+            ),
+          ],
+        ),
+      );
+      if (capture != true || !context.mounted) return;
+      final fix = await captureGps(context);
+      if (fix == null || !context.mounted) return;
+      // Save against the shop the capture was started for, never whichever shop is open now.
+      final target = c.shop(id);
+      if (target == null) return;
+      c.setShopLocation(target, fix);
+      showSnack(
+        context,
+        context.uf('GPS captured: {0} (±{1} m)', [fix.coordinates, fix.accuracyM.round()]),
+      );
+      return;
+    }
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => SubmissionScreen(shopId: id)),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.watch<AppController>();
@@ -789,11 +874,7 @@ class _BottomAction extends StatelessWidget {
         style: ElevatedButton.styleFrom(
           padding: const EdgeInsets.symmetric(horizontal: 8),
         ),
-        onPressed: () => Navigator.of(context).push(
-          MaterialPageRoute<void>(
-            builder: (_) => SubmissionScreen(shopId: shop.id),
-          ),
-        ),
+        onPressed: () => _openSubmit(context),
         icon: const Icon(Icons.send_outlined),
         label: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 170),

@@ -71,6 +71,11 @@ class NotificationsScreen extends StatelessWidget {
       NotificationType.recceReviewed => ShopTab.review,
       _ => null, // the shop opens on the step the person is at
     };
+    // A rework notification goes to the same target as the shop list's "Reviewer asked for changes" (one resolver).
+    if (n.isRework) {
+      navigator.push(MaterialPageRoute<void>(builder: (_) => LiveSaranShopScreen(siteId: siteId, openRework: true)));
+      return;
+    }
     navigator.push(MaterialPageRoute<void>(builder: (_) => tab == null ? LiveSaranShopScreen(siteId: siteId) : LiveShopScreen(siteId: siteId, initialTab: tab)));
   }
 

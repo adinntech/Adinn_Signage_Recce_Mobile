@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../shop/rework_ui.dart' show reviewerAskedText;
 
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
@@ -52,11 +53,14 @@ class ErrorRetry extends StatelessWidget {
 
 /// A shop in a list: title, status, project, address, boards and progress.
 class ShopCard extends StatelessWidget {
-  const ShopCard({super.key, required this.shop, required this.onTap, this.showProject = true, this.unread = 0});
+  const ShopCard({super.key, required this.shop, required this.onTap, this.showProject = true, this.unread = 0, this.onReworkTap});
 
   final ShopSummary shop;
   final VoidCallback onTap;
   final bool showProject;
+
+  /// A tap on "Reviewer asked for changes" (opens the exact rework target); null = the line is not tappable (the card opens as usual).
+  final VoidCallback? onReworkTap;
 
   /// Unread chat messages of this shop, as far as they are known without an extra call (see `shopUnreadCount`); 0 shows nothing.
   final int unread;
@@ -104,13 +108,22 @@ class ShopCard extends StatelessWidget {
               ),
               if (shop.expectedBy != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text('Expected by ${fmtDate(shop.expectedBy!)}', style: const TextStyle(color: AdinnColors.muted, fontSize: 12))),
               if (shop.reworkOpen)
-                const Padding(
-                  padding: EdgeInsets.only(top: 6),
-                  child: Row(children: [
-                    Icon(Icons.flag, size: 16, color: AdinnColors.red),
-                    SizedBox(width: 4),
-                    Text('Reviewer asked for changes', style: TextStyle(color: AdinnColors.red, fontWeight: FontWeight.w700, fontSize: 13)),
-                  ]),
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: InkWell(
+                    key: const Key('shop_rework_link'),
+                    borderRadius: BorderRadius.circular(6),
+                    onTap: onReworkTap,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        const Icon(Icons.flag, size: 16, color: AdinnColors.red),
+                        const SizedBox(width: 4),
+                        Text(reviewerAskedText(context), style: const TextStyle(color: AdinnColors.red, fontWeight: FontWeight.w700, fontSize: 13)),
+                        if (onReworkTap != null) const Icon(Icons.chevron_right, size: 16, color: AdinnColors.red),
+                      ]),
+                    ),
+                  ),
                 ),
               if (unread > 0)
                 Padding(

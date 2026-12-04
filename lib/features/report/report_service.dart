@@ -21,6 +21,16 @@ import 'report_pdf.dart';
 import 'shop_level_issues.dart';
 import 'tamil_summary.dart';
 
+/// Upper bounds so a stuck stage ends the report with a clear error instead of an endless spinner.
+const kReportImageTimeout = Duration(seconds: 60);
+const kReportStageTimeout = Duration(seconds: 90);
+const kReportBuildTimeout = Duration(minutes: 3);
+
+int _reportOps = 0;
+
+/// Diagnostics of the report pipeline (no customer data, no URLs, no tokens).
+void _reportLog(int op, String msg) => debugPrint('[report#$op] $msg');
+
 /// Long side of pictures placed in the PDF (pixels).
 const kReportImageMaxSide = 1400;
 
@@ -248,6 +258,7 @@ class ReportService {
     ReportBuild build,
     MarkupLabels labels,
     void Function(String)? onProgress,
+    int op,
   ) async {
     final out = <String, ReportImage>{};
     final cache = images is ReportImageCache ? images as ReportImageCache : null;
@@ -259,6 +270,29 @@ class ReportService {
       onProgress?.call('Preparing pictures $i of ${build.images.length}…');
       ReportImage? image;
       try {
+        image = await _loadOne(build, ref, labels).timeout(kReportImageTimeout);
+      } on TimeoutException {
+        _reportLog(op, 'image ${ref.kind.name} $i/${build.images.length} timed out');
+        image = null;
+      } catch (e) {
+        _reportLog(op, 'image ${ref.kind.name} $i/${build.images.length} failed: ${e.runtimeType}');
+        image = null;
+      }
+      if (image != null) {
+        out[ref.key] = image;
+      } else if (ref.kind == ReportImageKind.photo || ref.kind == ReportImageKind.annotated) {
+        lastMissingPhotos++;
+      }
+    }
+    _reportLog(op, 'pictures done: ${out.length}/${build.images.length}, missing photos $lastMissingPhotos');
+    cache?.clearCache();
+    return out;
+  }
+
+  Future<ReportImage?> _loadOne(ReportBuild build, ReportImageRef ref, MarkupLabels labels) async {
+    ReportImage? image;
+    {
+      {
         switch (ref.kind) {
           case ReportImageKind.photo:
           case ReportImageKind.annotated:
@@ -300,17 +334,9 @@ class ReportService {
                     );
             }
         }
-      } catch (_) {
-        image = null;
-      }
-      if (image != null) {
-        out[ref.key] = image;
-      } else if (ref.kind == ReportImageKind.photo || ref.kind == ReportImageKind.annotated) {
-        lastMissingPhotos++;
       }
     }
-    cache?.clearCache();
-    return out;
+    return image;
   }
 
   /// Tamil mode: the Site Details Summary of every group is shaped by
@@ -385,7 +411,11 @@ class ReportService {
       tamil: tamil,
     );
     onProgress?.call('Saving…');
-    final path = await _write(c, r.output.bytes);
+    final path = await _write(c, r.output.bytes).timeout(
+      kReportStageTimeout,
+      onTimeout: () => throw StateError('The PDF could not be saved in time.'),
+    );
+    debugPrint('[report] stored ${r.output.bytes.length} bytes');
     final shop = r.shop;
     final report = RecceReport(
       id: newId('rp'),
@@ -449,6 +479,24 @@ class ReportService {
         );
       }
     }
+    final op = ++_reportOps;
+    final sw = Stopwatch()..start();
+    Future<T> stage<T>(String name, Future<T> f, Duration limit) async {
+      _reportLog(op, 'stage "$name" start (${sw.elapsedMilliseconds} ms)');
+      try {
+        final v = await f.timeout(limit);
+        _reportLog(op, 'stage "$name" done (${sw.elapsedMilliseconds} ms)');
+        return v;
+      } on TimeoutException {
+        _reportLog(op, 'stage "$name" TIMED OUT');
+        throw StateError('The report stopped while "$name" (no answer in ${limit.inSeconds} s).');
+      } catch (e) {
+        _reportLog(op, 'stage "$name" failed: ${e.runtimeType}');
+        rethrow;
+      }
+    }
+
+    _reportLog(op, 'start: ${groupIds == null ? 'combined' : '${groupIds.length} group(s)'}, ${tamil ? 'Tamil' : 'English'}');
     final now = clock();
     final by = c.currentUser?.name ?? 'Unknown user';
     onProgress?.call('Collecting recce data…');
@@ -465,12 +513,12 @@ class ReportService {
       brand: project?.client ?? '',
     );
     final pictures = await runZoned(
-      () => _loadImages(build, labels, onProgress),
+      () => _loadImages(build, labels, onProgress, op),
       zoneValues: {#reportTamil: tamil},
     );
-    if (tamil) await _tamilSummaries(build.data, pictures);
+    if (tamil) await stage('Tamil summary', _tamilSummaries(build.data, pictures), kReportStageTimeout);
     onProgress?.call('Building PDF…');
-    final logo = await reportLogo(tamil: tamil);
+    final logo = await stage('logo', reportLogo(tamil: tamil), kReportStageTimeout);
     var input = ReportInput(
       data: build.data,
       images: pictures,
@@ -486,8 +534,9 @@ class ReportService {
       // (Flutter's text engine); pass 2 embeds them. Only these blocks are
       // images - the page text itself stays real PDF text.
       final ta = <String, ReportImage>{};
-      for (final r in await collectTamilRequests(input)) {
-        ta[r.key] = await TamilSummary.renderText(r);
+      final requests = await stage('Tamil text list', collectTamilRequests(input), kReportStageTimeout);
+      for (final r in requests) {
+        ta[r.key] = await stage('Tamil text', TamilSummary.renderText(r), kReportStageTimeout);
       }
       input = ReportInput(
         data: build.data,
@@ -498,9 +547,13 @@ class ReportService {
         logo: logo,
       );
     }
-    final output = useIsolate
-        ? await compute(buildReportPdf, input)
-        : await buildReportPdf(input);
+    final output = await stage(
+      'PDF layout',
+      Future.sync(() => useIsolate ? compute(buildReportPdf, input) : buildReportPdf(input)),
+      kReportBuildTimeout,
+    );
+    if (output.bytes.isEmpty) throw StateError('The PDF came out empty.');
+    _reportLog(op, 'PDF built: ${output.bytes.length} bytes, ${output.pageCount} page(s)');
     return _Rendered(shop, build, output, now, by);
   }
 

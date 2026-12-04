@@ -82,11 +82,45 @@ List<String> _firstBoardIssue(AppController c, Shop shop) {
   return const [];
 }
 
-class _RecceReportCardState extends State<RecceReportCard> {
+/// Reports being prepared, by shop. The operation is owned here, not by a card State: a card that is scrolled away (and
+/// rebuilt later) picks the running operation up again and shows its real progress.
+final Map<String, ValueNotifier<String>> _runningReports = {};
+
+class _RecceReportCardState extends State<RecceReportCard>
+    with AutomaticKeepAliveClientMixin {
+  // Shop Details is a lazy ListView: scrolling the card off-screen would dispose this State and drop the running report
+  // (mounted == false → result never delivered, busy flag lost). Stay alive while a report is being prepared.
+  @override
+  bool get wantKeepAlive => _busy || _choosing;
+
   late final ReportService _service =
       widget.service ?? RecceReportCard.testService ?? ReportService();
-  bool _busy = false;
-  String _progress = '';
+  bool get _busy => _runningReports.containsKey(widget.shopId);
+  String get _progress => _runningReports[widget.shopId]?.value ?? '';
+  ValueNotifier<String>? _watched;
+
+  void _onProgress() {
+    if (mounted) setState(() {});
+  }
+
+  void _watch() {
+    final n = _runningReports[widget.shopId];
+    if (identical(n, _watched)) return;
+    _watched?.removeListener(_onProgress);
+    _watched = n?..addListener(_onProgress);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _watch();
+  }
+
+  @override
+  void dispose() {
+    _watched?.removeListener(_onProgress);
+    super.dispose();
+  }
 
   bool _choosing = false;
 
@@ -94,10 +128,15 @@ class _RecceReportCardState extends State<RecceReportCard> {
     // No duplicate popups or exports from rapid taps.
     if (_busy || _choosing) return;
     final c = context.read<AppController>();
+    // Captured BEFORE any await: the result must reach the screen even when this card was scrolled away meanwhile.
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final tamilNow = c.isTamil;
     // A live shop: signed photo links run out after minutes, so read the shop again first when they may have (a failure here
     // is not fatal: the report then reports the photos it could not load).
     try {
-      await c.refreshLivePhotoLinks(widget.shopId);
+      await c
+          .refreshLivePhotoLinks(widget.shopId)
+          .timeout(const Duration(seconds: 20));
     } catch (_) {}
     if (!mounted) return;
     final shop = c.shop(widget.shopId);
@@ -114,18 +153,22 @@ class _RecceReportCardState extends State<RecceReportCard> {
       scope = RecceReportScope.group({groups.single.id});
     } else {
       _choosing = true;
+      updateKeepAlive();
       try {
         scope = await _chooseScope(shop);
       } finally {
         _choosing = false;
+        if (mounted) updateKeepAlive();
       }
     }
     if (scope == null || !mounted) return;
     final ids = scope.groupIds;
-    setState(() {
-      _busy = true;
-      _progress = 'Starting…';
-    });
+    final progress = ValueNotifier<String>('Starting…');
+    _runningReports[widget.shopId] = progress;
+    _watch();
+    setState(() {});
+    updateKeepAlive();
+    final shopId = widget.shopId;
     try {
       final r = await _service.generate(
         c,
@@ -133,21 +176,20 @@ class _RecceReportCardState extends State<RecceReportCard> {
         groupIds: ids,
         requireComplete: true,
         tamil: c.isTamil,
-        onProgress: (m) {
-          if (mounted) setState(() => _progress = m);
-        },
+        onProgress: (m) => progress.value = m,
       );
       final Uint8List? bytes = await _service.read(r);
-      if (bytes == null) throw StateError('The PDF file could not be read.');
-      if (!mounted) return;
+      if (bytes == null || bytes.isEmpty) {
+        throw StateError('The PDF file could not be read.');
+      }
       // Never hand over a report full of placeholders silently: say how many photos did not come (a Download shows it after its
       // own "saved" message, so that one is not hidden).
       final missing = _service.lastMissingPhotos;
       void warnMissing() {
-        if (missing > 0 && mounted) {
+        if (missing > 0) {
           showSnack(
-            context,
-            context.uf(
+            navigator.context,
+            navigator.context.uf(
               '{0} photo(s) could not be loaded and show as "Image not available" in this PDF. Check the connection and create it again.',
               [missing],
             ),
@@ -169,13 +211,13 @@ class _RecceReportCardState extends State<RecceReportCard> {
         warnMissing();
       } else if (preview) {
         warnMissing();
-        await Navigator.of(context).push(
+        await navigator.push(
           MaterialPageRoute<void>(
             builder: (_) => ReportPreviewScreen(
               bytes: bytes,
               title: 'Recce report',
               fileName: name,
-              initialTamil: c.isTamil,
+              initialTamil: tamilNow,
               rebuild: (ta) => _service.renderBytes(
                 c,
                 widget.shopId,
@@ -189,20 +231,32 @@ class _RecceReportCardState extends State<RecceReportCard> {
       } else {
         // Really store the PDF (Downloads/AdinnRecce) and show where it is;
         // a save failure is reported there with Retry.
-        await savePdfAndNotify(context, bytes, name);
+        // ignore: use_build_context_synchronously
+        await savePdfAndNotify(navigator.context, bytes, name);
         warnMissing();
       }
     } catch (e) {
-      if (mounted) {
-        showSnack(
-          context,
-          context.uf('Could not create the report: {0}. '
-          'Tap again to retry.', [e is StateError ? e.message : e]),
-          error: true,
-        );
-      }
+      debugPrint('[report] failed for shop $shopId: $e');
+      // The root navigator outlives this card: its context is the safe one after the await.
+      // ignore: use_build_context_synchronously
+      showSnack(
+        navigator.context,
+        // ignore: use_build_context_synchronously
+        navigator.context.uf('Could not create the report: {0}. '
+        'Tap again to retry.', [e is StateError ? e.message : e]),
+        error: true,
+      );
     } finally {
-      if (mounted) setState(() => _busy = false);
+      _runningReports.remove(shopId);
+      if (identical(_watched, progress)) {
+        progress.removeListener(_onProgress);
+        _watched = null;
+      }
+      if (mounted) {
+        _watch();
+        setState(() {});
+        updateKeepAlive();
+      }
     }
   }
 
@@ -278,7 +332,11 @@ class _RecceReportCardState extends State<RecceReportCard> {
                           enabled: readyIds.contains(b.id),
                           title: Text(
                             context.uf('Separate PDF – {0}', [
-                              SignageCatalog.mediaNameLabel(b),
+                              SignageCatalog.mediaDisplayLabel(
+                                b,
+                                otherSuffix:
+                                    context.isTamil ? 'பிற வகை' : 'Other',
+                              ),
                             ]),
                           ),
                           subtitle: Text(
@@ -328,6 +386,7 @@ class _RecceReportCardState extends State<RecceReportCard> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final c = context.watch<AppController>();
     final shop = c.shop(widget.shopId);
     if (shop == null) return const SizedBox.shrink();

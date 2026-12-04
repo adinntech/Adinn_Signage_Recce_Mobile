@@ -203,26 +203,18 @@ void main() {
       expect(s.boards, hasLength(2));
     });
 
-    test('selecting one NLB option blocks the other; unselecting frees it', () {
+    test('NLB Single and NLB Double never block each other when selected', () {
       const none = <String>{};
-      expect(mediaOptionBlock(_o('NLB_BOX_FRAME'), none, const []), isNull);
-      final blocked = mediaOptionBlock(_o('NLB_BOX_FRAME'), none, ['NLB_SINGLE_FRAME']);
-      expect(blocked!.reason, '{0} is selected');
-      expect(blocked.args, ['NLB Single Side']);
-      // The selected one itself stays tappable (to unselect).
+      expect(mediaOptionBlock(_o('NLB_BOX_FRAME'), none, ['NLB_SINGLE_FRAME']), isNull);
+      expect(mediaOptionBlock(_o('NLB_SINGLE_FRAME'), none, ['NLB_BOX_FRAME']), isNull);
       expect(mediaOptionBlock(_o('NLB_SINGLE_FRAME'), none, ['NLB_SINGLE_FRAME']), isNull);
-      // And the other way round.
-      expect(mediaOptionBlock(_o('NLB_SINGLE_FRAME'), none, ['NLB_BOX_FRAME']), isNotNull);
-      // Unselected again: both free.
-      expect(mediaOptionBlock(_o('NLB_BOX_FRAME'), none, const []), isNull);
-      expect(mediaOptionBlock(_o('NLB_SINGLE_FRAME'), none, const []), isNull);
     });
 
-    test('GSB single and GSB double never block each other in the sheet; NLB sides still do', () async {
+    test('GSB single and GSB double never block each other in the sheet; neither do NLB sides', () async {
       const none = <String>{};
       expect(mediaOptionBlock(_o('GSB_DOUBLE'), none, ['GSB_SINGLE']), isNull);
       expect(mediaOptionBlock(_o('GSB_SINGLE'), none, ['GSB_DOUBLE']), isNull);
-      expect(mediaOptionBlock(_o('NLB_BOX_FRAME'), none, ['NLB_SINGLE_FRAME'])!.reason, '{0} is selected');
+      expect(mediaOptionBlock(_o('NLB_BOX_FRAME'), none, ['NLB_SINGLE_FRAME']), isNull);
       expect(mediaOptionBlock(_o('GSB_SINGLE'), none, ['GSB_SINGLE']), isNull);
       expect(mediaOptionBlock(_o('FOAM_VINYL'), none, ['NLB_SINGLE_FRAME', 'GSB_SINGLE']), isNull);
       // GSB single added: only GSB single is blocked.
@@ -235,25 +227,30 @@ void main() {
     });
   });
 
+  group('Other media installations', () {
+    test('Other offers every active installation (no Support Pipe, no invented Hanging Mount); standard media unchanged', () {
+      final other = Board(id: 'o', name: 'Other 01', mediaCode: 'OTHER');
+      final codes = SignageCatalog.newInstallationCodes(other);
+      expect(codes, containsAll(['shop_fascia', 'wall_mount', 'flange_bracket', 'double_pole', 'single_pole', 'rooftop', 'glass_pasting', 'other']));
+      expect(codes, isNot(contains('support_pipe')));
+      final acrylic = Board(id: 'a', name: 'Acrylic 01', mediaCode: 'ACRYLIC');
+      expect(SignageCatalog.newInstallationCodes(acrylic).where((c) => c != 'other'), ['wall_mount']);
+      // The common Site Questions reach Other (existing board, removal, electricity, access).
+      expect(
+        SignageCatalog.questionsFor('OTHER', 'rooftop').map((q) => q.id),
+        containsAll(['existing_board', 'remove_existing', 'electricity_nearby', 'access_method']),
+      );
+    });
+  });
+
   group('NLB rule in the data layer', () {
-    test('both NLB subtypes in one request are rejected (no partial creation)', () async {
+    test('both NLB subtypes in one request are created as two independent groups', () async {
       final c = await _vendor();
       final s = c.shop(_shop)!;
-      expect(
-        SignageCatalog.validateGroupPlans(2, [_p('NLB_SINGLE_FRAME'), _p('NLB_BOX_FRAME')]),
-        SignageCatalog.nlbOnlyOneSubtypeMessage,
-      );
-      expect(
-        () => c.addMediaGroups(_shop, [_p('FOAM_VINYL'), _p('NLB_SINGLE_FRAME'), _p('NLB_BOX_FRAME')]),
-        throwsA(
-          isA<ArgumentError>().having(
-            (e) => e.message,
-            'message',
-            SignageCatalog.nlbOnlyOneSubtypeMessage,
-          ),
-        ),
-      );
-      expect(s.boards, isEmpty, reason: 'Foam Vinyl was not created either');
+      expect(SignageCatalog.validateGroupPlans(2, [_p('NLB_SINGLE_FRAME'), _p('NLB_BOX_FRAME')]), isNull);
+      c.addMediaGroups(_shop, [_p('FOAM_VINYL'), _p('NLB_SINGLE_FRAME'), _p('NLB_BOX_FRAME')]);
+      expect(s.boards.map((b) => b.nlbSubtype).whereType<String>().toSet(), {'NLB_SINGLE_FRAME', 'NLB_BOX_FRAME'});
+      expect(s.boards, hasLength(3));
     });
 
     test('the SAME NLB side cannot be added twice; the other side can join an existing NLB', () async {
@@ -415,7 +412,7 @@ void main() {
       expect(a.mediaCode, SignageCatalog.otherMedia);
       expect(a.customMedia!.text, 'Hanging neon sign');
       expect(a.name, 'Other 01');
-      expect(mediaTabLabel(a, s.boards), 'Other');
+      expect(mediaTabLabel(a, s.boards), 'Hanging neon sign (Other)');
       final v = c.addOtherMedia(_shop, CustomSpec(voice: _voice()));
       expect(s.boards, [a, v]);
       expect(v.name, 'Other 02');
@@ -466,27 +463,19 @@ void main() {
       expect(find.text('NLB Double Side · already added'), findsOneWidget);
     });
 
-    testWidgets('selecting one NLB option disables the other; unselecting enables it again', (tester) async {
+    testWidgets('NLB Single and NLB Double are independently selectable', (tester) async {
       _phone(tester);
       final results = await _openSheet(tester);
-      expect(_enabled(tester, 'opt_NLB_BOX_FRAME'), isTrue);
-      await _tap(tester, 'opt_NLB_SINGLE_FRAME');
-      expect(_enabled(tester, 'opt_NLB_SINGLE_FRAME'), isTrue, reason: 'can still be unselected');
-      expect(_enabled(tester, 'opt_NLB_BOX_FRAME'), isFalse);
-      expect(find.text('NLB Double Side · NLB Single Side is selected'), findsOneWidget);
-      // A tap on the disabled one changes nothing.
-      await tester.tap(find.byKey(const Key('opt_NLB_BOX_FRAME')), warnIfMissed: false);
-      await tester.pumpAndSettle();
-      expect(find.byIcon(Icons.check_box), findsOneWidget);
-      // Unselect: the other one is free again, and can be chosen instead.
       await _tap(tester, 'opt_NLB_SINGLE_FRAME');
       expect(_enabled(tester, 'opt_NLB_BOX_FRAME'), isTrue);
       expect(find.textContaining('is selected'), findsNothing);
       await _tap(tester, 'opt_NLB_BOX_FRAME');
-      expect(_enabled(tester, 'opt_NLB_SINGLE_FRAME'), isFalse);
-      expect(find.text('NLB Single Side · NLB Double Side is selected'), findsOneWidget);
+      expect(find.byIcon(Icons.check_box), findsNWidgets(2));
+      await _tap(tester, 'opt_NLB_SINGLE_FRAME'); // deselect: Double stays
+      expect(find.byIcon(Icons.check_box), findsOneWidget);
+      await _tap(tester, 'opt_NLB_SINGLE_FRAME');
       await _tap(tester, 'sheet_next');
-      expect(results.single!.plans.map((p) => p.option.key), ['NLB_BOX_FRAME']);
+      expect(results.single!.plans.map((p) => p.option.key), ['NLB_BOX_FRAME', 'NLB_SINGLE_FRAME']);
     });
 
     testWidgets('GSB Single and GSB Double both selectable; deselecting one keeps the other; Foam Vinyl + one NLB combined; tap order kept', (tester) async {
@@ -499,7 +488,7 @@ void main() {
       await _tap(tester, 'opt_GSB_SINGLE');
       await _tap(tester, 'opt_FOAM_VINYL');
       await _tap(tester, 'opt_NLB_SINGLE_FRAME');
-      expect(_enabled(tester, 'opt_NLB_BOX_FRAME'), isFalse, reason: 'NLB stays one subtype');
+      expect(_enabled(tester, 'opt_NLB_BOX_FRAME'), isTrue);
       await _tap(tester, 'sheet_next');
       expect(results, hasLength(1));
       expect(results.single!.plans.map((p) => p.option.key), [
@@ -582,7 +571,7 @@ void main() {
       expect(b.mediaCode, SignageCatalog.otherMedia);
       expect(b.customMedia!.text, 'Glass fin sign');
       expect(identical(out.single.single, b), isTrue);
-      expect(mediaTabLabel(b, s.boards), 'Other');
+      expect(mediaTabLabel(b, s.boards), 'Glass fin sign (Other)');
       expect(find.byType(AddMediaSheet), findsNothing, reason: 'sheet closed');
       expect(find.byType(AlertDialog), findsNothing);
     });

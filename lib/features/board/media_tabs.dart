@@ -5,6 +5,7 @@ import '../../core/theme/app_theme.dart';
 import '../../data/catalog/signage_catalog.dart';
 import '../../data/models/models.dart';
 import '../../state/app_controller.dart';
+import '../shop/rework_ui.dart';
 
 /// Status shown on a media tab.
 enum MediaTabStatus { completed, draft, inProgress }
@@ -35,7 +36,12 @@ String mediaTabLabel(Board b, List<Board> all) {
         SignageCatalog.media(o.mediaCode) != null &&
         SignageCatalog.mediaNameLabel(o) == label,
   );
-  final base = clash.isEmpty ? label : b.name;
+  final custom = SignageCatalog.customMediaName(b) != null;
+  final base = custom
+      ? SignageCatalog.mediaDisplayLabel(b)
+      : clash.isEmpty
+      ? label
+      : b.name;
   return b.quantity > 1 ? '$base (${b.quantity})' : base;
 }
 
@@ -51,11 +57,24 @@ String mediaTabLabelL(BuildContext context, Board b, List<Board> all) {
         SignageCatalog.mediaNameLabel(o) == label,
   );
   var base = clash ? b.name : context.mediaLabel(label);
+  if (SignageCatalog.customMediaName(b) != null) {
+    // Custom name is shown exactly as typed; only the "Other" suffix is translated.
+    return _withQty(
+      SignageCatalog.mediaDisplayLabel(
+        b,
+        otherSuffix: context.isTamil ? 'பிற வகை' : 'Other',
+      ),
+      b,
+    );
+  }
   if (clash && SignageCatalog.isAutoBoardName(base)) {
     base = context.generatedBoardName(base);
   }
   return b.quantity > 1 ? '$base (${b.quantity})' : base;
 }
+
+String _withQty(String base, Board b) =>
+    b.quantity > 1 ? '$base (${b.quantity})' : base;
 
 /// Locale-aware physical-board name (generated prefix only).
 String unitNameL(BuildContext context, Board b, SignageUnit u) {
@@ -75,7 +94,11 @@ class MediaTabs extends StatefulWidget {
     required this.currentId,
     required this.onSelect,
     this.onAdd,
+    this.shopId,
   });
+
+  /// The shop of these tabs: its reviewer rework flags put a red flag on the affected media groups only.
+  final String? shopId;
 
   final AppController controller;
   final List<Board> boards;
@@ -140,6 +163,9 @@ class _MediaTabsState extends State<MediaTabs> {
           final b = widget.boards[i];
           final sel = b.id == widget.currentId;
           final st = mediaTabStatus(widget.controller, b);
+          final rf = widget.shopId == null ? null : widget.controller.reworkFlagsOf(widget.shopId!);
+          final flagged = rf != null && rf.boardFlagged(b.id);
+          final flagDone = flagged && rf.openForBoard(b.id) == 0;
           return SizedBox(
             key: sel ? _selectedKey : null,
             child: Material(
@@ -160,12 +186,16 @@ class _MediaTabsState extends State<MediaTabs> {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Column(
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 190),
+                        child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
                             mediaTabLabelL(context, b, widget.boards),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               fontWeight: FontWeight.w700,
                               fontSize: 13,
@@ -185,6 +215,19 @@ class _MediaTabsState extends State<MediaTabs> {
                           ),
                         ],
                       ),
+                      ),
+                      if (flagged) ...[
+                        const SizedBox(width: 6),
+                        Container(
+                          key: Key('media_tab_rework_${b.id}'),
+                          padding: const EdgeInsets.all(2),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: ReworkFlagIcon(done: flagDone),
+                        ),
+                      ],
                       if (st == MediaTabStatus.completed) ...[
                         const SizedBox(width: 6),
                         Icon(
@@ -215,7 +258,11 @@ class UnitSelector extends StatelessWidget {
     required this.pendingOf,
     required this.onSelect,
     this.keyPrefix = 'unit_chip',
+    this.flaggedUnitIds = const {},
   });
+
+  /// Physical boards with a reviewer-flagged photo (red flag on the chip).
+  final Set<String> flaggedUnitIds;
 
   final Board board;
   final String selectedId;
@@ -275,6 +322,10 @@ class UnitSelector extends StatelessWidget {
                       fontSize: 13,
                     ),
                   ),
+                  if (flaggedUnitIds.contains(u.id)) ...[
+                    const SizedBox(width: 4),
+                    ReworkFlagIcon(key: Key('${keyPrefix}_rework_${u.id}')),
+                  ],
                   const SizedBox(width: 6),
                   Icon(
                     pending == 0 ? Icons.check_circle : Icons.error_outline,

@@ -81,10 +81,14 @@ class BoardEditorScreen extends StatefulWidget {
     required this.boardId,
     this.initialStep,
     this.initialUnitId,
+    this.initialPhotoId,
   });
 
   final String shopId;
   final String boardId;
+
+  /// A flagged (rework) photo to scroll to, highlight and explain (by its stable id). Null = none.
+  final String? initialPhotoId;
 
   /// Physical board to open (e.g. from a pending issue). Null = last used
   /// / first board.
@@ -179,6 +183,17 @@ class _BoardEditorScreenState extends State<BoardEditorScreen> {
           b.unitById(widget.initialUnitId)?.id ??
           b.unitById(_ctl.editorUnit[b.id])?.id;
     }
+  }
+
+  /// Physical boards of [b] that carry a photo the reviewers flagged (by the photo's stable id; a photo not linked to one board
+  /// flags none of them, only the media group).
+  Set<String> _flaggedUnits(AppController c, Board b) {
+    final flags = c.reworkFlagsOf(widget.shopId);
+    if (!flags.boardFlagged(b.id)) return const {};
+    return {
+      for (final p in b.photos)
+        if (flags.photo(p.id) != null) ...p.unitIds,
+    };
   }
 
   /// Selected physical board of [b] (falls back to the first one).
@@ -497,6 +512,54 @@ class _BoardEditorScreenState extends State<BoardEditorScreen> {
     );
   }
 
+  /// The Add-Media option key a board stands for (exact subtype identity).
+  static String _optionKey(Board o) => o.mediaCode == SignageCatalog.gsb
+      ? (o.doubleSided == true ? 'GSB_DOUBLE' : 'GSB_SINGLE')
+      : o.mediaCode == SignageCatalog.nlb
+      ? SignageCatalog.nlbKeyOf(o)
+      : (o.mediaCode ?? '');
+
+  /// Changing the media type of an existing group: refuses an exact subtype the shop already has (never merged or overwritten) and
+  /// asks before dropping settings that depend on the old type. False = nothing changes.
+  Future<bool> _okToChange(
+    AppController c,
+    Board b,
+    String newCode,
+    String newKey,
+  ) async {
+    final shop = c.shop(widget.shopId);
+    if (newCode != SignageCatalog.otherMedia &&
+        (shop?.boards.any((o) => o.id != b.id && _optionKey(o) == newKey) ??
+            false)) {
+      showSnack(
+        context,
+        context.ui(
+          'This media type is already in the shop. Edit its quantity '
+          'instead; groups are never merged.',
+        ),
+        error: true,
+      );
+      return false;
+    }
+    if (b.mediaCode == null || b.mediaCode == newCode) return true;
+    final hasData = b.photos.isNotEmpty ||
+        b.answers.isNotEmpty ||
+        (b.width ?? 0) > 0 ||
+        b.activeUnits.any((u) => u.installationCode != null);
+    if (!hasData) return true;
+    final ok = await confirmDialog(
+      context,
+      title: context.ui('Change media type?'),
+      message: context.ui(
+        'Photos, measurements and compatible answers are kept. The '
+        'installation, site questions, 2D / 3D drawing and markings of the '
+        'old type may need to be reviewed or selected again.',
+      ),
+      confirmText: context.ui('Change'),
+    );
+    return ok && mounted;
+  }
+
   /// Media card tap. GSB first asks for the board type (single / double);
   /// cancelling the sheet leaves the recce untouched. Other media are
   /// selected directly, exactly as before.
@@ -510,6 +573,7 @@ class _BoardEditorScreenState extends State<BoardEditorScreen> {
         initial: b.mediaCode == m.code ? b.customMedia : null,
       );
       if (spec == null || !mounted) return;
+      if (!await _okToChange(c, b, m.code, m.code)) return;
       b.customMedia = spec;
       _selectMedia(c, b, m);
       return;
@@ -519,6 +583,7 @@ class _BoardEditorScreenState extends State<BoardEditorScreen> {
       return;
     }
     if (m.code != SignageCatalog.gsb) {
+      if (!await _okToChange(c, b, m.code, m.code)) return;
       _selectMedia(c, b, m);
       return;
     }
@@ -530,6 +595,9 @@ class _BoardEditorScreenState extends State<BoardEditorScreen> {
     final picked = await showGsbTypeSheet(context, initial: initial);
     if (picked == null || !mounted) return;
     final isDouble = picked == GsbVariant.double;
+    if (!await _okToChange(c, b, m.code, isDouble ? 'GSB_DOUBLE' : 'GSB_SINGLE')) {
+      return;
+    }
     if (b.mediaCode != m.code) {
       b.doubleSided = isDouble;
       _selectMedia(c, b, m);
@@ -550,6 +618,7 @@ class _BoardEditorScreenState extends State<BoardEditorScreen> {
         : null;
     final picked = await showNlbTypeSheet(context, initial: initial);
     if (picked == null || !mounted) return;
+    if (!await _okToChange(c, b, m.code, picked.key)) return;
     if (b.mediaCode != m.code) {
       b.nlbSubtype = picked.key;
       b.doubleSided = picked == NlbVariant.boxFrame;
@@ -568,6 +637,11 @@ class _BoardEditorScreenState extends State<BoardEditorScreen> {
       return;
     }
     b.mediaCode = m.code;
+    // Sidedness / NLB frame type belong to GSB / NLB only: never carry them over to another media type (they would reach the server).
+    if (m.code != SignageCatalog.gsb && m.code != SignageCatalog.nlb) {
+      b.doubleSided = null;
+    }
+    if (m.code != SignageCatalog.nlb) b.nlbSubtype = null;
     // Never keep (or silently invent) an installation that is not valid for
     // the new media; the vendor must pick one.
     if (!SignageCatalog.allowsInstallation(b, b.installationCode)) {
@@ -1031,6 +1105,7 @@ class _BoardEditorScreenState extends State<BoardEditorScreen> {
                         board: board,
                         selectedId: unit.id,
                         pendingOf: (u) => c.siteQuestionsPendingFor(board, u),
+                        flaggedUnitIds: _flaggedUnits(c, board),
                         onSelect: (u) => _selectUnit(board, u),
                       ),
                     ),
@@ -1226,6 +1301,7 @@ class _BoardEditorScreenState extends State<BoardEditorScreen> {
               shopId: widget.shopId,
               board: board,
               editable: editable,
+              focusPhotoId: board.id == widget.boardId ? widget.initialPhotoId : null,
               onBoardSizeApplied: () => setState(() => _syncSize(board)),
             ),
             if (board.previews.isNotEmpty) ...[
@@ -1337,6 +1413,7 @@ class _BoardEditorScreenState extends State<BoardEditorScreen> {
               // The current media group is ALWAYS visible, even when it is
               // the only group. The tab shows its real status/quantity.
               boards: shop.boards,
+              shopId: widget.shopId,
               currentId: board.id,
               onSelect: (o) => _switchTo(shop, board, o),
               onAdd: editable ? () => _addMedia(shop, board) : null,
@@ -1354,6 +1431,7 @@ class _BoardEditorScreenState extends State<BoardEditorScreen> {
                 selectedId: unit.id,
                 pendingOf: (u) =>
                     issueDetails.where((i) => i.unitId == u.id).length,
+                flaggedUnitIds: _flaggedUnits(c, board),
                 onSelect: (u) => _selectUnit(board, u),
               ),
             ),
@@ -1490,7 +1568,12 @@ class _BoardEditorScreenState extends State<BoardEditorScreen> {
       if (units.length == 1) {
         ids = [units.first.id];
       } else {
-        ids = await showBoardPicker(context, board: b, view: view);
+        ids = await showBoardPicker(
+          context,
+          board: b,
+          view: view,
+          initialUnitId: _unit(b)?.id,
+        );
       }
       if (ids == null || ids.isEmpty || !mounted) return;
       if (ids.length == 1) _unitId = ids.first;

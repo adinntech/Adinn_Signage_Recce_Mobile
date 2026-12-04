@@ -14,10 +14,10 @@ import 'live_widgets.dart';
 
 /// Opens one shop; [tab] is one of [ShopTab] (a notification about a message opens the Chat tab). Null: the shop opens on the step
 /// the person is at (see [LiveShopScreen.initialTab]).
-void openShop(BuildContext context, String siteId, {int? tab}) {
+void openShop(BuildContext context, String siteId, {int? tab, bool rework = false}) {
   // No tab asked for: the shop opens on the shop detail / board screens fed with the live data. A tab (a notification about a
   // message or a review) opens the classic tabbed screen.
-  Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => tab == null ? LiveSaranShopScreen(siteId: siteId) : LiveShopScreen(siteId: siteId, initialTab: tab)));
+  Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => tab == null ? LiveSaranShopScreen(siteId: siteId, openRework: rework) : LiveShopScreen(siteId: siteId, initialTab: tab)));
 }
 
 /// Assigned Shops: search + status filter chips. Optionally limited to one project.
@@ -112,6 +112,7 @@ class _LiveShopsScreenState extends State<LiveShopsScreen> {
                 showProject: widget.projectId == null,
                 unread: shopUnreadCount(context.read<ChatHub>(), context.read<NotificationsController>(), shown[i].siteId),
                 onTap: () => openShop(context, shown[i].siteId),
+                onReworkTap: () => openShop(context, shown[i].siteId, rework: true),
               ),
             ),
     );

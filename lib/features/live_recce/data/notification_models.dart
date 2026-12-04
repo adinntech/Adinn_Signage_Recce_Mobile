@@ -54,6 +54,10 @@ class AppNotification {
   bool get isMessage => kind == NotificationType.recceMessage;
   bool get hasShop => siteId != null;
 
+  /// A review that sent the shop back (the server titles it "Rework required"): it opens the exact flagged photo, like the
+  /// "Reviewer asked for changes" line of the shop list.
+  bool get isRework => kind == NotificationType.recceReviewed && ('$title $text').toLowerCase().contains('rework');
+
   AppNotification asRead() => AppNotification(id: id, type: type, title: title, text: text, at: at, projectId: projectId, projectCode: projectCode, siteId: siteId, read: true);
 
   factory AppNotification.fromJson(Json j) => AppNotification(
