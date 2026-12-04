@@ -87,11 +87,13 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink, LiveLinkPho
 
   /* ------------------------------------------------------------------ server -> screens */
 
+  String _pendingSig() => [...ctrl.pending.map((u) => '${u.id}:${u.status.name}'), ...ctrl.syncing.map((u) => '${u.id}:sync')].join(',');
+
   void _onCtrl() {
     if (_disposed) return;
     final d = ctrl.detail;
     if (d == null || _localPending) return;
-    final pending = ctrl.pending.map((u) => '${u.id}:${u.status.name}').join(',');
+    final pending = _pendingSig();
     if (identical(d, _hydratedFor) && pending == _hydratedPending) return;
     hydrate();
   }
@@ -101,7 +103,7 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink, LiveLinkPho
     final d = ctrl.detail;
     if (d == null || _disposed) return;
     _hydratedFor = d;
-    _hydratedPending = ctrl.pending.map((u) => '${u.id}:${u.status.name}').join(',');
+    _hydratedPending = _pendingSig();
     if (items == null) _ackFrom(d);
     final shop = _shopFrom(d, items ?? d.mediaItems, keepLocal: keepLocal);
     if (!_attached) {
@@ -267,7 +269,8 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink, LiveLinkPho
     final photos = <SitePhoto>[
       ..._orderedServerPhotos(d, b).map((p) => _photoFrom(d, p)),
       // Photos taken on this phone that are still on their way up.
-      for (final u in ctrl.pending)
+      // ... and photos the server stored whose picture the shop read does not list yet (kept from the phone's copy: no "Photo not found").
+      for (final u in [...ctrl.pending, ...ctrl.syncing])
         if (u.mediaKey == b.key)
           SitePhoto(
             id: u.id,
@@ -691,16 +694,43 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink, LiveLinkPho
     bool free(PhotoSlot s) => d.photoOf(s.category, s.mediaKey) == null && !ctrl.pending.any((u) => u.category == s.category && u.mediaKey == s.mediaKey);
     final want = label.trim().toLowerCase();
     bool named(PhotoSlot s) => [d.categoryLabel(s.category), photoCategoryLabel(s.category), ?d.categoryNames[s.category]].any((n) => n.toLowerCase() == want);
-    return slots.where((s) => named(s) && free(s)).firstOrNull ?? slots.where(free).firstOrNull;
+    // Several photos of ONE angle are allowed (the server keeps every photo of a board and category; only the shop's total is capped):
+    // a photo labelled "Front view" always goes to the Front view place, free or not. Only a label no place carries falls back to
+    // the first free place (never to an occupied other angle).
+    return slots.where((s) => named(s) && free(s)).firstOrNull ?? slots.where(named).firstOrNull ?? slots.where(free).firstOrNull;
   }
 
   /* ------------------------------------------------------------------ submit */
+
+  /// Queues any marked copy not queued yet and waits (up to [limit]) until the outbox holds nothing of this shop. Failed jobs are
+  /// retried at once. Returns how many marked copies are still not stored (0 = all stored, safe to submit).
+  Future<int> _flushMarkedCopies({Duration limit = const Duration(seconds: 90)}) async {
+    final out = ctrl.marked;
+    if (out == null) return 0;
+    final end = DateTime.now().add(limit);
+    while (!_disposed) {
+      await syncMarkedCopies();
+      if (out.pendingCount(siteId) == 0) return 0;
+      for (final j in out.forShop(siteId).where((j) => j.status == MarkedStatus.failed)) {
+        out.retry(siteId, j.photoId);
+      }
+      if (DateTime.now().isAfter(end)) break;
+      await Future<void>.delayed(const Duration(seconds: 1));
+    }
+    return out.pendingCount(siteId);
+  }
 
   @override
   Future<LiveSubmitResult> submit(String remarks) async {
     _debounce?.cancel();
     final err = await _push();
     if (err != null) return LiveSubmitResult(problems: [err]);
+    // The marked copies must be on the server BEFORE the version is sent: once submitted a photo is locked (409) and a marked copy
+    // still in the outbox would be dropped, so the reviewers (CS / OPS) would see the plain photo without the marks.
+    final waiting = await _flushMarkedCopies();
+    if (waiting > 0) {
+      return LiveSubmitResult(problems: ['$waiting marked photo(s) are still uploading. Keep the app open on a good connection and press Submit again in a moment.']);
+    }
     if (remarks.trim().isNotEmpty) ctrl.setNotes(remarks.trim());
     final out = await ctrl.submit();
     if (out.problems.isNotEmpty) return LiveSubmitResult(problems: out.problems);

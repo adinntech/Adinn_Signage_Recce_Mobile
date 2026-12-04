@@ -14,7 +14,7 @@ import 'chat_ref_picker.dart';
 /// Picks ONE picture from the camera or the gallery. Tests give a fake one (no camera, no gallery).
 typedef ChatImagePicker = Future<XFile?> Function(ImageSource source);
 
-Future<XFile?> pickChatImage(ImageSource source) => ImagePicker().pickImage(source: source, maxWidth: 2400, imageQuality: 85);
+Future<XFile?> pickChatImage(ImageSource source) => ImagePicker().pickImage(source: source, preferredCameraDevice: CameraDevice.rear, maxWidth: 2400, imageQuality: 85);
 
 /// The box under the thread: text (2000 characters at most), one picture, and the references. The draft lives in the
 /// [ShopChatController], so it is still there after a change of tab. Send is only active when the message is allowed.

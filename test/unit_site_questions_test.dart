@@ -135,16 +135,13 @@ void main() {
             ),
         isEmpty,
       );
-      // New rule: one GROUP-level photo issue, and one marking issue per
-      // physical board (never duplicated per board for the shared photos).
+      // Per-board rule: every board is checked on its OWN photos, and each line names the board.
       expect(
-        c
-            .boardIssues(b)
-            .where((i) => i.startsWith('Capture at least two site photos')),
-        hasLength(1),
+        c.boardIssues(b).where((i) => i.contains('requires a minimum of 2 photos.')),
+        hasLength(2),
       );
       expect(
-        c.boardIssues(b).where((i) => i.contains('signage marking is missing')),
+        c.boardIssues(b).where((i) => i.contains('requires at least one marked photo.')),
         hasLength(2),
       );
     });
@@ -165,8 +162,8 @@ void main() {
           .where((i) => i.section == IssueSection.photos)
           .map((i) => i.unitId)
           .toSet();
-      // null = the single shared group-level missing-photo issue.
-      expect(photoUnits, {null, b.units[0].id, b.units[1].id});
+      // Every photo issue now names the physical board that lacks it (no shared group-level line).
+      expect(photoUnits, {b.units[0].id, b.units[1].id});
     });
 
     test('evidence is a blocking issue, no duplicate advisory', () async {
@@ -568,15 +565,13 @@ void main() {
       expect(subtitle(), '0 required pending');
       expect(b.units[1].siteAnswers, isNotEmpty);
       // The remaining real requirement (photo) still blocks completion.
-      // One shared group photo issue + one marking issue per board.
+      // Per board: each board needs its own two photos and its own marked photo.
       expect(
-        c
-            .boardIssues(b)
-            .where((i) => i.startsWith('Capture at least two site photos')),
-        hasLength(1),
+        c.boardIssues(b).where((i) => i.contains('requires a minimum of 2 photos.')),
+        hasLength(2),
       );
       expect(
-        c.boardIssues(b).where((i) => i.contains('signage marking is missing')),
+        c.boardIssues(b).where((i) => i.contains('requires at least one marked photo.')),
         hasLength(2),
       );
     });

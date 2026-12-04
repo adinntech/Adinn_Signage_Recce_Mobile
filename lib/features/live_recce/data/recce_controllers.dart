@@ -209,6 +209,9 @@ class ShopDetailController extends ChangeNotifier {
   bool get canEdit => detail != null && detail!.editable && !detail!.project.closed;
   List<UploadItem> get pending => queue.forShop(siteId);
 
+  /// Photos stored on the server that the shop read does not list yet: still shown from the phone's own copy ("Processing").
+  List<UploadItem> get syncing => queue.syncingForShop(siteId);
+
   /// Where the marked copy of [photo] is (waiting for the photo to be stored, uploading, failed) for the Photos list.
   MarkedView markedViewOf(ShopPhoto photo) => marked?.viewOf(siteId, photo.clientId ?? photo.id) ?? MarkedView.none;
   MarkedJob? markedJobOf(ShopPhoto photo) => marked?.jobOf(siteId, photo.clientId ?? photo.id);
@@ -230,6 +233,8 @@ class ShopDetailController extends ChangeNotifier {
   void _adopt(ShopDetail d, {required bool keepLocal}) {
     detail = d;
     _fetchedAt = _clock();
+    // A photo that is listed WITH its picture link no longer needs the phone's copy.
+    queue.releaseSynced(siteId, {for (final p in d.photos) if ((p.url ?? '').isNotEmpty) ...[p.id, if (p.clientId != null) p.clientId!]});
     if (!keepLocal || !dirty) {
       boards = [for (final b in d.mediaItems) b.copy()];
       installation = Installation.fromJson(d.installation.toJson());

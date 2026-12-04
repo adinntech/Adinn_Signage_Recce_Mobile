@@ -52,6 +52,25 @@ class UploadQueue extends ChangeNotifier {
   Stream<String> get uploaded => _uploaded.stream;
 
   List<UploadItem> forShop(String siteId) => _items.where((u) => u.siteId == siteId).toList();
+
+  /// Photos the server has stored but the shop read does not list yet ("Processing"). Their phone copy is KEPT until the shop read
+  /// carries the photo, so a picture opened right after its upload still shows (the copy used to be deleted the moment the upload
+  /// ended, which showed "Photo not found" until the next shop read arrived). See [releaseSynced].
+  final List<UploadItem> _synced = [];
+  List<UploadItem> syncingForShop(String siteId) => _synced.where((u) => u.siteId == siteId).toList();
+
+  /// The shop read of [siteId] now lists the photos in [knownIds] (server ids and client ids): their phone copy is not needed any
+  /// more. Returns true when something was released.
+  bool releaseSynced(String siteId, Set<String> knownIds) {
+    final done = _synced.where((u) => u.siteId == siteId && knownIds.contains(u.id)).toList();
+    if (done.isEmpty) return false;
+    for (final u in done) {
+      deleteLocalCopy(u.path);
+      _synced.remove(u);
+    }
+    _changed();
+    return true;
+  }
   int pendingCount(String siteId) => _items.where((u) => u.siteId == siteId).length;
   int get totalPending => _items.length;
 
@@ -139,8 +158,9 @@ class UploadQueue extends ChangeNotifier {
     }
     _tokens.clear();
     _authRetried.clear();
-    final old = _items;
+    final old = [..._items, ..._synced];
     _items = [];
+    _synced.clear();
     for (final u in old) {
       deleteLocalCopy(u.path);
     }
@@ -163,7 +183,10 @@ class UploadQueue extends ChangeNotifier {
     _items = _items.where((x) => x.id != u.id).toList();
     _authRetried.remove(u.id);
     unawaited(_save());
-    if (deleteFile) deleteLocalCopy(u.path); // our own copy; the server has the photo now
+    if (deleteFile && !kIsWeb && !_synced.any((x) => x.id == u.id)) {
+      // The server has the photo now, but the shop read may not list it yet: keep our copy until it does ([releaseSynced]).
+      _synced.add(u);
+    }
     _changed();
   }
 

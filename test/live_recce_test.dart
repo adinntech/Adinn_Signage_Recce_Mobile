@@ -673,11 +673,15 @@ void main() {
       dir.deleteSync(recursive: true);
     });
 
-    test('a photo that uploads is removed and its local copy deleted', () async {
+    test('a photo that uploads leaves the queue; its local copy is deleted once the shop read lists it', () async {
       final f = photo('ok');
       queue.add(item('c-ok-00001', f));
       await pumpEventQueue();
       expect(queue.items, isEmpty);
+      // The server has the photo, the shop read may not list it yet: the copy is kept ("processing") until it does.
+      expect(f.existsSync(), isTrue);
+      expect(queue.syncingForShop('s1').map((u) => u.id), ['c-ok-00001']);
+      queue.releaseSynced('s1', {'c-ok-00001'});
       expect(f.existsSync(), isFalse);
     });
 
@@ -690,6 +694,10 @@ void main() {
       await pumpEventQueue();
       expect(api.attempts['c-401-0001'], 2); // one automatic re-send, no waiting for a timer or a tap
       expect(queue.items, isEmpty);
+      // The server has the photo, the shop read may not list it yet: the copy is kept ("processing") until it does.
+      expect(f.existsSync(), isTrue);
+      expect(queue.syncingForShop('s1').map((u) => u.id), ['c-401-0001']);
+      queue.releaseSynced('s1', {'c-401-0001'});
       expect(f.existsSync(), isFalse);
     });
 
@@ -709,6 +717,10 @@ void main() {
       await pumpEventQueue();
       expect(api.attempts['c-401-0002'], 3);
       expect(queue.items, isEmpty);
+      // The server has the photo, the shop read may not list it yet: the copy is kept ("processing") until it does.
+      expect(f.existsSync(), isTrue);
+      expect(queue.syncingForShop('s1').map((u) => u.id), ['c-401-0002']);
+      queue.releaseSynced('s1', {'c-401-0002'});
       expect(f.existsSync(), isFalse);
     });
 
@@ -768,6 +780,10 @@ void main() {
       await sub.cancel();
       expect(queue.items, isEmpty);
       expect(seen, ['s1']);
+      // The server has the photo, the shop read may not list it yet: the copy is kept ("processing") until it does.
+      expect(f.existsSync(), isTrue);
+      expect(queue.syncingForShop('s1').map((u) => u.id), ['c-409-0001']);
+      queue.releaseSynced('s1', {'c-409-0001'});
       expect(f.existsSync(), isFalse);
     });
 

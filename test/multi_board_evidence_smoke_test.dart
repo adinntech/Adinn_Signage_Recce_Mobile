@@ -156,6 +156,7 @@ void main() {
           capturedAt: DateTime(2026),
           width: 1200,
           height: 900,
+          unitIds: [i == 0 ? u1 : u2],
           annotations: [
             Annotation(
               id: 'm$i',
@@ -168,12 +169,17 @@ void main() {
         ),
       );
     }
+    // Each board also owns a second, unmarked photo of its own.
+    for (final (i, u) in [u1, u2].indexed) {
+      c.addPhoto('s_lakshmi', b.id, SitePhoto(id: 'x$i', path: 'demo://${i + 3}', label: 'Left angle', capturedAt: DateTime(2026), width: 1200, height: 900, unitIds: [u]));
+    }
     final fresh = c.shop('s_lakshmi')!.boards.firstWhere((x) => x.id == b.id);
     expect(fresh.photoRequirement.isComplete, isTrue);
-    fresh.photos.last.annotations.clear();
+    final marked2 = fresh.photos.firstWhere((p) => p.id == 'p1');
+    marked2.annotations.clear();
     expect(fresh.photoRequirement.isComplete, isFalse);
     expect(fresh.photoRequirement.missingUnitIds, [u2]);
-    fresh.photos.last.annotations.add(
+    marked2.annotations.add(
       Annotation(
         id: 'back',
         type: AnnotationType.rectangle,

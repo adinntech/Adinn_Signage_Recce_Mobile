@@ -3042,19 +3042,31 @@ class AppController extends ChangeNotifier {
       }
     } else {
       final req = b.photoRequirement;
-      // One GROUP-level photo issue (never one duplicate per board).
-      if (req.needsPhotos) add(req.photoMessage, IssueSection.photos);
-      // Missing markings stay attached to the correct physical board.
-      for (final id in req.missingUnitIds) {
-        final unit = b.activeUnits.firstWhere(
-          (u) => u.id == id,
-          orElse: () => b.activeUnits.first,
-        );
-        add(
-          '${b.unitLabel(unit)} signage marking is missing',
-          IssueSection.photos,
-          id,
-        );
+      if (b.activeUnits.length > 1) {
+        // Several boards: every board is checked on its own photos, and the issue names it.
+        for (final u in b.activeUnits) {
+          if (req.shortUnitIds.contains(u.id)) {
+            add('${b.unitTitle(u)} requires a minimum of ${PhotoRequirement.minPhotos} photos.', IssueSection.photos, u.id);
+          }
+          if (req.missingUnitIds.contains(u.id)) {
+            add('${b.unitTitle(u)} requires at least one marked photo.', IssueSection.photos, u.id);
+          }
+        }
+      } else {
+        // One GROUP-level photo issue (never one duplicate per board).
+        if (req.needsPhotos) add(req.photoMessage, IssueSection.photos);
+        // Missing markings stay attached to the correct physical board.
+        for (final id in req.missingUnitIds) {
+          final unit = b.activeUnits.firstWhere(
+            (u) => u.id == id,
+            orElse: () => b.activeUnits.first,
+          );
+          add(
+            '${b.unitLabel(unit)} signage marking is missing',
+            IssueSection.photos,
+            id,
+          );
+        }
       }
     }
     return issues;

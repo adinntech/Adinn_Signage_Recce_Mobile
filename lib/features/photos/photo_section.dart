@@ -22,7 +22,9 @@ import '../review_comments/photo_comments_screen.dart';
 import '../survey/markup_entry.dart';
 import '../survey/site_markup_controller.dart';
 import 'annotation_apply.dart';
+import '../../data/models/photo_requirement.dart';
 import 'photo_meta.dart';
+import 'rear_camera.dart';
 import 'photo_workspace_screen.dart';
 import 'site_photo_view.dart';
 import '../../core/widgets/adinn_app_bar.dart';
@@ -138,12 +140,8 @@ class _PhotoSectionState extends State<PhotoSection> {
   List<String> _angleOptions({String? current}) {
     final live =
         context.read<AppController>().liveLink(widget.shopId)?.photoAngles(widget.board.id) ?? const <String>[];
-    if (live.isEmpty) return SignageCatalog.photoLabels;
-    final used = {for (final p in widget.board.photos) p.label.trim().toLowerCase()};
-    return [
-      for (final l in live)
-        if (l == current || !used.contains(l.trim().toLowerCase())) l,
-    ];
+    // Every angle stays offered even when it already has a photo: several photos of one angle are allowed.
+    return live.isEmpty ? SignageCatalog.photoLabels : live;
   }
 
   bool get _isLive => context.read<AppController>().isLiveShop(widget.shopId);
@@ -256,12 +254,11 @@ class _PhotoSectionState extends State<PhotoSection> {
     }
     setState(() => _busy = true);
     try {
-      final picked = await ImagePicker().pickImage(
-        source: source,
-        maxWidth: 2048,
-        maxHeight: 2048,
-        imageQuality: 85,
-      );
+      // Camera: our own screen that starts on the REAR lens (the phone's camera app ignores the rear hint on many devices);
+      // it falls back to the system camera when it cannot start. Gallery: the normal picker.
+      final picked = source == ImageSource.camera
+          ? await captureSitePhoto(context)
+          : await ImagePicker().pickImage(source: source, maxWidth: 2048, maxHeight: 2048, imageQuality: 85);
       if (picked == null) return;
       // Geotag camera shots: read GPS while the photo is being saved.
       // A gallery image carries no location of its own. On a live shop it is tagged with where the person stands now (at the shop);
@@ -559,9 +556,57 @@ class _PhotoSectionState extends State<PhotoSection> {
     }
   }
 
+  /// The photos shown for the selected physical board. A group of several boards shows each board its OWN photos (tagged with its id);
+  /// a photo with no board tag (taken before tagging) is shown to every board so nothing is ever hidden.
+  List<SitePhoto> get _shownPhotos {
+    final all = widget.board.photos;
+    final u = _unit;
+    if (u == null || widget.board.activeUnits.length <= 1) return all;
+    return [
+      for (final p in all)
+        if (p.unitIds.isEmpty || p.unitIds.contains(u.id)) p,
+    ];
+  }
+
+  /// "Photos 2 / 2 minimum  |  Marked photo: yes": the selected board's own evidence status (green = done, orange = missing).
+  Widget _evidenceStatus() {
+    final u = _unit;
+    if (u == null) return const SizedBox.shrink();
+    final r = widget.board.photoRequirementOf(u);
+    final photosOk = !r.needsPhotos;
+    final markedOk = !r.needsMarkings;
+    Widget chip(String text, bool ok, Key key) => Container(
+      key: key,
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: (ok ? AdinnColors.success : AdinnColors.warning).withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(ok ? Icons.check_circle : Icons.error_outline, size: 14, color: ok ? AdinnColors.success : AdinnColors.warning),
+          const SizedBox(width: 4),
+          Text(text, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: ok ? AdinnColors.success : AdinnColors.warning)),
+        ],
+      ),
+    );
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 4,
+        children: [
+          chip(context.uf('Photos {0} / {1} minimum', [r.photoCount, PhotoRequirement.minPhotos]), photosOk, const Key('evidence_photos_chip')),
+          chip(context.ui(markedOk ? 'Marked photo: done' : 'Marked photo needed'), markedOk, const Key('evidence_marked_chip')),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final photos = widget.board.photos;
+    final photos = _shownPhotos;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -589,6 +634,7 @@ class _PhotoSectionState extends State<PhotoSection> {
           if (_busy) const LinearProgressIndicator(),
           const SizedBox(height: 4),
         ],
+        if (widget.board.activeUnits.isNotEmpty) _evidenceStatus(),
         if (photos.isEmpty)
           Padding(
             padding: EdgeInsets.symmetric(vertical: 8),

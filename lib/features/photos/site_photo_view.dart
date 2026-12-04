@@ -30,12 +30,7 @@ class SitePhotoImage extends StatelessWidget {
     }
     if (photo.path.startsWith('http')) {
       // appNetworkImage: in Chrome a plain <img> (no CORS check on the storage host).
-      return appNetworkImage(
-        photo.path,
-        fit: BoxFit.fill,
-        cacheWidth: cacheWidth,
-        errorBuilder: (_, _, _) => Container(color: AdinnColors.line, alignment: Alignment.center, child: const Icon(Icons.broken_image_outlined, color: AdinnColors.muted)),
-      );
+      return _RemoteSitePhoto(url: photo.path, cacheWidth: cacheWidth);
     }
     final mem = isMemPath(photo.path) ? getMem(photo.path) : null;
     final ImageProvider provider = mem != null ? MemoryImage(mem) : FileImage(File(photo.path));
@@ -55,6 +50,54 @@ class SitePhotoImage extends StatelessWidget {
               style: TextStyle(fontSize: 11, color: AdinnColors.muted),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A stored photo. When the picture cannot be loaded it says so ("Image unavailable") and offers Retry (an expired signed link or a
+/// picture still being processed); it never claims the file is missing.
+class _RemoteSitePhoto extends StatefulWidget {
+  const _RemoteSitePhoto({required this.url, this.cacheWidth});
+  final String url;
+  final int? cacheWidth;
+
+  @override
+  State<_RemoteSitePhoto> createState() => _RemoteSitePhotoState();
+}
+
+class _RemoteSitePhotoState extends State<_RemoteSitePhoto> {
+  var _attempt = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    return KeyedSubtree(
+      key: ValueKey('remote-photo-$_attempt'),
+      child: appNetworkImage(
+        widget.url,
+        fit: BoxFit.fill,
+        cacheWidth: widget.cacheWidth,
+        loadingBuilder: (_, child, progress) => progress == null
+            ? child
+            : Container(color: AdinnColors.line, alignment: Alignment.center, child: const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))),
+        errorBuilder: (_, _, _) => Container(
+          color: AdinnColors.line,
+          alignment: Alignment.center,
+          child: InkWell(
+            key: const Key('photo-retry'),
+            onTap: () {
+              // Drop the cached failure, then build the picture again.
+              PaintingBinding.instance.imageCache.evict(widget.url);
+              setState(() => _attempt++);
+            },
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              const Icon(Icons.broken_image_outlined, color: AdinnColors.muted),
+              const SizedBox(height: 4),
+              Text(context.ui('Image unavailable'), style: const TextStyle(fontSize: 11, color: AdinnColors.muted)),
+              Text(context.ui('Tap to retry'), style: const TextStyle(fontSize: 11, color: AdinnColors.info, fontWeight: FontWeight.w700)),
+            ]),
+          ),
         ),
       ),
     );

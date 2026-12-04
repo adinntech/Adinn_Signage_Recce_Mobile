@@ -116,7 +116,7 @@ Annotation _mark(String id, String unitId) => Annotation(
   h: 30,
 );
 
-SitePhoto _photo(String id, String path, {List<Annotation> marks = const []}) =>
+SitePhoto _photo(String id, String path, {List<Annotation> marks = const [], List<String> units = const []}) =>
     SitePhoto(
       id: id,
       path: path,
@@ -125,6 +125,7 @@ SitePhoto _photo(String id, String path, {List<Annotation> marks = const []}) =>
       width: 1000,
       height: 800,
       annotations: marks,
+      unitIds: units,
     );
 
 VoiceNote _voice() => VoiceNote(
@@ -332,9 +333,9 @@ void main() {
       expect(r.isComplete, isFalse);
       expect(r.markedCount, 1);
       expect(r.missingUnitIds, [u2]);
-      // The blocking issue names the board that still needs its own photo.
-      final issue = c.boardIssueDetails(b).where((i) => i.section == IssueSection.photos);
-      expect(issue.map((i) => i.text), ['Unit 02 signage marking is missing']);
+      // The blocking issue names the board that still needs its own marked photo.
+      final issue = c.boardIssueDetails(b).where((i) => i.section == IssueSection.photos && i.text.contains('marked photo'));
+      expect(issue.map((i) => i.text), ['${b.unitTitle(b.units[1])} requires at least one marked photo.']);
       expect(issue.single.unitId, u2);
       // Completion on the media tab and the report readiness follow.
       expect(mediaTabStatus(c, b), isNot(MediaTabStatus.completed));
@@ -343,9 +344,12 @@ void main() {
     test('each board marked on its own photo is complete', () async {
       final c = await _vendor();
       final b = c.addMediaGroups(_shop, [_p('NLB_SINGLE_FRAME', 2)]).single;
+      final u1 = b.units[0].id, u2 = b.units[1].id;
       b.photos.addAll([
-        _photo('1', 'demo://1', marks: [_mark('m1', b.units[0].id)]),
-        _photo('2', 'demo://2', marks: [_mark('m2', b.units[1].id)]),
+        _photo('1', 'demo://1', marks: [_mark('m1', u1)], units: [u1]),
+        _photo('2', 'demo://2', marks: [_mark('m2', u2)], units: [u2]),
+        _photo('3', 'demo://3', units: [u1]),
+        _photo('4', 'demo://4', units: [u2]),
       ]);
       final r = b.photoRequirement;
       expect(r.isComplete, isTrue);
@@ -364,8 +368,10 @@ void main() {
         _photo('2', 'demo://2', marks: [_mark('c', ids[0])]),
         _photo('3', 'demo://3', marks: [_mark('d', ids[2])]),
       ]);
-      expect(b.photoRequirement.isComplete, isTrue);
-      expect(b.photoRequirement.markedCount, 3);
+      expect(b.photoRequirement.markedCount, 3, reason: 'every board can be given a marked photo of its own');
+      expect(b.photoRequirement.missingUnitIds, isEmpty);
+      // Each board also needs two photos of its own: here each owns one marked photo, so all three are short.
+      expect(b.photoRequirement.isComplete, isFalse);
       // Only two photos for three boards: one board is always left over.
       b.photos.removeLast();
       expect(b.photoRequirement.isComplete, isFalse);

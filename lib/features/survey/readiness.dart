@@ -71,9 +71,19 @@ ReadinessResult unitReadiness(Shop shop, Board b, SignageUnit u) {
   }
   if (!b.unitHasSize(u)) missing.add('Width / height not entered');
   final evidence = b.photoRequirement;
-  if (evidence.needsPhotos) missing.add(evidence.photoMessage);
-  if (evidence.missingUnitIds.contains(u.id)) {
-    missing.add('${b.unitLabel(u)} signage marking is missing');
+  // Several boards: each board is checked on its OWN photos ("GSB Single Side 02 requires ..."); one board keeps the group wording.
+  if (b.activeUnits.length > 1) {
+    if (evidence.shortUnitIds.contains(u.id)) {
+      missing.add('${b.unitTitle(u)} requires a minimum of ${PhotoRequirement.minPhotos} photos.');
+    }
+    if (evidence.missingUnitIds.contains(u.id)) {
+      missing.add('${b.unitTitle(u)} requires at least one marked photo.');
+    }
+  } else {
+    if (evidence.needsPhotos) missing.add(evidence.photoMessage);
+    if (evidence.missingUnitIds.contains(u.id)) {
+      missing.add('${b.unitLabel(u)} signage marking is missing');
+    }
   }
   // This physical board's own Site Questions (own installation + answers).
   final q = media == null || b.installationOf(u) == null

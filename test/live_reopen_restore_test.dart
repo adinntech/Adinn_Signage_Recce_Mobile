@@ -52,7 +52,7 @@ class _FakeApi extends RecceApi {
   }
 
   late List<Map<String, dynamic>> items;
-  List<Map<String, dynamic>> photos = [_photo('a', 'FRONT_VIEW'), _photo('b', 'LEFT_ANGLE')];
+  List<Map<String, dynamic>> photos = [_photo('a', 'FRONT_VIEW'), _photo('b', 'LEFT_ANGLE'), _photo('c', 'RIGHT_SIDE'), _photo('d', 'BACK_VIEW')];
 
   /// An old backend ignores `details`.
   final bool keepDetails;
@@ -163,6 +163,11 @@ Future<String?> _fillAndSave(_Rig r) async {
   r.app.touchUnit(_site, b, u2);
   r.app.setAnnotations(_site, 'b1', 'a', [_rect('r1', b.units[0].id, 3000, 2000)]);
   r.app.setAnnotations(_site, 'b1', 'b', [_rect('r2', b.units[1].id, 1200, 900)]);
+  // Every board owns its own two photos (the marked one is one of them): a, c belong to board 01, b, d to board 02.
+  for (final e in {'a': 0, 'c': 0, 'b': 1, 'd': 1}.entries) {
+    b.photos.firstWhere((p) => p.id == e.key).unitIds = [b.units[e.value].id];
+  }
+  r.app.touchBoard(_site, b);
   return r.bridge.saveDraft();
 }
 
@@ -283,7 +288,7 @@ void main() {
       final r2 = await _open(api);
       expect(r2.board.units.length, 2);
       expect(r2.board.photos.every((p) => p.annotations.isEmpty), isTrue);
-      expect(r2.app.boardIssues(r2.board).any((i) => i.contains('signage marking is missing')), isTrue);
+      expect(r2.app.boardIssues(r2.board).any((i) => i.contains('requires at least one marked photo')), isTrue);
       r2.close();
     });
 
@@ -294,7 +299,7 @@ void main() {
       ];
       final r = await _open(api);
       expect(r.board.units.length, 2);
-      expect(r.board.photos.length, 2);
+      expect(r.board.photos.length, 4);
       r.close();
       api.items = [
         {..._board(), 'details': {'v': 'x', 'data': 'garbage'}},

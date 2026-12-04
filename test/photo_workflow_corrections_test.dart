@@ -22,16 +22,21 @@ Board _group({int qty = 2}) => Board(
   quantity: qty,
 );
 
-SitePhoto _photo(String id, String path, {List<Annotation> marks = const []}) =>
-    SitePhoto(
-      id: id,
-      path: path,
-      label: 'Front view',
-      capturedAt: DateTime(2026),
-      width: 1000,
-      height: 800,
-      annotations: marks,
-    );
+SitePhoto _photo(
+  String id,
+  String path, {
+  List<Annotation> marks = const [],
+  List<String> units = const [],
+}) => SitePhoto(
+  id: id,
+  path: path,
+  label: 'Front view',
+  capturedAt: DateTime(2026),
+  width: 1000,
+  height: 800,
+  annotations: marks,
+  unitIds: units,
+);
 
 Annotation _mark(String id, String? unitId) => Annotation(
   id: id,
@@ -80,21 +85,26 @@ void main() {
       final b = _group();
       final u1 = b.units[0].id, u2 = b.units[1].id;
       b.photos.addAll([
-        _photo('1', 'demo://1', marks: [_mark('m1', u1)]),
-        _photo('2', 'demo://2', marks: [_mark('m2', u2)]),
+        _photo('1', 'demo://1', marks: [_mark('m1', u1)], units: [u1]),
+        _photo('2', 'demo://2', marks: [_mark('m2', u2)], units: [u2]),
+        _photo('3', 'demo://3', units: [u1]),
+        _photo('4', 'demo://4', units: [u2]),
       ]);
       final r = b.photoRequirement;
       expect(r.isComplete, isTrue);
       expect(r.markedCount, 2);
       expect(r.missingUnitIds, isEmpty);
+      expect(r.shortUnitIds, isEmpty);
     });
 
     test('one board marked per photo = complete', () {
       final b = _group();
       final u1 = b.units[0].id, u2 = b.units[1].id;
       b.photos.addAll([
-        _photo('1', 'demo://1', marks: [_mark('m1', u1)]),
-        _photo('2', 'demo://2', marks: [_mark('m2', u2)]),
+        _photo('1', 'demo://1', marks: [_mark('m1', u1)], units: [u1]),
+        _photo('2', 'demo://2', marks: [_mark('m2', u2)], units: [u2]),
+        _photo('3', 'demo://3', units: [u1]),
+        _photo('4', 'demo://4', units: [u2]),
       ]);
       expect(b.photoRequirement.isComplete, isTrue);
     });
@@ -145,22 +155,28 @@ void main() {
       final b = _group();
       final u1 = b.units[0].id, u2 = b.units[1].id;
       b.photos.addAll([
-        _photo('1', 'demo://1', marks: [_mark('m1', u1)]),
-        _photo('2', 'demo://2', marks: [_mark('m2', u2)]),
+        _photo('1', 'demo://1', marks: [_mark('m1', u1)], units: [u1]),
+        _photo('2', 'demo://2', marks: [_mark('m2', u2)], units: [u2]),
+        _photo('3', 'demo://3', units: [u1]),
+        _photo('4', 'demo://4', units: [u2]),
       ]);
       expect(b.photoRequirement.isComplete, isTrue);
       b.units.add(SignageUnit(id: 'u3'));
       b.quantity = 3;
       final r = b.photoRequirement;
-      expect(r.photoCount, 2);
+      expect(r.photoCount, 4);
       expect(r.missingUnitIds, [b.units[2].id]);
+      expect(r.shortUnitIds, [b.units[2].id], reason: 'the new board owns no photo yet');
     });
 
     test('independent media groups never share evidence', () {
       final a = _group();
+      final a1 = a.units[0].id, a2 = a.units[1].id;
       a.photos.addAll([
-        _photo('1', 'demo://1', marks: [_mark('m1', a.units[0].id)]),
-        _photo('2', 'demo://2', marks: [_mark('m2', a.units[1].id)]),
+        _photo('1', 'demo://1', marks: [_mark('m1', a1)], units: [a1]),
+        _photo('2', 'demo://2', marks: [_mark('m2', a2)], units: [a2]),
+        _photo('3', 'demo://3', units: [a1]),
+        _photo('4', 'demo://4', units: [a2]),
       ]);
       final other = Board(
         id: 'other',
@@ -169,6 +185,52 @@ void main() {
       );
       expect(a.photoRequirement.isComplete, isTrue);
       expect(other.photoRequirement.isComplete, isFalse);
+    });
+
+    test('each board is checked on its OWN photos, never on the total', () {
+      final b = _group();
+      final u1 = b.units[0], u2 = b.units[1];
+      b.photos.addAll([
+        // Board 01: two photos, one marked. Board 02: one photo, marked.
+        _photo('1', 'demo://1', marks: [_mark('m1', u1.id)], units: [u1.id]),
+        _photo('2', 'demo://2', units: [u1.id]),
+        _photo('3', 'demo://3', marks: [_mark('m3', u2.id)], units: [u2.id]),
+      ]);
+      expect(b.photosOfUnit(u1), hasLength(2));
+      expect(b.photosOfUnit(u2), hasLength(1));
+      expect(b.photoRequirement.shortUnitIds, [u2.id]);
+      expect(b.photoRequirement.missingUnitIds, isEmpty);
+      expect(b.unitProblems, ['GSB group 02 requires a minimum of 2 photos.']);
+    });
+
+    test('several photos of ONE angle all count for their board; the marked one is among the two', () {
+      final b = _group();
+      final u1 = b.units[0], u2 = b.units[1];
+      b.photos.addAll([
+        _photo('1', 'demo://1', marks: [_mark('m1', u1.id)], units: [u1.id]),
+        _photo('2', 'demo://2', units: [u1.id]),
+        _photo('3', 'demo://3', units: [u1.id]), // a third "Front view" photo of board 01
+        _photo('4', 'demo://4', units: [u2.id]),
+        _photo('5', 'demo://5', units: [u2.id]),
+      ]);
+      expect(b.photosOfUnit(u1), hasLength(3));
+      expect(b.photoRequirement.shortUnitIds, isEmpty);
+      // Board 02 has two photos but none marked: only the marking is missing.
+      expect(b.photoRequirement.missingUnitIds, [u2.id]);
+      expect(b.unitProblems, ['GSB group 02 requires at least one marked photo.']);
+      expect(b.photoRequirement.isComplete, isFalse);
+    });
+
+    test('board 01 photos never show up under board 02', () {
+      final b = _group();
+      final u1 = b.units[0], u2 = b.units[1];
+      b.photos.addAll([
+        _photo('1', 'demo://1', units: [u1.id]),
+        _photo('2', 'demo://2', units: [u1.id]),
+      ]);
+      expect(b.photosOfUnit(u2), isEmpty);
+      expect(b.photoRequirementOf(u2).photoCount, 0);
+      expect(b.photoRequirementOf(u1).photoCount, 2);
     });
 
     test('non-signage annotations never cover a board', () {

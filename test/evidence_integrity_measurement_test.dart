@@ -126,6 +126,7 @@ void main() {
           capturedAt: DateTime(2026),
           width: 10,
           height: 10,
+          unitIds: [group.units[0].id, group.units[1].id],
           annotations: [
             Annotation(
               id: 'm1',
@@ -143,6 +144,7 @@ void main() {
           capturedAt: DateTime(2026),
           width: 10,
           height: 10,
+          unitIds: [group.units[0].id, group.units[1].id],
           annotations: [
             Annotation(
               id: 'm2',

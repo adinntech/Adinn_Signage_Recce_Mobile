@@ -14,6 +14,7 @@ import '../../../core/widgets/common_widgets.dart' show showSnack;
 import '../../../data/models/models.dart' show GeoFix;
 import '../../../data/services/location_service.dart';
 import '../../location/gps_widgets.dart' show locationServiceOf;
+import '../../photos/rear_camera.dart';
 import '../data/recce_models.dart';
 
 /// A photo taken with the camera together with the GPS fix read just before the shutter.
@@ -129,7 +130,7 @@ Future<DateTime> _shotTime(XFile shot) async {
 /// reason is shown and the person can try again (`retry: true`), open the app settings, or cancel.
 Future<({XFile? shot, bool retry})> _takeShot(BuildContext context) async {
   try {
-    final shot = await ImagePicker().pickImage(source: ImageSource.camera, maxWidth: 2400, imageQuality: 85);
+    final shot = await captureSitePhoto(context, maxWidth: 2400);
     return (shot: shot, retry: false);
   } catch (e) {
     if (!context.mounted) return (shot: null, retry: false);

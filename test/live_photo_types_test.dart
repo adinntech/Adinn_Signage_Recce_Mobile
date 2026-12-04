@@ -289,12 +289,12 @@ void main() {
       r.close();
     });
 
-    test('an angle already taken is not used twice: the same label goes to the next free place', () async {
+    test('several photos of one angle are allowed: a repeated label goes to the SAME angle, never to another one', () async {
       final api = _FakeApi([_board('b1')])..photos = [_photo('p-back', 'BACK_VIEW')];
       final r = await _open(api);
       r.app.addPhoto(_site, 'b1', _taken('c-again', 'Back view'));
       expect(await r.bridge.saveDraft(), isNull);
-      expect(r.queue.items.single.category, 'SHOP_FRONT', reason: 'Back view is taken; the place order decides for a repeated label');
+      expect(r.queue.items.single.category, 'BACK_VIEW', reason: 'a second Back view photo is stored as Back view');
       r.close();
     });
   });
