@@ -540,7 +540,20 @@ class SignageCatalog {
       icon: Icons.add_circle_outline,
       depthFt: 0,
       illuminated: false,
-      installations: [otherInstallation],
+      // Custom media: every active installation of the catalog (the server accepts any active code for a board without a
+      // media code). Hanging Mount has no code yet and is not offered. Support Pipe stays retired.
+      installations: [
+        shopFascia,
+        wallMount,
+        flangeBracket,
+        doublePole,
+        singlePole,
+        rooftop,
+        glassPasting,
+        directWall,
+        freeStanding,
+        otherInstallation,
+      ],
       color: Color(0xFF607D8B),
     ),
     MediaType(
@@ -653,19 +666,15 @@ class SignageCatalog {
     MediaOption(key: mdf, label: 'MDF', mediaCode: mdf),
   ];
 
-  /// NLB Single Side and NLB Double Side are two fabrication subtypes of ONE
-  /// NLB media: a shop holds NLB as one subtype only. (GSB single / double
-  /// stay independent.)
+  /// NLB Single Side and NLB Double Side are independent subtypes (like GSB
+  /// Single / Double): a shop may hold both; only the exact subtype is unique.
   static bool isNlbOption(MediaOption o) => o.mediaCode == nlb;
 
-  /// Error when [plans] would put NLB twice in one request, or add NLB to a
-  /// shop that already has NLB boards ([existing], any subtype). Null = fine.
+  /// Error when [plans] add an NLB subtype the shop already has. Null = fine.
   static String? nlbConflict(
     Iterable<Board> existing,
     List<MediaGroupPlan> plans,
   ) {
-    final wanted = plans.where((p) => isNlbOption(p.option)).length;
-    if (wanted > 1) return nlbOnlyOneSubtypeMessage;
     // Only the SAME subtype cannot be added twice (its quantity is edited on
     // the board); the other subtype may join an existing NLB.
     for (final p in plans) {
@@ -691,9 +700,6 @@ class SignageCatalog {
   static String? validateGroupPlans(int totalBoards, List<MediaGroupPlan> p) {
     if (totalBoards < 1) return 'At least one board is required.';
     if (p.isEmpty) return 'Select at least one media type.';
-    if (p.where((e) => isNlbOption(e.option)).length > 1) {
-      return nlbOnlyOneSubtypeMessage;
-    }
     if (p.length > totalBoards) {
       return 'Media types cannot exceed the number of boards.';
     }
@@ -951,8 +957,13 @@ class SignageCatalog {
         if (i.code != otherInstallation &&
             newInstallationCodes(b).contains(i.code))
         InstallationChoice(
-          name: i.name,
-          description: i.description,
+          // Same wording as the GSB / NLB Double Side cards for the projecting bracket.
+          name: b.mediaCode == otherMedia && i.code == flangeBracket
+              ? 'Projecting Mount'
+              : i.name,
+          description: b.mediaCode == otherMedia && i.code == flangeBracket
+              ? 'Projects outwards from a wall.'
+              : i.description,
           art: InstallationArt.generic,
           code: i.code,
           icon: i.icon,
@@ -1865,6 +1876,20 @@ class SignageCatalog {
   // ---------------------------------------------------------------------------
 
   /// "GSB Single", "GSB Double", "NLB Single", "NLB Box", "Acrylic", ...
+  /// The vendor-typed name of an Other media group (null for standard media or a voice-only description).
+  static String? customMediaName(Board b) {
+    if (b.mediaCode != otherMedia) return null;
+    final t = (b.customMedia?.text ?? '').trim();
+    // 'Voice note' is the server-side placeholder of a voice-only description, not a name.
+    return t.isEmpty || t == 'Voice note' ? null : t;
+  }
+
+  /// "LED Display (Other)" for a named Other media group, else [mediaNameLabel]. [otherSuffix] is the localized "Other".
+  static String mediaDisplayLabel(Board b, {String otherSuffix = 'Other'}) {
+    final n = customMediaName(b);
+    return n == null ? mediaNameLabel(b) : '$n ($otherSuffix)';
+  }
+
   static String mediaNameLabel(Board b) {
     final m = media(b.mediaCode);
     if (m == null) return 'Board';
@@ -1897,7 +1922,8 @@ class SignageCatalog {
       'NLB',
       for (final m in allMediaTypes) m.shortName,
     };
-    final m = RegExp(r'^(.+) (\d{2})$').firstMatch(n);
+    // "GSB 01" (local) and "GSB-01" (a live board's number, media type + sequence).
+    final m = RegExp(r'^(.+)[ -](\d{2})$').firstMatch(n);
     return m != null && labels.contains(m.group(1));
   }
 

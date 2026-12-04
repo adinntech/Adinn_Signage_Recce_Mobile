@@ -821,8 +821,6 @@ class ShopDetailController extends ChangeNotifier {
       if (!dirty) return null;
     }
     if (_disposed) return null;
-    // The server needs at least one board when boards are sent, so a save with none would keep the old ones: say so instead.
-    if (boards.isEmpty) return noBoardsSaveMessage;
     final tooTall = installation.heightProblem;
     if (tooTall != null) return tooTall;
     _pruneAnswers();

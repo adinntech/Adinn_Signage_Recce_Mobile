@@ -389,6 +389,16 @@ class GeoFix {
   }
 }
 
+/// A reviewer's open rework request on ONE photo (by its stable server photo id). Read-only, comes from the server on every
+/// refresh and is never saved with the local draft, so the flag cannot go stale or be painted into the picture.
+class PhotoReworkFlag {
+  const PhotoReworkFlag({this.comment = '', this.reviewerRole, this.at});
+
+  final String comment;
+  final String? reviewerRole;
+  final DateTime? at;
+}
+
 class SitePhoto {
   SitePhoto({
     required this.id,
@@ -402,6 +412,7 @@ class SitePhoto {
     List<String>? unitIds,
     SiteMarkup? markup,
     this.gsbView,
+    this.rework,
   }) : annotations = annotations ?? [],
        unitIds = unitIds ?? [],
        markup = markup ?? SiteMarkup();
@@ -433,6 +444,9 @@ class SitePhoto {
   /// (`front`, `left`, `right`, `back`, `custom`). Null = not chosen
   /// (front). Presentation metadata; the photo file is never touched.
   String? gsbView;
+
+  /// Open reviewer rework request on this very photo (UI overlay only; not serialized).
+  PhotoReworkFlag? rework;
 
   /// Built-in sample photo (rendered in Dart) used for demos/emulators.
   bool get isDemo => path.startsWith(demoPrefix);

@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import '../../../l10n/l10n.dart';
 import '../../../state/app_controller.dart';
 import '../../live_auth/presentation/live_auth_controller.dart';
+import '../../shop/rework_ui.dart';
 import '../../shop/shop_detail_screen.dart';
 import '../data/live_draft_cache.dart';
 import '../data/live_services.dart';
@@ -18,9 +19,12 @@ import 'live_shop_bridge.dart';
 /// fed with the live data by a [LiveShopBridge]. The classic tabbed screen (Chat, the site installation answers, rework) stays one
 /// tap away.
 class LiveSaranShopScreen extends StatefulWidget {
-  const LiveSaranShopScreen({super.key, required this.siteId});
+  const LiveSaranShopScreen({super.key, required this.siteId, this.openRework = false});
 
   final String siteId;
+
+  /// Open the exact reviewer-flagged photo once the shop has loaded (from "Reviewer asked for changes" or a rework notification).
+  final bool openRework;
 
   @override
   State<LiveSaranShopScreen> createState() => _LiveSaranShopScreenState();
@@ -30,6 +34,7 @@ class _LiveSaranShopScreenState extends State<LiveSaranShopScreen> with WidgetsB
   late final ShopDetailController _ctrl;
   late final LiveShopBridge _bridge;
   late final AppController _app;
+  bool _reworkHandled = false;
 
   /// Kept while the screen is open: the root messenger outlives the screen, so a failed last save can still be shown after leaving.
   ScaffoldMessengerState? _messenger;
@@ -112,6 +117,12 @@ class _LiveSaranShopScreenState extends State<LiveSaranShopScreen> with WidgetsB
                 ? const Center(child: CircularProgressIndicator())
                 : ErrorRetry(message: _ctrl.loadError ?? 'Could not load this shop.', onRetry: () => _ctrl.load().then((_) => _bridge.hydrate())),
           );
+        }
+        if (widget.openRework && !_reworkHandled) {
+          _reworkHandled = true; // once: a rebuild never opens the target again
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) unawaited(openReworkTarget(context, shopId: widget.siteId));
+          });
         }
         final err = _bridge.syncError;
         return Stack(

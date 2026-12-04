@@ -19,6 +19,7 @@ import '../annotation/photo_tour.dart';
 import '../compare/comparison_screen.dart';
 import '../location/gps_widgets.dart';
 import '../review_comments/photo_comments_screen.dart';
+import '../shop/rework_ui.dart';
 import '../survey/markup_entry.dart';
 import '../survey/site_markup_controller.dart';
 import 'annotation_apply.dart';
@@ -38,7 +39,11 @@ class PhotoSection extends StatefulWidget {
     required this.editable,
     this.onBoardSizeApplied,
     this.unitId,
+    this.focusPhotoId,
   });
+
+  /// A reviewer-flagged photo (stable id): scrolled into view, highlighted, and its feedback shown once.
+  final String? focusPhotoId;
 
   /// The physical board currently selected in the editor. New photos, the
   /// annotation editor and the tour all belong to THIS board.
@@ -63,6 +68,45 @@ class PhotoSection extends StatefulWidget {
 
 class _PhotoSectionState extends State<PhotoSection> {
   bool _busy = false;
+
+  /// The photo being pointed at from a rework link (highlight only; nothing is resolved by it).
+  String? _focusId;
+  bool _focusShown = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _focusId = widget.focusPhotoId;
+    if (_focusId != null) WidgetsBinding.instance.addPostFrameCallback((_) => _showFocus());
+  }
+
+  /// Scrolls to the flagged photo and shows the reviewers' original feedback once. A photo that is not here shows nothing and
+  /// never falls back to another one.
+  Future<void> _showFocus({int attempt = 0}) async {
+    final id = _focusId;
+    if (id == null || _focusShown || !mounted) return;
+    final photo = widget.board.photos.where((p) => p.id == id).firstOrNull;
+    if (photo == null) return;
+    final tile = _tileKeys[photo.id]?.currentContext;
+    if (tile == null) {
+      if (attempt < 8) {
+        await WidgetsBinding.instance.endOfFrame;
+        return _showFocus(attempt: attempt + 1);
+      }
+      return;
+    }
+    _focusShown = true;
+    await Scrollable.ensureVisible(tile, alignment: 0.3, duration: const Duration(milliseconds: 300));
+    if (!mounted) return;
+    final flag = context.read<AppController>().reworkFlagsOf(widget.shopId).photo(photo.id);
+    if (flag == null) return;
+    await showReworkFeedbackSheet(
+      context,
+      flag,
+      onOpenEditor: widget.editable ? () => _openWorkspace(photo) : null,
+    );
+    if (mounted) setState(() => _focusId = null);
+  }
 
   /// Selected physical board (never silently the first one).
   SignageUnit? get _unit =>
@@ -658,7 +702,7 @@ class _PhotoSectionState extends State<PhotoSection> {
                   crossAxisCount: cols,
                   mainAxisSpacing: 10,
                   crossAxisSpacing: 10,
-                  childAspectRatio: 0.78,
+                  childAspectRatio: photos.any((p) => p.rework != null) ? 0.66 : 0.78,
                 ),
                 itemBuilder: (_, i) {
                   final p = photos[i];
@@ -677,8 +721,64 @@ class _PhotoSectionState extends State<PhotoSection> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Expanded(
-                            child: Center(
-                              child: AnnotatedPhotoView(p, cacheWidth: 500),
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                Center(
+                                  child: AnnotatedPhotoView(p, cacheWidth: 500),
+                                ),
+                                if (p.rework != null) ...[
+                                  Positioned.fill(
+                                    child: IgnorePointer(
+                                      child: DecoratedBox(
+                                        decoration: BoxDecoration(
+                                          borderRadius: BorderRadius.circular(10),
+                                          border: Border.all(
+                                            color: AdinnColors.red,
+                                            width: _focusId == p.id ? 4 : 2,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  Positioned(
+                                    top: 4,
+                                    right: 4,
+                                    child: Container(
+                                      key: Key('photo_rework_flag_${p.id}'),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 6,
+                                        vertical: 2,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: AdinnColors.red,
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          const Icon(
+                                            Icons.flag,
+                                            size: 13,
+                                            color: Colors.white,
+                                          ),
+                                          const SizedBox(width: 3),
+                                          Text(
+                                            context.isTamil
+                                                ? 'திருத்தம் தேவை'
+                                                : 'Rework required',
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
                             ),
                           ),
                           const SizedBox(height: 4),
@@ -746,6 +846,25 @@ class _PhotoSectionState extends State<PhotoSection> {
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(fontSize: 10.5, color: p.geo == null ? AdinnColors.warning : AdinnColors.muted),
                           ),
+                          if (p.rework != null &&
+                              (p.rework!.comment.trim().isNotEmpty ||
+                                  (p.rework!.reviewerRole ?? '').isNotEmpty))
+                            Text(
+                              [
+                                if ((p.rework!.reviewerRole ?? '').isNotEmpty)
+                                  p.rework!.reviewerRole!,
+                                if (p.rework!.comment.trim().isNotEmpty)
+                                  p.rework!.comment.trim(),
+                              ].join(': '),
+                              key: Key('photo_rework_note_${p.id}'),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 10.5,
+                                color: AdinnColors.red,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
                         ],
                       ),
                     ),

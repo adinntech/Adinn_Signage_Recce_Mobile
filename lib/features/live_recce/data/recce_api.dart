@@ -18,7 +18,6 @@ import 'recce_models.dart';
 String newClientId() => 'c${DateTime.now().microsecondsSinceEpoch}${Random().nextInt(1 << 31)}';
 
 /// The text shown when a save is attempted with no board (the server keeps its earlier boards until at least one is sent).
-const noBoardsSaveMessage = 'Add at least one board before saving. Nothing was saved: the server needs a board.';
 
 /// A request the phone refuses to send because the server would reject or silently ignore it. [message] is for the screen.
 class RecceInputException implements Exception {
@@ -264,7 +263,6 @@ class RecceApi {
   /// not report a save that did not keep the boards. The installation goes as [Installation.toDraftJson]: a cleared height is
   /// an explicit `null`.
   Future<ShopDetail> saveDraft(String siteId, {List<BoardItem>? mediaItems, Installation? installation, String? notes}) => _run(() async {
-        if (mediaItems != null && mediaItems.isEmpty) throw const RecceInputException(noBoardsSaveMessage);
         final body = <String, dynamic>{
           if (mediaItems != null) 'mediaItems': [for (final b in mediaItems) b.toJson(forServer: true)],
           'installation': ?installation?.toDraftJson(),

@@ -159,6 +159,43 @@ void main() {
     });
   });
 
+  group('A media type changed on an existing board is saved', () {
+    test('GSB Single -> Foam Vinyl: server item, board number and stale sidedness follow; reopening keeps Foam Vinyl', () async {
+      final api = _FakeApi([_seed]);
+      final r = await _open(api);
+      final gsb = SignageCatalog.mediaOptions.firstWhere((o) => o.key == 'GSB_DOUBLE');
+      final b = r.app.addMediaGroups(_site, [MediaGroupPlan(gsb, 1)]).single;
+      expect(await r.bridge.saveDraft(), isNull);
+      expect(api.sent!.single['mediaCode'], 'GSB');
+      expect(api.sent!.single['sided'], 'DOUBLE');
+      final key = b.id;
+
+      // The editor's media change: new code, sidedness cleared (Foam Vinyl has none).
+      final board = r.shop.boards.single;
+      board.mediaCode = 'FOAM_VINYL';
+      board.doubleSided = null;
+      board.nlbSubtype = null;
+      r.app.autoNameBoard(_site, board);
+      r.app.touchBoard(_site, board);
+      expect(await r.bridge.saveDraft(), isNull);
+
+      final line = api.sent!.single;
+      expect(line['key'], key, reason: 'same stable group');
+      expect(line['mediaCode'], 'FOAM_VINYL');
+      expect(line['mediaType'], 'Foam Vinyl');
+      expect(line['sided'], 'SINGLE');
+      expect(api.sent!, hasLength(1), reason: 'no second group');
+      expect(r.shop.boards.single.mediaCode, 'FOAM_VINYL');
+      expect(r.shop.boards.single.name, 'Foam Vinyl-01');
+      r.close();
+
+      final again = await _open(api);
+      expect(again.shop.boards.single.mediaCode, 'FOAM_VINYL');
+      expect(again.shop.boards.single.id, key);
+      again.close();
+    });
+  });
+
   group('"+ Other" survives the server', () {
     test('a custom media group is saved without a media code and is still there after the shop is read again', () async {
       final api = _FakeApi([_seed]);
