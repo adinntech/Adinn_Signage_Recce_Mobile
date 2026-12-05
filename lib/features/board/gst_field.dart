@@ -104,7 +104,11 @@ class _GstFieldState extends State<GstField> {
       ].join('\n'),
       'INACTIVE' => ['⚠ ${context.ui('GST status')}: ${c.status}', if (c.legalName.isNotEmpty) c.legalName, ..._details(c)].join('\n'),
       'NOT_FOUND' => '⚠ ${context.ui('Not found on GST portal')}',
-      _ => context.ui('Could not be verified (format check only)'),
+      // Portal could not be asked (or does not know it): show what the number itself says (state, PAN, holder type), as the server sent it.
+      _ => [
+        if (c.stateName.isNotEmpty) '✔ ${context.ui('Valid GST number')} · ${c.stateName}' else context.ui('Could not be verified (format check only)'),
+        ..._details(c),
+      ].join('\n'),
     };
   }
 
@@ -125,6 +129,7 @@ class _GstFieldState extends State<GstField> {
         labelText: context.t.gstLabel,
         helperText: _verdict(context) ?? context.ui('Shop-level. Checked with the GST portal when online.'),
         helperMaxLines: 6,
+        errorMaxLines: 3,
         isDense: true,
         errorText: _error == null ? null : context.ui(_error!),
       ),
