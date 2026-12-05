@@ -443,7 +443,7 @@ abstract class AppLocalizations {
   /// No description provided for @capturePhotos.
   ///
   /// In en, this message translates to:
-  /// **'Capture at least two site photos'**
+  /// **'Capture at least one valid site photo.'**
   String get capturePhotos;
 
   /// No description provided for @markSignage.

@@ -59,7 +59,7 @@
   "@pendingItems": {"placeholders": {"count": {"type": "int"}}},
   "requiredPending": "{count} required pending",
   "@requiredPending": {"placeholders": {"count": {"type": "int"}}},
-  "capturePhotos": "Capture at least two site photos",
+  "capturePhotos": "Capture at least one valid site photo.",
   "markSignage": "Mark the proposed signage board in at least one photo",
   "tourOpenPhoto": "Open the photo to mark the proposed signage board.",
   "tourOpen": "Open",

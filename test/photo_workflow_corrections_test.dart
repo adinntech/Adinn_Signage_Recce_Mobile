@@ -147,7 +147,7 @@ void main() {
         _photo('2', bpath.path),
       ]);
       expect(b.photoRequirement.photoCount, 1);
-      expect(b.photoRequirement.isComplete, isFalse);
+      expect(b.photoRequirement.isComplete, isTrue, reason: 'one distinct photo + its marking');
       EvidencePolicy.checkFiles = false;
     });
 
@@ -198,9 +198,12 @@ void main() {
       ]);
       expect(b.photosOfUnit(u1), hasLength(2));
       expect(b.photosOfUnit(u2), hasLength(1));
-      expect(b.photoRequirement.shortUnitIds, [u2.id]);
+      expect(b.photoRequirement.shortUnitIds, isEmpty, reason: 'one photo of its own is enough');
       expect(b.photoRequirement.missingUnitIds, isEmpty);
-      expect(b.unitProblems, ['GSB group 02 requires a minimum of 2 photos.']);
+      // A board that owns no photo at all is still short, and Board 01's photos never count for it.
+      b.photos.removeWhere((p) => p.unitIds.contains(u2.id));
+      expect(b.photoRequirement.shortUnitIds, [u2.id]);
+      expect(b.unitProblems, contains('GSB group 02 requires at least one valid site photo.'));
     });
 
     test('several photos of ONE angle all count for their board; the marked one is among the two', () {

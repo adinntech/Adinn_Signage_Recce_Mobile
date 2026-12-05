@@ -74,7 +74,7 @@ ReadinessResult unitReadiness(Shop shop, Board b, SignageUnit u) {
   // Several boards: each board is checked on its OWN photos ("GSB Single Side 02 requires ..."); one board keeps the group wording.
   if (b.activeUnits.length > 1) {
     if (evidence.shortUnitIds.contains(u.id)) {
-      missing.add('${b.unitTitle(u)} requires a minimum of ${PhotoRequirement.minPhotos} photos.');
+      missing.add('${b.unitTitle(u)} requires at least one valid site photo.');
     }
     if (evidence.missingUnitIds.contains(u.id)) {
       missing.add('${b.unitTitle(u)} requires at least one marked photo.');

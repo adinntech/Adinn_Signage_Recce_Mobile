@@ -21,7 +21,7 @@ class PhotoRequirement {
     this.shortUnitIds = const [],
   });
 
-  static const minPhotos = 2;
+  static const minPhotos = 1;
 
   final int photoCount;
   final int markedCount;
@@ -43,13 +43,13 @@ class PhotoRequirement {
   List<String> get messages => [
     if (needsPhotos)
       (photoCount == 0
-          ? 'Capture at least two site photos'
+          ? 'Capture at least one valid site photo.'
           : '1 more valid site photo required'),
     if (needsMarkings) 'Signage marking is missing',
   ];
 
   String get photoMessage => photoCount == 0
-      ? 'Capture at least two site photos'
+      ? 'Capture at least one valid site photo.'
       : '1 more valid site photo required';
 }
 
@@ -146,7 +146,7 @@ extension BoardPhotoRequirement on Board {
     final out = <String>[];
     for (final u in activeUnits) {
       if (r.shortUnitIds.contains(u.id)) {
-        out.add('${unitTitle(u)} requires a minimum of ${PhotoRequirement.minPhotos} photos.');
+        out.add('${unitTitle(u)} requires at least one valid site photo.');
       }
       if (r.missingUnitIds.contains(u.id)) {
         out.add('${unitTitle(u)} requires at least one marked photo.');

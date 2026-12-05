@@ -137,7 +137,7 @@ void main() {
       );
       // Per-board rule: every board is checked on its OWN photos, and each line names the board.
       expect(
-        c.boardIssues(b).where((i) => i.contains('requires a minimum of 2 photos.')),
+        c.boardIssues(b).where((i) => i.contains('requires at least one valid site photo.')),
         hasLength(2),
       );
       expect(
@@ -567,7 +567,7 @@ void main() {
       // The remaining real requirement (photo) still blocks completion.
       // Per board: each board needs its own two photos and its own marked photo.
       expect(
-        c.boardIssues(b).where((i) => i.contains('requires a minimum of 2 photos.')),
+        c.boardIssues(b).where((i) => i.contains('requires at least one valid site photo.')),
         hasLength(2),
       );
       expect(

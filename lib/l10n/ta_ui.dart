@@ -73,8 +73,8 @@ class TaUi {
     'Select a media type': 'மீடியா வகையைத் தேர்ந்தெடுக்கவும்',
     'Select an installation type': 'பொருத்தும் வகையைத் தேர்ந்தெடுக்கவும்',
     'Enter board width and height': 'பலகையின் அகலம், உயரத்தை உள்ளிடவும்',
-    'Capture at least two site photos':
-        'குறைந்தது இரண்டு தளப் புகைப்படங்களை எடுக்கவும்',
+    'Capture at least one valid site photo.':
+        'குறைந்தது ஒரு செல்லுபடியாகும் தளப் புகைப்படத்தை எடுக்கவும்.',
     'Mark the proposed signage board in at least one photo':
         'குறைந்தது ஒரு புகைப்படத்தில் பலகை பொருத்தும் இடத்தைக் குறிக்கவும்',
     'Add at least one board': 'குறைந்தது ஒரு பலகையைச் சேர்க்கவும்',
@@ -377,7 +377,7 @@ class TaUi {
   static final _answerQs = RegExp(r'^Answer (\d+) site questions?(.*)$');
   static final _detail = RegExp(r'^Complete (\d+) installation details?(.*)$');
   static final _photosFor = RegExp(
-    r'^(Capture at least two site photos|Mark the proposed signage board in at least one photo)( for .+)$',
+    r'^(Capture at least one valid site photo\.|Mark the proposed signage board in at least one photo)( for .+)$',
   );
 
   /// Tamil for [en] when known (also the generated pending messages).

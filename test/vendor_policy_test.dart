@@ -59,14 +59,14 @@ Annotation _rect(String id, String? itemId, {double w = 40, double h = 20}) =>
     );
 
 void main() {
-  group('Photo requirement: two photos + one board-linked signage marking', () {
+  group('Photo requirement: one photo + one board-linked signage marking', () {
     Board board({int qty = 1}) =>
         Board(id: 'b', name: 'b', mediaCode: SignageCatalog.gsb, quantity: qty);
 
     PhotoRequirement req(Board b, [int unit = 0]) =>
         b.photoRequirementOf(b.units[unit]);
 
-    test('zero / one / two photos matrix', () {
+    test('zero / one / two photos matrix (one marked photo is enough)', () {
       final b = board();
       final u = b.units.first.id;
       expect(req(b).isComplete, isFalse);
@@ -76,8 +76,8 @@ void main() {
       expect(req(b).isComplete, isFalse, reason: 'one unmarked');
 
       b.photos.first.annotations.add(_rect('m', u));
-      expect(req(b).isComplete, isFalse, reason: 'one photo, one marking');
-      expect(req(b).needsPhotos, isTrue);
+      expect(req(b).isComplete, isTrue, reason: 'one photo, one marking is enough');
+      expect(req(b).needsPhotos, isFalse);
       expect(req(b).needsMarking, isFalse);
 
       b.photos.first.annotations.clear();
@@ -164,7 +164,7 @@ void main() {
           1,
           reason: 'the marked duplicate is the one kept',
         );
-        expect(r.isComplete, isFalse);
+        expect(r.isComplete, isTrue, reason: 'one distinct photo with its marking');
       },
     );
 
@@ -175,9 +175,12 @@ void main() {
         ..add(_ph('p1', 'a.jpg', marks: [_rect('m', u)]))
         ..add(_ph('p2', 'b.jpg'));
       expect(req(b).isComplete, isTrue);
-      b.photos.last.path = ''; // missing file never counts
-      expect(req(b).isComplete, isFalse);
+      b.photos.last.path = ''; // a missing extra file never counts, and is no longer needed
+      expect(req(b).isComplete, isTrue);
       b.photos.last.path = 'b.jpg';
+      b.photos.first.path = ''; // the marked original is missing: incomplete
+      expect(req(b).isComplete, isFalse);
+      b.photos.first.path = 'a.jpg';
       b.photos.first.annotations.clear();
       expect(req(b).isComplete, isFalse);
       expect(req(b).needsMarking, isTrue);
@@ -236,9 +239,9 @@ void main() {
               ..height = 3
               ..installationCode = 'wall_mount';
         completeAnswers(b);
-        expect(c.boardIssues(b), contains('Capture at least two site photos'));
+        expect(c.boardIssues(b), contains('Capture at least one valid site photo.'));
         b.photos.add(validEvidence(b).first);
-        expect(c.boardIssues(b), contains('1 more valid site photo required'));
+        expect(c.boardIssues(b), isNot(contains('1 more valid site photo required')));
         b.photos
           ..clear()
           ..addAll(validEvidence(b));

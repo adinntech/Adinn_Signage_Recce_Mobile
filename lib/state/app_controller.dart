@@ -3058,7 +3058,7 @@ class AppController extends ChangeNotifier {
     }
     if (b.activeUnits.isEmpty) {
       if (b.photos.isEmpty) {
-        add('Capture at least two site photos', IssueSection.photos);
+        add('Capture at least one valid site photo.', IssueSection.photos);
       }
     } else {
       final req = b.photoRequirement;
@@ -3066,7 +3066,7 @@ class AppController extends ChangeNotifier {
         // Several boards: every board is checked on its own photos, and the issue names it.
         for (final u in b.activeUnits) {
           if (req.shortUnitIds.contains(u.id)) {
-            add('${b.unitTitle(u)} requires a minimum of ${PhotoRequirement.minPhotos} photos.', IssueSection.photos, u.id);
+            add('${b.unitTitle(u)} requires at least one valid site photo.', IssueSection.photos, u.id);
           }
           if (req.missingUnitIds.contains(u.id)) {
             add('${b.unitTitle(u)} requires at least one marked photo.', IssueSection.photos, u.id);

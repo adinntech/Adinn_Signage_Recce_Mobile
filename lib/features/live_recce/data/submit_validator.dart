@@ -1,7 +1,7 @@
 import 'recce_models.dart';
 
 /// How many of a board's angle photos must be taken (any of them). The others are optional.
-const minAnglesPerBoard = 2;
+const minAnglesPerBoard = 1;
 
 /// Local check before "Submit Version N". The server validates again and its error text is shown if it disagrees.
 /// Returns human-readable problems; an empty list means the shop can be submitted.
@@ -50,8 +50,7 @@ List<String> validateForSubmit({
       }
     }
     if (taken < minAnglesPerBoard) {
-      final need = minAnglesPerBoard - taken;
-      problems.add('${prefix}Take at least $minAnglesPerBoard angle photos (any of the ${places.length}). $need more needed');
+      problems.add('${prefix}Capture at least one valid site photo (any of the ${places.length} angles).');
     }
   }
   problems.addAll(missingExtraPhotos(serverMissing, photos, boardLabels: {for (final b in boards) b.key: b.label}, standardOf: standardOf));

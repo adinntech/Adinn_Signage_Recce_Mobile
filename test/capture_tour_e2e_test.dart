@@ -73,7 +73,7 @@ void main() {
             ..installationCode = 'shop_fascia';
       completeAnswers(b); // only questions: evidence is NOT injected
       expect(b.photos, isEmpty);
-      expect(c.boardIssues(b), contains('Capture at least two site photos'));
+      expect(c.boardIssues(b), contains('Capture at least one valid site photo.'));
 
       await tester.pumpWidget(
         ChangeNotifierProvider<AppController>.value(
@@ -156,10 +156,12 @@ void main() {
         c.boardIssues(b).any((i) => i.contains('signage marking is missing')),
         isFalse,
       );
-      expect(c.boardIssues(b), contains('1 more valid site photo required'));
+      // One original photo with its saved marking already completes the evidence (a second angle is optional).
+      expect(b.photoRequirementOf(b.units.first).isComplete, isTrue);
+      expect(c.boardIssues(b), isEmpty);
 
       // 5. Back to the section; second photo (gallery) with a saved marking
-      //    -> Skip is allowed.
+      //    -> optional; Skip is allowed.
       await tester.pageBack();
       await _pump(tester);
       await tester.ensureVisible(find.text('Gallery'));
@@ -173,7 +175,7 @@ void main() {
       await _pump(tester);
       expect(find.byKey(const Key('photo_tour_tile')), findsNothing);
 
-      // 6. Completion: 2 distinct photos + 1 saved marking.
+      // 6. Completion: still complete with 2 photos + 1 saved marking.
       expect(b.photoRequirementOf(b.units.first).isComplete, isTrue);
       expect(c.boardIssues(b), isEmpty);
 

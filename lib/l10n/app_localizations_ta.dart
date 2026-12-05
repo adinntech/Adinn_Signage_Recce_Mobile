@@ -186,7 +186,8 @@ class AppLocalizationsTa extends AppLocalizations {
   }
 
   @override
-  String get capturePhotos => 'குறைந்தது இரண்டு தளப் புகைப்படங்களை எடுக்கவும்';
+  String get capturePhotos =>
+      'குறைந்தது ஒரு செல்லுபடியாகும் தளப் புகைப்படத்தை எடுக்கவும்.';
 
   @override
   String get markSignage =>

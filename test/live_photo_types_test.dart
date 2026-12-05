@@ -368,16 +368,16 @@ void main() {
   group('submit check: every board needs its seven, each with GPS', () {
     final one = [BoardItem(key: 'b1', mediaType: 'GSB', seq: 1, width: 6, height: 4)];
 
-    test('nothing taken: one line saying two angles are needed', () {
+    test('nothing taken: one line saying one photo is needed', () {
       final lines = _photoLines(validateForSubmit(photos: const [], boards: one, installation: _answered()));
-      expect(lines, ['Take at least 2 angle photos (any of the 7). 2 more needed']);
+      expect(lines, ['Capture at least one valid site photo (any of the 7 angles).']);
     });
 
-    test('one angle is not enough, any two angles pass', () {
+    test('one photo of any single angle is enough (so are two)', () {
       ShopPhoto p(String k) => ShopPhoto.fromJson(_photo('p-$k', k));
       expect(
         _photoLines(validateForSubmit(photos: [p('SHOP_FRONT')], boards: one, installation: _answered())),
-        ['Take at least 2 angle photos (any of the 7). 1 more needed'],
+        isEmpty,
       );
       expect(_photoLines(validateForSubmit(photos: [p('BACK_VIEW'), p('SURROUNDINGS')], boards: one, installation: _answered())), isEmpty);
     });
@@ -387,7 +387,7 @@ void main() {
       final lines = _photoLines(validateForSubmit(photos: photos, boards: one, installation: _answered()));
       expect(lines, isEmpty);
       final onlyOld = [for (final k in ['ANNOTATED_VIEW', 'LOCATION_VIEW', 'ACCESS_PATH']) ShopPhoto.fromJson(_photo('p-$k', k))];
-      expect(_photoLines(validateForSubmit(photos: onlyOld, boards: one, installation: _answered())), ['Take at least 2 angle photos (any of the 7). 2 more needed']);
+      expect(_photoLines(validateForSubmit(photos: onlyOld, boards: one, installation: _answered())), ['Capture at least one valid site photo (any of the 7 angles).']);
     });
 
     test('a photo without GPS is named by its angle; with several boards the line names the board', () {
@@ -402,7 +402,7 @@ void main() {
       final two = [...one, BoardItem(key: 'b2', mediaType: 'GSB', seq: 2, width: 6, height: 4)];
       final named = _photoLines(validateForSubmit(photos: photos, boards: two, installation: _answered()));
       expect(named.where((l) => l.startsWith('GSB-01: ')), hasLength(2));
-      expect(named, contains('GSB-02: Take at least 2 angle photos (any of the 7). 2 more needed'));
+      expect(named, contains('GSB-02: Capture at least one valid site photo (any of the 7 angles).'));
     });
 
     test('all seven with GPS pass', () {
@@ -454,7 +454,7 @@ void main() {
       expect(d.photoCategoriesFor(b1).map((c) => c.key), _legacyKeys);
       expect(d.photoCategoriesFor(b2).map((c) => c.key), _sevenKeys);
       final lines = check(d, [b1, b2]);
-      expect(lines, ['GSB-02: Take at least 2 angle photos (any of the 7). 2 more needed']);
+      expect(lines, ['GSB-02: Capture at least one valid site photo (any of the 7 angles).']);
     });
 
     test('a shop that was never submitted (version 0, drafts only) needs the new seven', () {
@@ -496,7 +496,7 @@ void main() {
 
       final lines = _photoLines(validateForSubmit(photos: const [], boards: [b1], installation: _answered(), serverMissing: d.missing, photoCategoriesFor: d.photoCategoriesFor));
       expect(lines.where((l) => l == 'Shop Name Board photo is missing'), hasLength(1));
-      expect(lines.where((l) => l.startsWith('Take at least 2 angle photos')), hasLength(1));
+      expect(lines.where((l) => l.startsWith('Capture at least one valid site photo')), hasLength(1));
       expect(lines, hasLength(2));
     });
 

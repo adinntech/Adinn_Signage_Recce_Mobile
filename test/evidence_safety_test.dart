@@ -32,7 +32,7 @@ void main() {
       final r = b.photoRequirementOf(b.units.first);
       expect(r.isComplete, isFalse);
       expect(r.photoCount, 0);
-      expect(r.messages, contains('Capture at least two site photos'));
+      expect(r.messages, contains('Capture at least one valid site photo.'));
     });
 
     // 1x1 PNG.

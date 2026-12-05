@@ -185,7 +185,7 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get capturePhotos => 'Capture at least two site photos';
+  String get capturePhotos => 'Capture at least one valid site photo.';
 
   @override
   String get markSignage =>
