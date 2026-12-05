@@ -39,6 +39,7 @@ class UploadItem {
     required this.path,
     required this.category,
     this.mediaKey = '',
+    this.unitKey,
     this.caption = '',
     this.capturedAt,
     this.lat,
@@ -60,6 +61,9 @@ class UploadItem {
   final String path;
   final String category;
   final String mediaKey;
+
+  /// The unit of the board this photo shows (`mediaItems[].units[].key`, eg "b1_u2"). Null = the board's first unit (older queued photos).
+  final String? unitKey;
   final String caption;
   final DateTime? capturedAt;
   final double? lat;
@@ -96,6 +100,7 @@ class UploadItem {
         path: path,
         category: old.category,
         mediaKey: old.mediaKey,
+        unitKey: old.unitKey,
         capturedAt: capturedAt,
         lat: lat,
         lng: lng,
@@ -114,6 +119,7 @@ class UploadItem {
         path: path,
         category: category,
         mediaKey: mediaKey,
+        unitKey: unitKey,
         caption: caption,
         capturedAt: capturedAt,
         lat: lat,
@@ -130,6 +136,7 @@ class UploadItem {
         'clientId': id,
         'category': category,
         'mediaKey': mediaKey,
+        'unitKey': ?unitKey,
         'caption': caption,
         if (capturedAt != null) 'capturedAt': capturedAt!.toUtc().toIso8601String(),
         'lat': ?lat,
@@ -150,6 +157,7 @@ class UploadItem {
         path: j['path'] as String,
         category: j['category'] as String,
         mediaKey: (j['mediaKey'] as String?) ?? '',
+        unitKey: j['unitKey'] as String?,
         caption: (j['caption'] as String?) ?? '',
         capturedAt: j['capturedAt'] == null ? null : DateTime.tryParse(j['capturedAt'] as String),
         lat: (j['lat'] as num?)?.toDouble(),
@@ -302,9 +310,14 @@ class RecceApi {
 
   /// Saves the 2D drawing ([kind] `2d`) or the 3D preview (`3d`) picture of ONE board (`PUT /recce/shops/:siteId/boards/:mediaKey/renders/:kind`).
   /// The server keeps it inside the shop's document with that board; sending it again replaces the earlier draft picture.
-  Future<ShopDetail> saveBoardRender(String siteId, String mediaKey, String kind, Uint8List png) => _run(() async {
-        final form = FormData.fromMap({'file': MultipartFile.fromBytes(png, filename: 'board_${mediaKey}_$kind.png')});
-        return ShopDetail.fromJson(_data(await _dio.put<dynamic>('/recce/shops/$siteId/boards/${Uri.encodeComponent(mediaKey)}/renders/$kind', data: form)));
+  /// [unitKey] = the unit of the board the picture is for (one 2D and one 3D picture PER UNIT); null = the board's own picture (older behaviour).
+  Future<ShopDetail> saveBoardRender(String siteId, String mediaKey, String kind, Uint8List png, {String? unitKey}) => _run(() async {
+        final form = FormData.fromMap({'file': MultipartFile.fromBytes(png, filename: 'board_${unitKey ?? mediaKey}_$kind.png')});
+        return ShopDetail.fromJson(_data(await _dio.put<dynamic>(
+          '/recce/shops/$siteId/boards/${Uri.encodeComponent(mediaKey)}/renders/$kind',
+          data: form,
+          queryParameters: {'unitKey': ?unitKey},
+        )));
       });
 
   /// Stores the marked copy of ONE draft photo (`PUT /recce/shops/:siteId/photos/:photoId/annotation`): [edited] is the picture with the
@@ -330,6 +343,11 @@ class RecceApi {
           cancelToken: cancel,
           onSendProgress: (s, t) => onProgress?.call(t <= 0 ? 0 : s / t),
         );
+      });
+
+  /// Tells the server which unit of its board a DRAFT photo belongs to (`PATCH /recce/shops/:siteId/photos/:photoId`).
+  Future<void> setPhotoUnit(String siteId, String photoId, String unitKey) => _run(() async {
+        await _dio.patch<dynamic>('/recce/shops/$siteId/photos/${Uri.encodeComponent(photoId)}', data: {'unitKey': unitKey});
       });
 
   Future<void> deletePhoto(String siteId, String photoId, {String? reason}) => _run(() async {

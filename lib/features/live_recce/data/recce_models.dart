@@ -387,6 +387,7 @@ class ShopPhoto {
     required this.category,
     this.state = 'DRAFT',
     this.mediaKey = '',
+    this.unitKey,
     this.caption = '',
     this.capturedAt,
     this.lat,
@@ -419,6 +420,9 @@ class ShopPhoto {
   final String category;
   final String state;
   final String mediaKey;
+
+  /// The unit of the board the photo belongs to (the server's `unitKey`); null on photos taken before units were sent (read as the first unit).
+  final String? unitKey;
   final String caption;
   final DateTime? capturedAt;
   final double? lat;
@@ -468,6 +472,7 @@ class ShopPhoto {
         category: (j['category'] ?? '').toString(),
         state: (j['state'] ?? 'DRAFT').toString(),
         mediaKey: (j['mediaKey'] ?? '').toString(),
+        unitKey: _s(j['unitKey']),
         caption: (j['caption'] ?? '').toString(),
         capturedAt: _dt(j['capturedAt']),
         lat: _d(j['lat']),
@@ -516,6 +521,57 @@ const boardTypes = ['GSB', 'Acrylic', 'ACP', 'Vinyl', 'Flex', 'LED', 'Other'];
 const boardUnits = ['FT', 'IN', 'M', 'CM', 'MM'];
 const maxBoardItems = 12;
 
+/// One unit of a board line (quantity 2 = two of these), with its OWN size, installation, site answers and notes. It is sent with the
+/// board (`mediaItems[].units[]`); the unit's photos and its 2D / 3D pictures point at [key] (the phone's unit id, eg "b1_u2").
+class BoardUnitItem {
+  BoardUnitItem({
+    required this.key,
+    this.unitNo = 1,
+    this.width,
+    this.height,
+    this.unit = 'FT',
+    this.installationType,
+    List<Map<String, String>>? answers,
+    this.notes = '',
+  }) : answers = answers ?? [];
+
+  final String key;
+  final int unitNo;
+  double? width;
+  double? height;
+  String unit;
+  String? installationType;
+
+  /// Site-question answers of this unit: `{key, question, answer}` each.
+  final List<Map<String, String>> answers;
+  String notes;
+
+  Json toJson() => {
+        'key': key,
+        'unitNo': unitNo,
+        'width': ?width,
+        'height': ?height,
+        'unit': unit,
+        'installationType': ?installationType,
+        if (answers.isNotEmpty) 'answers': answers,
+        if (notes.trim().isNotEmpty) 'notes': notes.trim(),
+      };
+
+  factory BoardUnitItem.fromJson(Json j) => BoardUnitItem(
+        key: j['key'].toString(),
+        unitNo: _i(j['unitNo'], 1),
+        width: _d(j['width']),
+        height: _d(j['height']),
+        unit: boardUnits.contains(j['unit']) ? j['unit'] as String : 'FT',
+        installationType: _s(j['installationType']),
+        answers: [
+          for (final a in (j['answers'] is List ? j['answers'] as List : const []))
+            if (a is Map) {for (final e in a.entries) '${e.key}': '${e.value ?? ''}'},
+        ],
+        notes: (j['notes'] ?? '').toString(),
+      );
+}
+
 /// One physical board. Boards made with "Add boards" (from 2026-11-23) are always quantity 1, have their own permanent [key]
 /// (photos, reviews and rework point at it) and a number: [mediaType] + [seq] read "GSB-01". Older lines have no number and may
 /// stand for several identical boards ([quantity] above 1).
@@ -539,10 +595,15 @@ class BoardItem {
     this.notes = '',
     this.details,
     this.detailsUpdatedAt,
-  }) : answers = answers ?? {};
+    List<BoardUnitItem>? units,
+  })  : answers = answers ?? {},
+        units = units ?? [];
 
   String key;
   String name;
+
+  /// The units of this line (one per quantity), each with its own size, installation, answers. Empty = not sent (older lines / phones).
+  List<BoardUnitItem> units;
 
   /// Short name of the media type the board was made from ("GSB", "ACP 2D"), as the person saw it. Empty on older lines.
   String mediaType;
@@ -604,6 +665,10 @@ class BoardItem {
         notes: (j['notes'] ?? '').toString(),
         details: _detailsOf(j['details']),
         detailsUpdatedAt: j['details'] is Map ? _dt((j['details'] as Map)['updatedAt']) : null,
+        units: [
+          for (final u in (j['units'] is List ? j['units'] as List : const []))
+            if (u is Map && u['key'] != null) BoardUnitItem.fromJson(Map<String, dynamic>.from(u)),
+        ],
       );
 
   /// `{v, data}` when [j] is a map with a whole-number version and a map of data, else null (a damaged blob is ignored).
@@ -629,6 +694,7 @@ class BoardItem {
         'condition': condition,
         if (position.trim().isNotEmpty) 'position': position.trim(),
         if (notes.trim().isNotEmpty) 'notes': notes.trim(),
+        if (units.isNotEmpty) 'units': [for (final u in units) u.toJson()],
         if (details != null && (!forServer || detailsDirty)) 'details': {'v': details!['v'], 'data': details!['data']},
       };
 

@@ -60,8 +60,24 @@ class _BoardViewsScreenState extends State<BoardViewsScreen> with SingleTickerPr
         final b = _boards[i];
         final label = '${b.name} ${b.key}';
         if (mounted) setState(() => _progress = 'Saving $label (${i + 1}/${_boards.length})');
-        await api.saveBoardRender(d.siteId, b.key, '2d', await drawing2dPng(_geo[i], _info(d, b)));
-        await api.saveBoardRender(d.siteId, b.key, '3d', await view3dPng(_geo[i], brand: brand));
+        if (b.units.isEmpty) {
+          // A board without units (older line): one drawing and one 3D picture for the board, as before.
+          await api.saveBoardRender(d.siteId, b.key, '2d', await drawing2dPng(_geo[i], _info(d, b)));
+          await api.saveBoardRender(d.siteId, b.key, '3d', await view3dPng(_geo[i], brand: brand));
+          continue;
+        }
+        // One 2D drawing and one 3D picture PER UNIT (quantity 2 = two of each), each drawn from that unit's own size.
+        for (final u in b.units) {
+          if (mounted) setState(() => _progress = 'Saving $label · Unit ${u.unitNo} (${i + 1}/${_boards.length})');
+          final ub = b.copy()
+            ..units = []
+            ..width = u.width ?? b.width
+            ..height = u.height ?? b.height
+            ..unit = u.unit;
+          final geo = geometryForBoard(ub);
+          await api.saveBoardRender(d.siteId, b.key, '2d', await drawing2dPng(geo, _info(d, ub, unitNo: b.units.length > 1 ? u.unitNo : null)), unitKey: u.key);
+          await api.saveBoardRender(d.siteId, b.key, '3d', await view3dPng(geo, brand: brand), unitKey: u.key);
+        }
       }
       if (mounted) showSnack(context, '2D drawing and 3D preview of ${_boards.length} board(s) saved to this shop');
     } catch (e) {
@@ -119,12 +135,12 @@ class _BoardViewsScreenState extends State<BoardViewsScreen> with SingleTickerPr
     );
   }
 
-  DrawingInfo _info(ShopDetail d, BoardItem b) {
+  DrawingInfo _info(ShopDetail d, BoardItem b, {int? unitNo}) {
     return DrawingInfo(
       projectName: d.project.name,
       shopName: d.title,
       shopAddress: d.address,
-      boardName: '${b.name} (${b.key})',
+      boardName: '${b.name} (${b.key})${unitNo == null ? '' : ' · Unit $unitNo'}',
       drawnBy: widget.drawnBy,
       date: fmtDate(DateTime.now()),
       statusLabel: d.status,

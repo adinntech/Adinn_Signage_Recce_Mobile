@@ -556,9 +556,63 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink, LiveLinkPho
     return true;
   }
 
+  /// What decides whether the draft has to be sent again: every board field the server holds, each unit, and the phone-only detail.
+  static String _draftSig(List<BoardItem> boards) =>
+      '${boards.map((b) => '${b.key}|${b.mediaCode}|${b.installationType}|${b.width}|${b.height}|${b.unit}|${b.quantity}|${b.sided}|${b.notes}|${b.position}|${b.answers}|${b.units.map((u) => u.toJson()).join(',')}').join(';')}#${boards.map(_detailsSig).join(';')}';
+
+  /// The server's rules for a unit (see `mediaItemBody.units`): a key of letters, digits, `_` and `-`; an installation code of lower-case
+  /// letters, digits and `_`. A value that breaks a rule is left out, never sent (one bad value would refuse the whole save).
+  static final _unitKeyRule = RegExp(r'^[A-Za-z0-9_-]{1,40}$');
+  static final _installationRule = RegExp(r'^[a-z0-9_]{2,40}$');
+
+  /// Photo + unit pairs already moved on the server (see [_syncPhotos]).
+  final Set<String> _unitRetagged = {};
+
+  /// The unit of board [b] that photo [p] belongs to: the unit it was taken for or marked for, else the board's first unit. [p] null = the
+  /// board's first unit. Null when the board has no unit the server accepts.
+  String? _unitKeyOf(Board b, SitePhoto? p) {
+    final units = b.activeUnits;
+    final ok = {for (final u in units) if (_unitKeyRule.hasMatch(u.id)) u.id};
+    if (p != null) {
+      for (final id in [...p.unitIds, ...p.annotations.map((a) => a.itemId).whereType<String>(), ...p.markup.unitIds]) {
+        if (ok.contains(id)) return id;
+      }
+    }
+    return units.isNotEmpty && ok.contains(units.first.id) ? units.first.id : null;
+  }
+
+  /// The units of board [b] as the server stores them: one per quantity, with the unit's own size, installation, answers and notes.
+  /// The first unit's answers live in the board's own answers on this phone ([SignageCatalog.answersOf] reads the right place).
+  List<BoardUnitItem> _unitItems(Board b) {
+    final out = <BoardUnitItem>[];
+    final units = b.activeUnits;
+    for (var i = 0; i < units.length && out.length < 100; i++) {
+      final u = units[i];
+      if (!_unitKeyRule.hasMatch(u.id)) continue;
+      final inst = b.installationOf(u);
+      final labels = {for (final q in SignageCatalog.questionsForUnit(b, u)) q.id: q.label};
+      final answers = SignageCatalog.answersOf(b, u);
+      out.add(BoardUnitItem(
+        key: u.id,
+        unitNo: i + 1,
+        width: b.widthOf(u),
+        height: b.heightOf(u),
+        unit: _unitCode(b.unit),
+        installationType: inst != null && !SignageCatalog.isOtherInstallation(inst) && _installationRule.hasMatch(inst) ? inst : null,
+        answers: [
+          for (final e in answers.entries)
+            if (e.key.isNotEmpty && e.key.length <= 40 && e.key != otherMediaAnswerKey && '${e.value ?? ''}'.trim().isNotEmpty)
+              {'key': e.key, if (labels[e.key] != null) 'question': _cap(labels[e.key]!, 200), 'answer': _cap('${e.value}'.trim(), maxTextAnswerLength)},
+        ].take(60).toList(),
+        notes: _cap(u.notes, maxNoteLength),
+      ));
+    }
+    return out;
+  }
+
   void _copyBoards(Shop shop) {
     final catalog = ctrl.catalog;
-    final before = '${ctrl.boards.map((b) => '${b.key}|${b.mediaCode}|${b.installationType}|${b.width}|${b.height}|${b.unit}|${b.quantity}|${b.sided}|${b.notes}|${b.position}|${b.answers}').join(';')}#${ctrl.boards.map(_detailsSig).join(';')}';
+    final before = _draftSig(ctrl.boards);
     final next = <BoardItem>[];
     final problems = <String>[];
     for (final b in shop.boards) {
@@ -602,6 +656,8 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink, LiveLinkPho
       // The boxes already stop at the server's limits; text from before that rule is cut here so one long text never refuses the save.
       item.notes = _cap(b.textNote, maxNoteLength);
       item.position = _cap(b.units.isEmpty ? '' : b.units.first.placement, maxPlacementLength);
+      // One entry per unit (quantity 2 = two): each unit's OWN size, installation and answers reach the server, so a reviewer sees every unit.
+      item.units = _unitItems(b);
       // The phone-only detail of the board (per-unit answers, markings ...). Over a server limit it is not sent (the stored copy
       // stays) and the person is told which board.
       final enc = encodeBoardDetails(b);
@@ -623,7 +679,7 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink, LiveLinkPho
       problems.add(shop.boards.where((x) => x.id == big.key).firstOrNull?.name ?? big.key);
     }
     _detailsProblems = problems;
-    final after = '${next.map((b) => '${b.key}|${b.mediaCode}|${b.installationType}|${b.width}|${b.height}|${b.unit}|${b.quantity}|${b.sided}|${b.notes}|${b.position}|${b.answers}').join(';')}#${next.map(_detailsSig).join(';')}';
+    final after = _draftSig(next);
     if (before != after || next.length != ctrl.boards.length) {
       ctrl.boards
         ..clear()
@@ -660,6 +716,7 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink, LiveLinkPho
           path: p.path,
           category: slot.category,
           mediaKey: b.id,
+          unitKey: _unitKeyOf(b, p),
           caption: p.label,
           capturedAt: p.capturedAt,
           lat: p.geo?.latitude,
@@ -668,6 +725,20 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink, LiveLinkPho
           width: p.width,
           height: p.height,
         ));
+      }
+    }
+    // A draft photo the person marked for another unit than the server holds moves to that unit (an older photo has no unit = the first).
+    for (final b in shop.boards) {
+      final first = _unitKeyOf(b, null);
+      for (final ph in d.photos) {
+        if (ph.mediaKey != b.id || !ph.isDraft || ph.removedAt != null || ph.supersededBy != null || isRenderCategory(ph.category)) continue;
+        final p = b.photos.where((x) => x.id == ph.id || (ph.clientId != null && x.id == ph.clientId)).firstOrNull;
+        if (p == null) continue;
+        final want = _unitKeyOf(b, p);
+        if (want != null && want != (ph.unitKey ?? first) && !_unitRetagged.contains('${ph.id}>$want')) {
+          _unitRetagged.add('${ph.id}>$want'); // once per photo and unit: a failure is not retried in a loop
+          await ctrl.setPhotoUnit(ph, want);
+        }
       }
     }
     for (final ph in d.photos) {
@@ -686,6 +757,9 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink, LiveLinkPho
 
   /// Photos seen WITH marks in this visit: only for these may "no marks any more" remove the stored marked copy.
   final Set<String> _markedSeen = {};
+
+  /// Marked photos whose marked copy could not be drawn in the last run (the picture could not be read, e.g. an expired link).
+  final Set<String> _renderFailed = {};
 
   /// Marked copies are sent in the background and never hold a draft save: one run at a time, a change that comes meanwhile runs after.
   /// [fromEdit]: the run follows an edit of the person (a save), not just a fresh read of the shop.
@@ -749,7 +823,11 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink, LiveLinkPho
             continue;
           }
           final bytes = await renderMarked(p, labels);
-          if (bytes == null) continue; // the picture cannot be read now: the next save tries again
+          if (bytes == null) {
+            _renderFailed.add(p.id); // the picture cannot be read now: the next save tries again (a submit waits for it, see [_flushMarkedCopies])
+            continue;
+          }
+          _renderFailed.remove(p.id);
           await out.submit(siteId: siteId, photoId: p.id, signature: sig, annotations: ann, bytes: bytes, serverId: sp?.id);
         }
       }
@@ -782,9 +860,19 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink, LiveLinkPho
     final out = ctrl.marked;
     if (out == null) return 0;
     final end = DateTime.now().add(limit);
+    // Photo links of the server run out after a few minutes: an expired link cannot be drawn on, so read them fresh first.
+    await refreshPhotoLinks();
+    var refreshedOnce = false;
     while (!_disposed) {
       await syncMarkedCopies();
-      if (out.pendingCount(siteId) == 0) return 0;
+      if (out.pendingCount(siteId) == 0) {
+        if (_renderFailed.isEmpty) return 0;
+        // A marked photo that could not be drawn must not go to the reviewers as a plain photo: one more try with fresh links, then stop.
+        if (refreshedOnce) return _renderFailed.length;
+        refreshedOnce = true;
+        await ctrl.refresh();
+        continue;
+      }
       for (final j in out.forShop(siteId).where((j) => j.status == MarkedStatus.failed)) {
         out.retry(siteId, j.photoId);
       }
@@ -803,7 +891,7 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink, LiveLinkPho
     // still in the outbox would be dropped, so the reviewers (CS / OPS) would see the plain photo without the marks.
     final waiting = await _flushMarkedCopies();
     if (waiting > 0) {
-      return LiveSubmitResult(problems: ['$waiting marked photo(s) are still uploading. Keep the app open on a good connection and press Submit again in a moment.']);
+      return LiveSubmitResult(problems: ['$waiting marked photo(s) are not on the server yet (still uploading, or the picture could not be read). Keep the app open on a good connection and press Submit again in a moment.']);
     }
     if (remarks.trim().isNotEmpty) ctrl.setNotes(remarks.trim());
     final out = await ctrl.submit();

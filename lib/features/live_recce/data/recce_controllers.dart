@@ -905,6 +905,17 @@ class ShopDetailController extends ChangeNotifier {
     }
   }
 
+  /// Moves a draft photo to another unit of its board (the unit the person marked it for). Quiet: no refresh, the next read shows it.
+  /// Returns the server's error text, or null.
+  Future<String?> setPhotoUnit(ShopPhoto p, String unitKey) async {
+    try {
+      await _api.setPhotoUnit(siteId, p.id, unitKey);
+      return null;
+    } catch (e) {
+      return errorText(e);
+    }
+  }
+
   @override
   void dispose() {
     _disposed = true;

@@ -297,9 +297,11 @@ class _SubmissionScreenState extends State<SubmissionScreen> {
           const SizedBox(height: 8),
           ElevatedButton.icon(
             key: const Key('submit_button'),
-            onPressed: canSubmit ? _submit : null,
-            icon: const Icon(Icons.send),
-            label: Text(context.uf('SUBMIT v{0} FOR APPROVAL', [nextVersion])),
+            onPressed: canSubmit && !_sending ? _submit : null,
+            icon: _sending
+                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2.5))
+                : const Icon(Icons.send),
+            label: Text(_sending ? context.ui('Submitting… please wait') : context.uf('SUBMIT v{0} FOR APPROVAL', [nextVersion])),
           ),
           if (issues.isNotEmpty)
             Padding(

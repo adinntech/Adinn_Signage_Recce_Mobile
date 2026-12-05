@@ -94,6 +94,7 @@ class TaUi {
     'Select in editor': 'எடிட்டரில் தேர்ந்தெடு',
     'Board not found': 'பலகை கிடைக்கவில்லை',
     'Shop not found': 'கடை கிடைக்கவில்லை',
+    'Submitting… please wait': 'சமர்ப்பிக்கிறது… காத்திருக்கவும்',
 
     // Dashboard (predefined UI only – counts/dates are parameters).
     'Good morning': 'காலை வணக்கம்',
