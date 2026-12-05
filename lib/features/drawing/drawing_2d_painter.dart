@@ -21,6 +21,7 @@ class DrawingInfo {
     required this.drawnBy,
     required this.date,
     this.statusLabel = '',
+    this.gstNo = '',
     this.notes = const [],
     this.summaryTitle = 'SITE DETAILS SUMMARY',
     this.mediaText,
@@ -41,6 +42,9 @@ class DrawingInfo {
   final String drawnBy;
   final String date;
   final String statusLabel;
+
+  /// The shop's optional GST number as saved (empty = none; the title block then prints `-`).
+  final String gstNo;
   final List<String> notes;
 }
 
@@ -1208,7 +1212,8 @@ class Drawing2DPainter extends CustomPainter {
     if (lines.isEmpty) {
       lines.add((labels.noAnswers, _muted));
     }
-    const maxLines = 11;
+    // One row less than before: the GST line always sits right below the summary (inside the notes box).
+    const maxLines = 10;
     var y = r.top + 18;
     for (var i = 0; i < math.min(lines.length, maxLines); i++) {
       final last = i == maxLines - 1 && lines.length > maxLines;
@@ -1224,6 +1229,16 @@ class Drawing2DPainter extends CustomPainter {
       );
       y += 19;
     }
+    // Shop GST number, a plain line directly below the Site Details Summary (not a summary answer).
+    // Always shown: `GST No : -` when none was entered.
+    _text(
+      canvas,
+      labels.gst(info.gstNo),
+      Offset(r.left + 4, y + 4),
+      size: 11.5,
+      weight: FontWeight.w700,
+      maxWidth: r.width - 8,
+    );
   }
 
   // ---------------------------------------------------------------------------

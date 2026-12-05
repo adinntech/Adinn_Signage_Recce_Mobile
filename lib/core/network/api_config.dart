@@ -18,7 +18,7 @@ class ApiConfig {
     // Chrome / desktop run on the same PC as the backend, so localhost never goes stale when the Wi-Fi address changes.
     return 'http://192.168.1.49:4000/api/v1';
 
-  }
+  }/**/
 
   /// Sent with every photo so reviewers know which build captured it.
   static const String appLabel = 'Adinn Recce 1.0';

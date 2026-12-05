@@ -53,6 +53,7 @@ void main() {
         final s = c.shop('s_lakshmi')!..boards.clear();
         s.name = _taName;
         s.address = '$_taName, 7 Amma Mandapam Road';
+        c.setShopGst(s, '33AAAAA0000A1Z9'); // Tamil report also prints "GST எண் : …" below each summary
         c.setShopLocation(s, gpsAt(10.8627, 78.6897));
         final gsb =
             c.addMediaGroups('s_lakshmi', [

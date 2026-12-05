@@ -452,6 +452,42 @@ void main() {
       expectValidPdf(out.bytes);
     });
 
+    test('the GST line is always printed: the saved number, or "-" when it was not entered (below each Site Details Summary)', () async {
+      final r = await Rig.create();
+      r.login(DemoAccounts.vendorPin);
+      final shop = r.c.shop('s_sriranga')!;
+      final other = r.c.shop('s_lakshmi')!;
+
+      // Not entered: still listed, with "-" (never null / empty), in the Combined report.
+      var report = await r.service.generate(r.c, shop.id);
+      var text = latin1Text(r.files[report.path]!);
+      expect(text, contains('GST No : -'));
+      expect(text, isNot(contains('null')));
+      // Missing GST changes nothing else: the report still builds with its sheets.
+      expect(allItems(report), isNotEmpty);
+
+      // Whitespace-only is the same as empty.
+      shop.gstNumber = '   ';
+      report = await r.service.generate(r.c, shop.id);
+      expect(latin1Text(r.files[report.path]!), contains('GST No : -'));
+
+      // Entered: the exact saved value, and only this shop's number.
+      expect(r.c.setShopGst(shop, '33AFOPU0177R1ZL'), isTrue);
+      expect(r.c.setShopGst(other, '33AAAAA0000A1Z9'), isTrue);
+      report = await r.service.generate(r.c, shop.id);
+      text = latin1Text(r.files[report.path]!);
+      expect(text, contains('GST No : 33AFOPU0177R1ZL'));
+      expect(text, isNot(contains('33AAAAA0000A1Z9')), reason: 'never another shop\'s GST');
+      expect(text, isNot(contains('GST No : -')));
+
+      // Cleared again: back to "-".
+      expect(r.c.setShopGst(shop, ''), isTrue);
+      report = await r.service.generate(r.c, shop.id);
+      text = latin1Text(r.files[report.path]!);
+      expect(text, contains('GST No : -'));
+      expect(text, isNot(contains('33AFOPU0177R1ZL')));
+    });
+
     test('review section lists rejections and open comments', () async {
       final r = await Rig.create();
       r.login(DemoAccounts.vendorPin);

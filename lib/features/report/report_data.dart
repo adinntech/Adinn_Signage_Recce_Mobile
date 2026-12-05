@@ -133,6 +133,9 @@ ReportBuild buildReportData(
           'detail': 'Current status: ${live.status.label}',
         };
 
+  // One GST value for the whole report: the report's shop (snapshot when under review / approved), else the live shop.
+  final gstNo = (s.gstNumber.trim().isNotEmpty ? s.gstNumber : live.gstNumber).trim();
+
   final header = {
     'projectId': live.projectId,
     'projectCode': project?.code ?? '',
@@ -145,9 +148,10 @@ ReportBuild buildReportData(
     // "22702231-S001 (Iruvar paintings)": the project-shop code with the shop name, used on every report page.
     'shopCode': live.code.isNotEmpty ? live.code : s.code,
     'shopLabel': shopLabel(live.code.isNotEmpty ? live.code : s.code, s.name),
-    // GST number (only when entered) with its portal check, printed on the cover of every report (Combined and Separate).
-    if ((s.gstNumber.isNotEmpty ? s.gstNumber : live.gstNumber).isNotEmpty) ...{
-      'gst': s.gstNumber.isNotEmpty ? s.gstNumber : live.gstNumber,
+    // Shop GST number and its portal check: stored only when entered (data contract unchanged); the renderers
+    // print "-" for a missing 'gst' (Gst.display), on the cover and the measurement sheets of every report.
+    if (gstNo.isNotEmpty) ...{
+      'gst': gstNo,
       if ((s.gstNumber.isNotEmpty ? s.gstCheck : live.gstCheck) != null)
         'gstCheck': (s.gstNumber.isNotEmpty ? s.gstCheck : live.gstCheck)!.toJson(),
     },
@@ -412,10 +416,11 @@ ReportBuild buildReportData(
               ],
       ],
       // Optional shop-level GST number (only when entered).
-      if (s.gstNumber.isNotEmpty) 'gst': s.gstNumber,
+      if (gstNo.isNotEmpty) 'gst': gstNo,
       // Portal check result (same in Combined and Separate reports).
-      if (s.gstNumber.isNotEmpty && s.gstCheck != null)
-        'gstCheck': s.gstCheck!.toJson(),
+      if (gstNo.isNotEmpty &&
+          (s.gstNumber.isNotEmpty ? s.gstCheck : live.gstCheck) != null)
+        'gstCheck': (s.gstNumber.isNotEmpty ? s.gstCheck : live.gstCheck)!.toJson(),
       'note': b.textNote,
       'items': items,
       'pictures': pictures,

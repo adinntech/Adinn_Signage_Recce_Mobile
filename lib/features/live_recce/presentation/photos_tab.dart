@@ -6,6 +6,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/app_file_row.dart';
 import '../../../core/widgets/common_widgets.dart';
+import '../../../state/app_controller.dart';
 import '../../live_auth/presentation/live_auth_controller.dart';
 import '../data/live_services.dart';
 import '../data/marked_copy_outbox.dart' show MarkedView;
@@ -389,9 +390,18 @@ class PhotosTab extends StatelessWidget {
           if (d.photos.any((p) => p.displayUrl != null)) ...[
             const SizedBox(height: 16),
             _BoardViewsCard(
-              onOpen: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(builder: (_) => BoardViewsScreen(detail: d, boards: ctrl.boards, drawnBy: context.read<LiveAuthController>().user?.name ?? '-')),
-              ),
+              onOpen: () {
+                // The shop's GST number as saved on this phone (newer than `d` when it was typed after the shop was loaded).
+                String? gst;
+                try {
+                  gst = context.read<AppController>().shop(d.siteId)?.gstNumber;
+                } catch (_) {
+                  gst = null; // no local shop record here: the drawing uses the server's number
+                }
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(builder: (_) => BoardViewsScreen(detail: d, boards: ctrl.boards, drawnBy: context.read<LiveAuthController>().user?.name ?? '-', gstNumber: gst)),
+                );
+              },
             ),
           ],
         ],

@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
+import '../../core/utils/gst.dart';
 import '../preview_live/live_preview_render.dart'
     show kNightDisclaimer, kNightDoubleNote;
 import '../report/report_pdf.dart' show pdfSafe;
@@ -200,7 +201,7 @@ Future<Uint8List> buildGsbComparisonPdf(GsbComparisonData d) async {
       row('Project', d.projectName),
       if (d.taskTitle != null) row('Recce task', d.taskTitle),
       row('Shop / store', d.shopName),
-      if (d.gstText != null && d.gstText!.isNotEmpty) row('GST No.', d.gstText),
+      row('GST No.', Gst.display(d.gstText)),
       if (d.siteId != null) row('Site ID', d.siteId),
       row('Media item', '${d.boardName} - ${d.unitLabel}'),
       row('Board type', d.variantLabel),

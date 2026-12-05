@@ -25,7 +25,7 @@ import '../survey/site_markup_controller.dart';
 import 'annotation_apply.dart';
 import '../../data/models/photo_requirement.dart';
 import 'photo_meta.dart';
-import 'rear_camera.dart';
+import 'photo_confirm.dart';
 import 'photo_workspace_screen.dart';
 import 'site_photo_view.dart';
 import '../../core/widgets/adinn_app_bar.dart';
@@ -250,7 +250,11 @@ class _PhotoSectionState extends State<PhotoSection> {
   }
 
   Future<void> _capture(ImageSource source) async {
+    if (_busy) return; // one capture at a time (a double tap never opens two cameras)
     final c = context.read<AppController>();
+    // The target is fixed NOW: a slow camera / Retake never moves the photo to another shop or board.
+    final shopId = widget.shopId;
+    final boardId = widget.board.id;
     final fixture = PhotoSection.testCapture;
     if (fixture != null) {
       final base = await fixture(source);
@@ -271,7 +275,7 @@ class _PhotoSectionState extends State<PhotoSection> {
         geo: source == ImageSource.camera ? base.geo : null,
         unitIds: _newPhotoUnits,
       );
-      c.addPhoto(widget.shopId, widget.board.id, photo);
+      c.addPhoto(shopId, boardId, photo);
       await _startTileTour(photo);
       return;
     }
@@ -301,7 +305,7 @@ class _PhotoSectionState extends State<PhotoSection> {
       // Camera: our own screen that starts on the REAR lens (the phone's camera app ignores the rear hint on many devices);
       // it falls back to the system camera when it cannot start. Gallery: the normal picker.
       final picked = source == ImageSource.camera
-          ? await captureSitePhoto(context)
+          ? await captureConfirmedSitePhoto(context, boardName: widget.board.name)
           : await ImagePicker().pickImage(source: source, maxWidth: 2048, maxHeight: 2048, imageQuality: 85);
       if (picked == null) return;
       // Geotag camera shots: read GPS while the photo is being saved.
@@ -363,9 +367,9 @@ class _PhotoSectionState extends State<PhotoSection> {
         geo: geo,
         unitIds: _newPhotoUnits,
       );
-      c.addPhoto(widget.shopId, widget.board.id, photo);
+      c.addPhoto(shopId, boardId, photo);
       // Verify the tag against the shop's address location on the map (a warning, the photo is kept).
-      final shopAt = c.liveLink(widget.shopId)?.shopMapLocation;
+      final shopAt = c.liveLink(shopId)?.shopMapLocation;
       if (geo != null && shopAt != null && mounted) {
         final away = geo.distanceTo(shopAt);
         if (away > AppController.photoDistanceWarningM) {

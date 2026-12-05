@@ -25,7 +25,11 @@ import '../data/recce_models.dart';
 /// that board of the shop, next to the board's photos, so reviewers see them with the board.
 class BoardViewsScreen extends StatefulWidget {
   /// [boards] are the boards as they are on the Boards tab right now (saved or not); [drawnBy] goes into the drawing's title block.
-  const BoardViewsScreen({super.key, required this.detail, required this.boards, this.drawnBy = '-'});
+  const BoardViewsScreen({super.key, required this.detail, required this.boards, this.drawnBy = '-', this.gstNumber});
+
+  /// The shop's GST number as saved on this phone (it can be newer than [detail], which is read when the screen opens).
+  /// Null = use the number in [detail]. Empty = none (the drawing prints `-`).
+  final String? gstNumber;
 
   final ShopDetail detail;
   final List<BoardItem> boards;
@@ -144,6 +148,7 @@ class _BoardViewsScreenState extends State<BoardViewsScreen> with SingleTickerPr
       drawnBy: widget.drawnBy,
       date: fmtDate(DateTime.now()),
       statusLabel: d.status,
+      gstNo: widget.gstNumber ?? d.gstNumber,
       notes: [
         'Quantity ${b.quantity}',
         '${b.sided == 'DOUBLE' ? 'Double' : 'Single'} sided, ${b.condition == 'EXISTING' ? 'existing' : 'proposed'}',

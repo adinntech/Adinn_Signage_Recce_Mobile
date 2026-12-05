@@ -13,6 +13,7 @@ import '../../../core/widgets/app_file_row.dart';
 import '../../../core/widgets/common_widgets.dart' show showSnack;
 import '../../../data/models/models.dart' show GeoFix;
 import '../../../data/services/location_service.dart';
+import '../../../l10n/l10n.dart';
 import '../../location/gps_widgets.dart' show locationServiceOf;
 import '../../photos/rear_camera.dart';
 import '../data/recce_models.dart';
@@ -316,6 +317,14 @@ class _PhotoPreview extends StatefulWidget {
 class _PhotoPreviewState extends State<_PhotoPreview> {
   var _showAngles = false;
   final _also = <String>{};
+  var _decided = false;
+
+  /// Retake and OK can never both run, and a double tap never pops a second route (the screen behind).
+  void _decide(_PreviewPick? pick) {
+    if (_decided) return;
+    _decided = true;
+    Navigator.pop(context, pick);
+  }
 
   CapturedPhoto get photo => widget.photo;
   String get label => widget.label;
@@ -364,21 +373,34 @@ class _PhotoPreviewState extends State<_PhotoPreview> {
       appBar: AppBar(
         backgroundColor: Colors.black,
         foregroundColor: Colors.white,
-        title: Text(label),
-        leading: IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.pop(context)),
+        title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(context.ui('Photo Preview')),
+          Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: Colors.white70)),
+        ]),
+        leading: IconButton(icon: const Icon(Icons.close), onPressed: () => _decide(null)),
       ),
       body: Column(
         children: [
           Expanded(child: InteractiveViewer(child: Center(child: AppFileRow.image(null, photo.path, fit: BoxFit.contain)))),
-          Container(
+          // At most 60% of the screen: the picture keeps the rest even with the angle chips open.
+          ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.6),
+            child: Container(
             width: double.infinity,
             color: Colors.white,
             padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
             child: SafeArea(
               top: false,
+              // The details scroll when the angle chips are open on a small phone; Retake / OK stay in view.
               child: Column(
+                mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  Flexible(
+                    child: SingleChildScrollView(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
                   Row(children: [
                     Icon(photo.unverified ? Icons.wrong_location_outlined : Icons.location_on, color: photo.unverified ? AdinnColors.warning : AdinnColors.success),
                     const SizedBox(width: 8),
@@ -409,22 +431,30 @@ class _PhotoPreviewState extends State<_PhotoPreview> {
                     const SizedBox(height: 4),
                     _otherAnglesBox(),
                   ],
+                  const SizedBox(height: 8),
+                  Text(context.ui('Is this photo clear?'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+                  Text(context.ui('Review the captured photo before continuing.'), style: const TextStyle(color: AdinnColors.muted, fontSize: 12)),
+                        ],
+                      ),
+                    ),
+                  ),
                   const SizedBox(height: 12),
                   Row(children: [
-                    Expanded(child: OutlinedButton.icon(onPressed: () => Navigator.pop(context, const _PreviewPick(_PreviewChoice.retake)), icon: const Icon(Icons.refresh), label: const Text('Retake'))),
+                    Expanded(child: OutlinedButton.icon(key: const Key('preview-retake'), onPressed: () => _decide(const _PreviewPick(_PreviewChoice.retake)), icon: const Icon(Icons.refresh), label: Text(context.ui('Retake')))),
                     const SizedBox(width: 12),
                     Expanded(
                       child: FilledButton.icon(
                         key: const Key('preview-use'),
-                        onPressed: () => Navigator.pop(context, _PreviewPick(_PreviewChoice.use, [for (final c in widget.otherAngles) if (_also.contains(c.key)) c.key])),
+                        onPressed: () => _decide(_PreviewPick(_PreviewChoice.use, [for (final c in widget.otherAngles) if (_also.contains(c.key)) c.key])),
                         icon: const Icon(Icons.check),
-                        label: Text(_also.isEmpty ? 'Use photo' : 'Use for ${_also.length + 1} angles'),
+                        label: Text(_also.isEmpty ? context.ui('OK') : 'Use for ${_also.length + 1} angles'),
                       ),
                     ),
                   ]),
                 ],
               ),
             ),
+          ),
           ),
         ],
       ),

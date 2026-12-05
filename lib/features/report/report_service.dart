@@ -350,7 +350,6 @@ class ReportService {
     for (final g in (data['groups'] as List? ?? const [])) {
       if (g is! Map<String, dynamic>) continue;
       final rows = <List<String>>[
-        if ('${g['gst'] ?? ''}'.isNotEmpty) ['GST எண்', '${g['gst']}'],
         if (g['gstCheck'] is Map)
           ...GstCheck.fromJson(
             Map<String, dynamic>.from(g['gstCheck'] as Map),

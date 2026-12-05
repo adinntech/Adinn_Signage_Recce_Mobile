@@ -82,10 +82,10 @@ void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   group('preview: use this photo for other angles', () {
-    testWidgets('with no empty angle left there is nothing to offer: plain "Use photo", no angles', (tester) async {
+    testWidgets('with no empty angle left there is nothing to offer: plain "OK", no angles', (tester) async {
       final host = await _open(tester, const []);
       expect(find.byKey(const Key('also-toggle')), findsNothing);
-      expect(find.text('Use photo'), findsOneWidget);
+      expect(find.text('OK'), findsOneWidget);
       await tester.tap(find.byKey(const Key('preview-use')));
       await tester.pumpAndSettle();
       expect((host.result as dynamic).alsoFor, isEmpty);
@@ -120,13 +120,16 @@ void main() {
       final host = await _open(tester, _angles);
       await tester.tap(find.byKey(const Key('also-toggle')));
       await tester.pump();
+      await tester.ensureVisible(find.byKey(const Key('also-all'))); // the details scroll above Retake / OK on a small phone
       await tester.tap(find.byKey(const Key('also-all')));
       await tester.pump();
       expect(find.text('Use for 7 angles'), findsOneWidget);
       expect(find.text('Clear'), findsOneWidget);
+      await tester.ensureVisible(find.byKey(const Key('also-all'))); // the details scroll above Retake / OK on a small phone
       await tester.tap(find.byKey(const Key('also-all')));
       await tester.pump();
-      expect(find.text('Use photo'), findsOneWidget);
+      expect(find.text('OK'), findsOneWidget);
+      await tester.ensureVisible(find.byKey(const Key('also-all'))); // the details scroll above Retake / OK on a small phone
       await tester.tap(find.byKey(const Key('also-all')));
       await tester.pump();
       await tester.tap(find.byKey(const Key('preview-use')));

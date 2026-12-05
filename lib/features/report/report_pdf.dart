@@ -829,7 +829,8 @@ List<pw.Widget> _cover(
           : '${h['shopName']} (ID: ${h['shopId']})',
     ],
     ['Shop address', '${h['shopAddress']}'],
-    // GST number is printed whenever it was entered, in the Combined and in every Separate report.
+    // GST number is printed whenever it was entered, in the Combined and in every Separate report
+    // (the "GST No : …" line below each Site Details Summary always shows it, "-" when empty).
     if ('${h['gst'] ?? ''}'.isNotEmpty) ['GST No.', '${h['gst']}'],
     if (h['gstCheck'] is Map)
       ...GstCheck.fromJson(_map(h['gstCheck'])).reportRows(tamil: false),
@@ -878,6 +879,17 @@ List<pw.Widget> _overview(Map<String, dynamic> o) => [
   ],
 ];
 
+/// The shop's GST number as a plain line directly below the Site Details Summary (never inside the answers
+/// table): `GST No : <saved number>`, or `GST No : -` when none was entered. Tamil: `GST எண் : …` (label only).
+pw.Widget _gstLine(String gst) => pw.Padding(
+  padding: const pw.EdgeInsets.only(top: 5, bottom: 3),
+  child: _txt(
+    Gst.line(gst, tamil: _ta?.tamil == true),
+    pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold, color: _ink),
+    maxW: 500,
+  ),
+);
+
 // GstCheck rows come from core/utils/gst.dart (shared with the Tamil summary).
 List<pw.Widget> _group(
   Map<String, dynamic> g,
@@ -890,7 +902,7 @@ List<pw.Widget> _group(
     ['Installation (group)', '${g['installation']}'],
     ['Quantity', '${g['quantity']} - ${g['sizeMode']}'],
   ]),
-  if (_rows(g['siteAnswers']).isNotEmpty || '${g['gst'] ?? ''}'.isNotEmpty) ...[
+  if (_rows(g['siteAnswers']).isNotEmpty || g['gstCheck'] is Map) ...[
     if (images['${g['summaryKey']}'] != null)
       // Tamil mode: shaped by Flutter's text engine (title included).
       pw.Image(
@@ -901,13 +913,13 @@ List<pw.Widget> _group(
     else ...[
       _label('Site Details Summary'),
       _kv([
-        if ('${g['gst'] ?? ''}'.isNotEmpty) ['GST No.', '${g['gst']}'],
         if (g['gstCheck'] is Map)
           ...GstCheck.fromJson(_map(g['gstCheck'])).reportRows(tamil: false),
         ..._rows(g['siteAnswers']),
       ], keyFlex: 1.6),
     ],
   ],
+  _gstLine('${g['gst'] ?? ''}'),
   ..._longText('Group notes', '${g['note'] ?? ''}'),
   for (final it in (g['items'] as List? ?? const [])) ..._item(_map(it)),
   if ((g['pictures'] as List? ?? const []).isNotEmpty) ...[

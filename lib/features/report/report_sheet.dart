@@ -1,6 +1,7 @@
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
+import '../../core/utils/gst.dart';
 import 'report_pdf.dart';
 
 const _red = PdfColor.fromInt(0xFFD71920);
@@ -211,8 +212,7 @@ pw.Page reportSheetPage({
                 for (final (k, v) in [
                   ('Shop', header['shopLabel'] ?? header['shopName']),
                   ('Address', header['shopAddress']),
-                  if ('${header['gst'] ?? ''}'.isNotEmpty)
-                    ('GST No.', header['gst']),
+                  ('GST No.', Gst.display('${header['gst'] ?? ''}')),
                   ('Project', header['projectName'] ?? header['projectId']),
                   ('Task', header['taskTitle'] ?? header['taskId']),
                   ('Signage Item ID', item['unitId']),

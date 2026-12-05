@@ -118,8 +118,6 @@ class _Drawing2DScreenState extends State<Drawing2DScreen> {
     final siteRemarks = unit?.checklist['checklist_remarks']?.value;
     final notes = <String>[
       if (gps != null) 'GPS ${gps.coordinates} (±${gps.accuracyM.round()} m)',
-      if (shop.gstNumber.isNotEmpty)
-        '${context.isTamil ? 'GST எண்' : 'GST No.'} ${shop.gstNumber}',
       for (final q in questions)
         if (q.isVisible(answers) && q.isAnswered(answers))
           '${context.tq(q.label)} ${_answer(q, answers[q.id])}',
@@ -133,6 +131,7 @@ class _Drawing2DScreenState extends State<Drawing2DScreen> {
       shopName: shop.name,
       shopAddress: shop.fullAddress,
       boardName: board.name,
+      gstNo: shop.gstNumber,
       drawnBy: c.currentUser?.name ?? '—',
       date: fmtDate(DateTime.now()),
       statusLabel: context.isTamil

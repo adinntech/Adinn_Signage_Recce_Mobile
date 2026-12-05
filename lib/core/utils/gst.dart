@@ -106,6 +106,17 @@ class Gst {
     '36': 'Telangana', '37': 'Andhra Pradesh', '38': 'Ladakh', '97': 'Other Territory', '99': 'Centre Jurisdiction',
   };
 
+  /// What a drawing / report prints for the shop's optional GST number: the saved value, or `-` when it is
+  /// null, empty or only whitespace. Never prints `null`; the number itself is never translated.
+  static String display(String? value) {
+    final v = (value ?? '').trim();
+    return v.isEmpty ? '-' : v;
+  }
+
+  /// The line printed below the Site Details Summary, e.g. `GST No : 33ABCDE1234F1Z0` / `GST எண் : -`.
+  static String line(String? value, {bool tamil = false}) =>
+      '${tamil ? 'GST எண்' : 'GST No'} : ${display(value)}';
+
   /// Upper-case, all whitespace removed.
   static String normalize(String input) =>
       input.replaceAll(RegExp(r'\s+'), '').toUpperCase();
