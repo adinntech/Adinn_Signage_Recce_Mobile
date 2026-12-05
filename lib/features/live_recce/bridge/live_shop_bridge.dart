@@ -708,6 +708,9 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink, LiveLinkPho
       for (final p in b.photos) {
         if (p.isDemo || p.path.startsWith('http') || _serverPhotoIds.contains(p.id) || _queuedIds.contains(p.id)) continue;
         if (saved == null) continue; // the server does not hold this board yet: its photos wait for the next save
+        // The server only takes a photo for a board (unit) its line already holds: a unit added since waits for the next save.
+        final unitKey = _unitKeyOf(b, p);
+        if (unitKey != null && saved.units.isNotEmpty && !saved.units.any((u) => u.key == unitKey)) continue;
         final slot = _freeSlot(saved, p.label);
         if (slot == null) continue;
         _queuedIds.add(p.id);
@@ -717,7 +720,7 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink, LiveLinkPho
           path: p.path,
           category: slot.category,
           mediaKey: b.id,
-          unitKey: _unitKeyOf(b, p),
+          unitKey: unitKey,
           caption: p.label,
           capturedAt: p.capturedAt,
           lat: p.geo?.latitude,

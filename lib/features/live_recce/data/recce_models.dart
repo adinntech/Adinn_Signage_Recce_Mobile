@@ -412,12 +412,21 @@ class ShopPhoto {
     this.width,
     this.height,
     this.angleNo,
+    this.signageUnits = const {},
+    this.unlinkedSignage = false,
+    this.hasVectorMarks = false,
   });
 
   final String id;
 
   /// The server's stable "#n" of this photo within its (board, angle); null when an older server did not send it.
   final int? angleNo;
+
+  /// What the server holds as this photo's marks (`annotations`): the boards (unit keys) with a real Signage rectangle on it, whether an
+  /// unlinked Signage rectangle exists (counts only on a single-board line) and whether there are any vector marks at all. Read-only.
+  final Set<String> signageUnits;
+  final bool unlinkedSignage;
+  final bool hasVectorMarks;
   /// The id this phone gave the photo when it took it (the upload key). The screens keep using it so an open photo and its
   /// markings stay the same photo after the upload finishes and the server id replaces the local one.
   final String? clientId;
@@ -473,6 +482,9 @@ class ShopPhoto {
   factory ShopPhoto.fromJson(Json j) => ShopPhoto(
         id: j['id'].toString(),
         angleNo: j['angleNo'] is num && (j['angleNo'] as num) >= 1 ? (j['angleNo'] as num).toInt() : null,
+        signageUnits: _signageUnits(j['annotations']).$1,
+        unlinkedSignage: _signageUnits(j['annotations']).$2,
+        hasVectorMarks: j['annotations'] is List && (j['annotations'] as List).isNotEmpty,
         clientId: (j['clientId'] ?? '').toString().isEmpty ? null : j['clientId'].toString(),
         category: (j['category'] ?? '').toString(),
         state: (j['state'] ?? 'DRAFT').toString(),
@@ -502,6 +514,26 @@ class ShopPhoto {
         width: _px(j['width']),
         height: _px(j['height']),
       );
+
+  /// The boards with a Signage rectangle (real area) among the marks, and whether one has no board link.
+  static (Set<String>, bool) _signageUnits(dynamic marks) {
+    final units = <String>{};
+    var unlinked = false;
+    if (marks is List) {
+      for (final m in marks) {
+        if (m is! Map || m['type'] != 'rectangle') continue;
+        final w = m['w'], h = m['h'];
+        if (w is! num || h is! num || !w.isFinite || !h.isFinite || w <= 0 || h <= 0) continue;
+        final id = m['itemId'];
+        if (id is String && id.isNotEmpty) {
+          units.add(id);
+        } else {
+          unlinked = true;
+        }
+      }
+    }
+    return (units, unlinked);
+  }
 
   /// A usable pixel size (positive whole number), else null.
   static int? _px(dynamic v) {

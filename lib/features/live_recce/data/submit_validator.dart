@@ -53,6 +53,7 @@ List<String> validateForSubmit({
       problems.add('${prefix}Capture at least one valid site photo (any of the ${places.length} angles).');
     }
   }
+  problems.addAll(boardEvidenceProblems(boards, photos));
   problems.addAll(missingExtraPhotos(serverMissing, photos, boardLabels: {for (final b in boards) b.key: b.label}, standardOf: standardOf));
 
   if (boards.isEmpty) problems.add('Add at least one board');
@@ -78,6 +79,33 @@ List<String> validateForSubmit({
     problems.add('$pendingUploads photo${pendingUploads == 1 ? ' is' : 's are'} still uploading');
   }
   return problems;
+}
+
+/// Board-by-board evidence (the same rule as the server's `boardEvidence`): every physical board (unit) of a line needs a live original
+/// photo of its OWN and a saved Signage marking on one of them. A photo belongs to the unit it is tagged with (a photo with no unit: the
+/// line's first unit; a photo with no line: no board), so one capture never serves two boards and another board's photo or marking never
+/// counts. A marking is a Signage rectangle linked to the unit (an unlinked one only on a single-board line) or a marked copy with no vector
+/// marks (a perspective placement). Lines without units (older phones) are not checked here.
+List<String> boardEvidenceProblems(List<BoardItem> boards, List<ShopPhoto> photos) {
+  final out = <String>[];
+  for (final b in boards) {
+    if (b.units.isEmpty) continue;
+    final first = b.units.first.key;
+    for (final u in b.units) {
+      final own = [
+        for (final p in photos)
+          if (p.mediaKey == b.key && p.removedAt == null && p.supersededBy == null && !isRenderCategory(p.category) && (p.unitKey ?? first) == u.key) p,
+      ];
+      final who = b.units.length > 1 ? '${b.name.trim().isEmpty ? b.label : b.name.trim()} ${u.unitNo.toString().padLeft(2, '0')}' : (b.name.trim().isEmpty ? b.label : b.name.trim());
+      if (own.isEmpty) {
+        out.add('Capture at least one site photo for $who');
+        continue;
+      }
+      final marked = own.any((p) => p.signageUnits.contains(u.key) || (b.units.length == 1 && p.unlinkedSignage) || (!p.hasVectorMarks && p.editedUrl != null));
+      if (!marked) out.add('Complete the signage marking for $who');
+    }
+  }
+  return out;
 }
 
 /// The photos the server reports as missing that are NOT a standard tile of THAT board (those have their own lines), one line per
