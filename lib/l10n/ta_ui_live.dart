@@ -44,6 +44,8 @@ const taUiLive = <String, String>{
       'நிறைவு = இரு மதிப்பாய்வாளர்களும் சமீபத்திய பதிப்பை ஒப்புதல் அளித்தது. பழைய பதிப்பின் ஒப்புதல் கணக்கில் வராது. நிலுவை = இன்னும் நிறைவடையாத ஒதுக்கப்பட்ட கடைகள்.',
   // Photo preview (Retake / OK) after a camera capture.
   'Photo Preview': 'புகைப்பட முன்னோட்டம்',
+  'Original Photo': 'அசல் புகைப்படம்',
+  'Drawing Photo': 'வரைபடம் சேர்க்கப்பட்ட புகைப்படம்',
   'Is this photo clear?': 'இந்தப் புகைப்படம் தெளிவாக உள்ளதா?',
   'Review the captured photo before continuing.': 'தொடர்வதற்கு முன் எடுத்த புகைப்படத்தைச் சரிபார்க்கவும்.',
   'Retake': 'மீண்டும் எடுக்கவும்',

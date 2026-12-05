@@ -413,6 +413,7 @@ class SitePhoto {
     SiteMarkup? markup,
     this.gsbView,
     this.rework,
+    this.angleNo,
   }) : annotations = annotations ?? [],
        unitIds = unitIds ?? [],
        markup = markup ?? SiteMarkup();
@@ -448,6 +449,13 @@ class SitePhoto {
   /// Open reviewer rework request on this very photo (UI overlay only; not serialized).
   PhotoReworkFlag? rework;
 
+  /// The server's stable number of this photo within its angle ("Front view #2"); null until the photo has been uploaded.
+  /// Display only: the photo's identity is [id], never this number or [label].
+  int? angleNo;
+
+  /// English name for reports: "Front view #2" (the angle and its stable number), or just the angle before the first upload.
+  String get displayName => angleNo == null ? label : '$label #$angleNo';
+
   /// Built-in sample photo (rendered in Dart) used for demos/emulators.
   bool get isDemo => path.startsWith(demoPrefix);
 
@@ -467,6 +475,7 @@ class SitePhoto {
     if (unitIds.isNotEmpty) 'unitIds': unitIds,
     if (!markup.isEmpty) 'markup': markup.toJson(),
     if (gsbView != null) 'gsbView': gsbView,
+    if (angleNo != null) 'angleNo': angleNo,
   };
 
   factory SitePhoto.fromJson(Map<String, dynamic> j) => SitePhoto(
@@ -481,6 +490,7 @@ class SitePhoto {
     unitIds: _strings(j['unitIds']),
     markup: SiteMarkup.fromJson(j['markup']),
     gsbView: j['gsbView'] is String ? j['gsbView'] as String : null,
+    angleNo: (j['angleNo'] as num?)?.toInt(),
   );
 }
 

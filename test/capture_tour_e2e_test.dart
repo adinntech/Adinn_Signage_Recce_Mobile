@@ -36,6 +36,14 @@ Future<void> _pump(WidgetTester t) async {
   await t.pumpAndSettle();
 }
 
+/// The editor's step list scrolls on its own: bring the end of the open step (its Next button) fully on screen.
+Future<void> _toEnd(WidgetTester t) async {
+  final list = find.descendant(of: find.byType(Stepper), matching: find.byType(Scrollable)).first;
+  final pos = t.state<ScrollableState>(list).position;
+  pos.jumpTo(pos.maxScrollExtent);
+  await t.pump();
+}
+
 void main() {
   tearDown(() => PhotoSection.testCapture = null);
 
@@ -183,8 +191,10 @@ void main() {
       expect(SignageCatalog.unitDrawingBlocker(b, b.units.first), isNull);
       expect(groupReportReady(c, s, b), isTrue);
       expect(recceComplete(c, s), isTrue);
+      await _toEnd(tester);
       await tester.tap(find.byKey(const Key('step_next_4')));
       await _pump(tester);
+      await _toEnd(tester);
       await tester.tap(find.byKey(const Key('step_next_5')));
       await _pump(tester);
       await tester.ensureVisible(find.byKey(const Key('open_2d')));

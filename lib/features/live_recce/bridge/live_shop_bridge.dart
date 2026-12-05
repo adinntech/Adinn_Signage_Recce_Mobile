@@ -385,6 +385,7 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink, LiveLinkPho
         id: p.clientId ?? p.id,
         path: p.url!,
         label: d.categoryLabel(p.category),
+        angleNo: p.angleNo,
         capturedAt: p.capturedAt ?? p.uploadedAt ?? DateTime.now(),
         width: p.width ?? 1200,
         height: p.height ?? 900,

@@ -303,7 +303,7 @@ ReportBuild buildReportData(
         (key) => ReportImageRef(
           key: key,
           kind: ReportImageKind.photo,
-          caption: 'Original site photo – ${p.label} ($showText)',
+          caption: '${p.displayName} — Original Photo ($showText)',
           boardId: b.id,
           photoId: p.id,
         ),
@@ -330,7 +330,7 @@ ReportBuild buildReportData(
           (key) => ReportImageRef(
             key: key,
             kind: ReportImageKind.annotated,
-            caption: 'Annotated – ${p.label}: ${parts.join(', ')}',
+            caption: '${p.displayName} — Drawing Photo: ${parts.join(', ')}',
             boardId: b.id,
             photoId: p.id,
           ),

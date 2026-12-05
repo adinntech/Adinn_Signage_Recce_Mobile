@@ -270,6 +270,13 @@ class TamilReport {
       return 'எடுத்த நேரம் ${noGpsMeta.group(1)} | GPS கிடைக்கவில்லை';
     }
     // Photo captions (data inside is user-entered and stays as written).
+    // "Front view #2 — Original Photo (Unit 01)" / "Front view #2 — Drawing Photo: 2 marking(s)": the angle name is translated, the number stays.
+    final named = RegExp(r'^(.+?)( #\d+)? — (Original Photo|Drawing Photo)(.*)$').firstMatch(t);
+    if (named != null) {
+      final angle = TaUi.tr(named.group(1)!) ?? named.group(1)!;
+      final what = named.group(3) == 'Original Photo' ? 'அசல் புகைப்படம்' : 'வரைபடம் சேர்க்கப்பட்ட புகைப்படம்';
+      return '$angle${named.group(2) ?? ''} — $what${named.group(4)}';
+    }
     final orig = RegExp(r'^Original site photo [–-] (.+)$').firstMatch(t);
     if (orig != null) return 'அசல் தளப் புகைப்படம் – ${orig.group(1)}';
     final ann = RegExp(r'^Annotated site photo [–-] (.+)$').firstMatch(t);

@@ -1022,7 +1022,7 @@ class _AnnotationEditorScreenState extends State<AnnotationEditorScreen> {
           style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
         ),
         Text(
-          '${widget.boardName} • ${widget.photo.label}',
+          '${widget.boardName} • ${widget.photo.displayName}',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: const TextStyle(

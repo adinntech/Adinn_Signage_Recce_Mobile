@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:io';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
@@ -697,19 +698,40 @@ class _PhotoSectionState extends State<PhotoSection> {
           LayoutBuilder(
             builder: (context, box) {
               final cols = box.maxWidth > 520 ? 3 : 2;
-              return GridView.builder(
-                padding: EdgeInsets.zero,
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                itemCount: photos.length,
-                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: cols,
-                  mainAxisSpacing: 10,
-                  crossAxisSpacing: 10,
-                  childAspectRatio: photos.any((p) => p.rework != null) ? 0.66 : 0.78,
-                ),
-                itemBuilder: (_, i) {
-                  final p = photos[i];
+              const gap = 10.0;
+              final cellW = (box.maxWidth - gap * (cols - 1)) / cols;
+              final ratio = photos.any((p) => p.rework != null) ? 0.66 : 0.78;
+              // A photo with drawings shows its Original Photo and its Drawing Photo side by side, so its tile is two cells wide.
+              return Wrap(
+                spacing: gap,
+                runSpacing: gap,
+                children: [
+                  for (final p in photos)
+                    SizedBox(
+                      width: p.hasDrawing ? math.min(box.maxWidth, cellW * 2 + gap) : cellW,
+                      height: cellW / ratio,
+                      child: _photoTile(p),
+                    ),
+                ],
+              );
+            },
+          ),
+        if (photos.isNotEmpty && widget.editable)
+          Padding(
+            padding: EdgeInsets.only(top: 8),
+            child: Text(
+              context.ui(
+                'Tap a photo to annotate it, preview the 3D signage on it (Live Preview) or open Camera AR.',
+              ),
+              style: TextStyle(fontSize: 12, color: AdinnColors.muted),
+            ),
+          ),
+      ],
+    );
+  }
+
+  /// One photo of the section: its name (angle + stable number), the Original Photo, next to it the Drawing Photo when it has drawings.
+  Widget _photoTile(SitePhoto p) {
                   return KeyedSubtree(
                     key: _tileKeys.putIfAbsent(p.id, GlobalKey.new),
                     child: InkWell(
@@ -728,9 +750,7 @@ class _PhotoSectionState extends State<PhotoSection> {
                             child: Stack(
                               fit: StackFit.expand,
                               children: [
-                                Center(
-                                  child: AnnotatedPhotoView(p, cacheWidth: 500),
-                                ),
+                                _thumbs(p),
                                 if (p.rework != null) ...[
                                   Positioned.fill(
                                     child: IgnorePointer(
@@ -790,7 +810,7 @@ class _PhotoSectionState extends State<PhotoSection> {
                             children: [
                               Expanded(
                                 child: Text(
-                                  p.label,
+                                  p.shownName(context),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
@@ -873,20 +893,42 @@ class _PhotoSectionState extends State<PhotoSection> {
                       ),
                     ),
                   );
-                },
-              );
-            },
+  }
+
+  Widget _thumb(String caption, Widget image, Key key) => Column(
+    key: key,
+    children: [
+      Expanded(child: Center(child: image)),
+      Text(
+        caption,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(fontSize: 10.5, color: AdinnColors.muted),
+      ),
+    ],
+  );
+
+  Widget _thumbs(SitePhoto p) {
+    final original = _thumb(
+      '${p.shownName(context)} — ${context.ui('Original Photo')}',
+      ClipRRect(
+        borderRadius: BorderRadius.circular(10),
+        child: AspectRatio(aspectRatio: p.aspectRatio, child: SitePhotoImage(p, cacheWidth: 500)),
+      ),
+      Key('photo_original_${p.id}'),
+    );
+    if (!p.hasDrawing) return original;
+    return Row(
+      children: [
+        Expanded(child: original),
+        const SizedBox(width: 6),
+        Expanded(
+          child: _thumb(
+            '${p.shownName(context)} — ${context.ui('Drawing Photo')}',
+            AnnotatedPhotoView(p, cacheWidth: 500),
+            Key('photo_drawing_${p.id}'),
           ),
-        if (photos.isNotEmpty && widget.editable)
-          Padding(
-            padding: EdgeInsets.only(top: 8),
-            child: Text(
-              context.ui(
-                'Tap a photo to annotate it, preview the 3D signage on it (Live Preview) or open Camera AR.',
-              ),
-              style: TextStyle(fontSize: 12, color: AdinnColors.muted),
-            ),
-          ),
+        ),
       ],
     );
   }

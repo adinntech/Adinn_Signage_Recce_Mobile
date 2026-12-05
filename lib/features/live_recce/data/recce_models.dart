@@ -411,9 +411,13 @@ class ShopPhoto {
     this.removeReason,
     this.width,
     this.height,
+    this.angleNo,
   });
 
   final String id;
+
+  /// The server's stable "#n" of this photo within its (board, angle); null when an older server did not send it.
+  final int? angleNo;
   /// The id this phone gave the photo when it took it (the upload key). The screens keep using it so an open photo and its
   /// markings stay the same photo after the upload finishes and the server id replaces the local one.
   final String? clientId;
@@ -468,6 +472,7 @@ class ShopPhoto {
 
   factory ShopPhoto.fromJson(Json j) => ShopPhoto(
         id: j['id'].toString(),
+        angleNo: j['angleNo'] is num && (j['angleNo'] as num) >= 1 ? (j['angleNo'] as num).toInt() : null,
         clientId: (j['clientId'] ?? '').toString().isEmpty ? null : j['clientId'].toString(),
         category: (j['category'] ?? '').toString(),
         state: (j['state'] ?? 'DRAFT').toString(),

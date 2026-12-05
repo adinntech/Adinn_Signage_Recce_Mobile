@@ -322,3 +322,11 @@ Future<Uint8List?> readPhotoBytes(String path, {Duration timeout = kPhotoFetchTi
     return null;
   }
 }
+
+extension SitePhotoName on SitePhoto {
+  /// "Front view #2" (angle label, translated, and the server's stable number once the photo is uploaded). Display only.
+  String shownName(BuildContext c) => angleNo == null ? c.ui(label) : '${c.ui(label)} #$angleNo';
+
+  /// True when the photo has saved drawings: it then has a Drawing Photo next to its Original Photo.
+  bool get hasDrawing => annotations.isNotEmpty || !markup.isEmpty;
+}
