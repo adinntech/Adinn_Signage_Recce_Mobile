@@ -1,3 +1,5 @@
+import '../features/live_recce/data/recce_controllers.dart' show ShopDetailController;
+import '../features/live_recce/data/recce_models.dart' show CorrectionTarget, ShopPhoto;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
@@ -321,6 +323,45 @@ class AppController extends ChangeNotifier {
       _reworkFlags[shopId] = flags;
     }
     notifyListeners();
+  }
+
+  /// Rejected photos the server lets this login replace now although the shop is under review (derived there, per shop).
+  final Map<String, Set<String>> _correctionIds = {};
+  Set<String> correctionIdsOf(String shopId) => _correctionIds[shopId] ?? const {};
+  bool inCorrection(String shopId) => _correctionIds[shopId]?.isNotEmpty ?? false;
+
+  void setCorrectionIds(String shopId, Set<String> ids) {
+    final now = _correctionIds[shopId] ?? const <String>{};
+    if (now.length == ids.length && now.containsAll(ids)) return;
+    if (ids.isEmpty) {
+      _correctionIds.remove(shopId);
+    } else {
+      _correctionIds[shopId] = ids;
+    }
+    notifyListeners();
+  }
+
+  /// Sends only the corrected photos of [shopId]. Null when this shop has no such link (an offline shop).
+  Future<LiveSubmitResult?> submitCorrection(String shopId, {String? unitKey}) async {
+    final link = _links[shopId];
+    return link is LiveLinkCorrection ? (link as LiveLinkCorrection).submitCorrection(unitKey: unitKey) : null;
+  }
+
+  /// The flagged server photo behind card [photoId] of [shopId] that this login may retake now (null: view only / offline).
+  (ShopDetailController, ShopPhoto)? retakeTarget(String shopId, String photoId) {
+    final link = _links[shopId];
+    return link is LiveLinkRetake ? (link as LiveLinkRetake).retakeTarget(photoId) : null;
+  }
+
+  /// The server's open correction targets of one board (unit key) of [shopId]; empty when none or offline.
+  List<CorrectionTarget> correctionOf(String shopId, String unitKey) {
+    final link = _links[shopId];
+    return link is LiveLinkCorrection ? (link as LiveLinkCorrection).correctionOf(unitKey) : const [];
+  }
+
+  Future<String?> saveCorrectionMeasurement(String shopId, String unitKey, {double? width, double? height, String? unit}) async {
+    final link = _links[shopId];
+    return link is LiveLinkCorrection ? (link as LiveLinkCorrection).saveCorrectionMeasurement(unitKey, width: width, height: height, unit: unit) : 'This shop is not connected.';
   }
 
   /// The server's link of [shopId], or null for an offline (prototype) shop.

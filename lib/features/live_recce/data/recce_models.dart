@@ -8,6 +8,7 @@ import '../../../core/utils/gst.dart';
 
 part 'recce_history_models.dart';
 part 'chat_models.dart';
+part 'unit_version_models.dart';
 part 'dashboard_models.dart';
 part 'notification_models.dart';
 
@@ -88,6 +89,9 @@ enum ShopFilter {
   final Set<String> statuses;
 
   bool matches(String status) => statuses.isEmpty || statuses.contains(status);
+
+  /// The shop-level form: "Rework" also holds shops still under review that have a rejected photo the person may correct now.
+  bool matchesShop(ShopSummary s) => matches(s.status) || (this == ShopFilter.rework && s.correctionOpen);
 }
 
 /* ------------------------------------------------------------------ list */
@@ -110,6 +114,8 @@ class ShopSummary {
     this.photoCount = 0,
     this.missing = 0,
     this.reworkOpen = false,
+    this.correctionBoards = 0,
+    this.correctionItems = 0,
     this.version = 0,
   });
 
@@ -129,6 +135,12 @@ class ShopSummary {
   final int photoCount;
   final int missing;
   final bool reworkOpen;
+
+  /// Rework a reviewer asked for that this login may correct NOW although the shop is still under review (server-derived):
+  /// affected boards and rejected photos, kept apart. 0 = nothing to correct.
+  final int correctionBoards;
+  final int correctionItems;
+  bool get correctionOpen => correctionItems > 0;
   final int version;
 
   String get title => shopName ?? siteCode;
@@ -149,7 +161,9 @@ class ShopSummary {
         progress: shownProgress(_s(j['status']) ?? 'NOT_STARTED', _i(j['progress'])),
         photoCount: _i(j['photoCount']),
         missing: _i(j['missing']),
-        reworkOpen: j['reworkOpen'] == true,
+        reworkOpen: j['reworkOpen'] == true || _i(j['correction'] is Map ? (j['correction'] as Map)['items'] : 0) > 0,
+        correctionBoards: _i(j['correction'] is Map ? (j['correction'] as Map)['boards'] : 0),
+        correctionItems: _i(j['correction'] is Map ? (j['correction'] as Map)['items'] : 0),
         version: _i(j['version']),
       );
 }
@@ -187,6 +201,11 @@ class ProjectGroup {
   int get done => shops.where((s) => s.status == 'APPROVED').length;
   int get submitted => shops.where((s) => s.status == 'SUBMITTED' || s.status == 'UNDER_REVIEW').length;
   int get rework => shops.where((s) => s.status == 'REWORK_REQUIRED').length;
+
+  /// Shops / boards / photos that need a correction now (counted apart; a shop with 2 boards and 3 photos is 1 / 2 / 3).
+  int get correctionShops => shops.where((s) => s.correctionOpen).length;
+  int get correctionBoards => shops.fold(0, (a, s) => a + s.correctionBoards);
+  int get correctionItems => shops.fold(0, (a, s) => a + s.correctionItems);
   DateTime? get expectedBy => shops.map((s) => s.expectedBy).whereType<DateTime>().fold<DateTime?>(null, (a, b) => a == null || b.isBefore(a) ? b : a);
 }
 
@@ -1090,7 +1109,15 @@ class ShopDetail {
     this.versions = const [],
     this.reviews = const [],
     this.reworks = const [],
+    this.correction = const [],
   });
+
+  /// What the server lets this login correct NOW while the shop is still under review (derived there; `editable` stays false).
+  final List<CorrectionTarget> correction;
+
+  /// The rejected photos that may be replaced now (stable server ids).
+  Set<String> get correctionPhotoIds => {for (final t in correction) for (final p in t.photos) p.photoId};
+  bool get inCorrection => !editable && correction.isNotEmpty;
 
   final String siteId;
   final String siteCode;
@@ -1323,8 +1350,52 @@ class ShopDetail {
       versions: [for (final e in _ml(j['versions'])) VersionEntry.fromJson(e)],
       reviews: [for (final e in _ml(j['reviews'])) ReviewEntry.fromJson(e)],
       reworks: [for (final e in _ml(j['reworks'])) ReworkEntry.fromJson(e)],
+      correction: j['correction'] is Map ? [for (final e in _ml((j['correction'] as Map)['targets'])) CorrectionTarget.fromJson(e)] : const [],
     );
   }
+}
+
+/// One board (unit) whose rejected photo(s) may be corrected now, with the reviewer's stage and reasons.
+class CorrectionTarget {
+  const CorrectionTarget({required this.reworkId, required this.mediaKey, required this.unitKey, required this.unitId, required this.stage, required this.version, required this.photos, this.fields = const [], this.measurement, this.draftMeasurement});
+  final String reworkId;
+  final String mediaKey;
+  final String unitKey;
+  final String unitId;
+  final String stage;
+  final int version;
+  final List<CorrectionPhoto> photos;
+
+  /// Measurement fields the reviewer sent back (width | height | both); empty for a photo-only rework.
+  final List<String> fields;
+  final Map<String, dynamic>? measurement;
+  /// The corrected measurement saved on the server, not sent yet.
+  final Map<String, dynamic>? draftMeasurement;
+
+  bool get isMeasurement => fields.isNotEmpty;
+  bool get measurementSaved => draftMeasurement != null;
+  bool allows(String field) => fields.contains('both') || fields.contains(field);
+
+  factory CorrectionTarget.fromJson(Map<String, dynamic> j) => CorrectionTarget(
+        reworkId: (j['reworkId'] ?? '').toString(),
+        mediaKey: (j['mediaKey'] ?? '').toString(),
+        unitKey: (j['unitKey'] ?? '').toString(),
+        unitId: (j['unitId'] ?? '').toString(),
+        stage: (j['stage'] ?? '').toString(),
+        version: _i(j['version']),
+        photos: [for (final e in _ml(j['photos'])) CorrectionPhoto.fromJson(e)],
+        fields: [for (final f in _ml(j['fields'])) (f['field'] ?? 'both').toString()],
+        measurement: j['measurement'] is Map ? _m(j['measurement']) : null,
+        draftMeasurement: j['draftMeasurement'] is Map ? _m(j['draftMeasurement']) : null,
+      );
+}
+
+class CorrectionPhoto {
+  const CorrectionPhoto({required this.photoId, this.category = '', this.reason = ''});
+  final String photoId;
+  final String category;
+  final String reason;
+  factory CorrectionPhoto.fromJson(Map<String, dynamic> j) => CorrectionPhoto(photoId: (j['photoId'] ?? '').toString(), category: (j['category'] ?? '').toString(), reason: (j['reason'] ?? '').toString());
 }
 
 

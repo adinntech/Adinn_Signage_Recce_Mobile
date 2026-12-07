@@ -28,6 +28,7 @@ List<String> validateForSubmit({
   List<String> installationProblems = const [],
   bool shopInstallationRequired = true,
   List<PhotoCategoryDef> Function(BoardItem board)? photoCategoriesFor,
+  Map<String, String> boardLabels = const {},
 }) {
   final problems = <String>[];
 
@@ -73,7 +74,7 @@ List<String> validateForSubmit({
   final height = installation.heightProblem;
   if (height != null) problems.add(height);
 
-  problems.addAll(unansweredRework(reworks, photos, pendingReplaces: pendingReplaces, pendingCategories: pendingCategories));
+  problems.addAll(unansweredRework(reworks, photos, pendingReplaces: pendingReplaces, pendingCategories: pendingCategories, boardLabels: {for (final b in boards) b.key: b.label, ...boardLabels}));
 
   if (pendingUploads > 0) {
     problems.add('$pendingUploads photo${pendingUploads == 1 ? ' is' : 's are'} still uploading');
@@ -140,14 +141,24 @@ List<String> unansweredRework(
   List<ShopPhoto> photos, {
   Set<String> pendingReplaces = const {},
   Set<String> pendingCategories = const {},
+  Map<String, String> boardLabels = const {},
 }) {
   final out = <String>[];
+  final seen = <String>{};
   final drafts = photos.where((p) => p.isDraft).toList();
   for (final r in reworks.where((r) => r.isOpen)) {
     for (final i in r.items.where((i) => !i.resolved)) {
       if (i.type == 'REPLACE_PHOTO' && i.photo != null) {
+        // One rejected photo is ONE requirement, however many requests name it (CS and OPS, or a repeated send-back).
+        if (!seen.add(i.photo!)) continue;
         final answered = drafts.any((d) => d.replaces == i.photo) || pendingReplaces.contains(i.photo);
-        if (!answered) out.add('Replace the ${i.categoryLabel ?? 'photo'} the reviewer marked');
+        final old = photos.where((p) => p.id == i.photo).firstOrNull;
+        // Board-specific when the board is known: "GSB-01 b1-u1: Replace the Front view #2 the reviewer marked".
+        final key = old?.mediaKey ?? i.mediaKey;
+        final board = boardLabels[key];
+        final where = board == null ? '' : '$board — ';
+        final no = board != null && old?.angleNo != null ? ' #${old!.angleNo}' : '';
+        if (!answered) out.add(board == null ? 'Replace the ${i.categoryLabel ?? 'photo'} the reviewer marked' : '$where${i.categoryLabel ?? (i.category != null ? photoCategoryLabel(i.category!) : 'Photo')}$no replacement required');
       } else if (i.asksForNewPhoto) {
         final answered = i.answeredBy(drafts) || pendingCategories.contains(i.category);
         if (!answered) out.add('Add the ${i.categoryLabel ?? photoCategoryLabel(i.category!)} photo the reviewer asked for');

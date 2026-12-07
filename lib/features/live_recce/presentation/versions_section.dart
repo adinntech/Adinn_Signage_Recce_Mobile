@@ -3,7 +3,9 @@ import 'package:provider/provider.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
+import '../../../core/widgets/app_file_row.dart';
 import '../../../core/widgets/common_widgets.dart';
+import '../../../l10n/l10n.dart';
 import '../data/live_services.dart';
 import '../data/recce_controllers.dart';
 import '../data/recce_models.dart';
@@ -119,4 +121,102 @@ class _Label extends StatelessWidget {
         padding: const EdgeInsets.only(top: 8, bottom: 2),
         child: Text(text.toUpperCase(), style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: AdinnColors.muted, letterSpacing: 0.6)),
       );
+}
+
+/// "Unit versions" of the Review tab: one block per physical board with its own V1, V2... (independent of the shop version).
+/// Read only: every version shows the evidence that belonged to THAT version (original + drawing photo, size, reviewer feedback).
+class UnitVersionsSection extends StatefulWidget {
+  const UnitVersionsSection({super.key, required this.ctrl});
+
+  final ShopDetailController ctrl;
+
+  @override
+  State<UnitVersionsSection> createState() => _UnitVersionsSectionState();
+}
+
+class _UnitVersionsSectionState extends State<UnitVersionsSection> {
+  @override
+  void initState() {
+    super.initState();
+    if ((widget.ctrl.detail?.version ?? 0) > 0) WidgetsBinding.instance.addPostFrameCallback((_) => widget.ctrl.loadUnitHistory());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.ctrl;
+    if ((c.detail?.version ?? 0) == 0) return const SizedBox.shrink();
+    final shopV = c.detail?.version ?? 0;
+    return SectionCard(
+      title: context.ui('Unit versions'),
+      icon: Icons.layers_outlined,
+      child: c.unitHistoryError != null && c.unitHistory.isEmpty
+          ? Row(children: [
+              Expanded(child: Text(c.unitHistoryError!, style: const TextStyle(color: AdinnColors.red))),
+              TextButton.icon(onPressed: () => c.loadUnitHistory(force: true), icon: const Icon(Icons.refresh), label: Text(context.ui('Retry'))),
+            ])
+          : c.unitHistory.isEmpty
+              ? (c.unitHistoryLoading ? const Padding(padding: EdgeInsets.all(12), child: Center(child: CircularProgressIndicator(strokeWidth: 2))) : Text(context.ui('No unit history yet.'), style: const TextStyle(color: AdinnColors.muted)))
+              : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('${context.ui('Shop version')} V$shopV · ${context.ui('Each board has its own version')}', style: const TextStyle(fontSize: 12, color: AdinnColors.muted)),
+                  const SizedBox(height: 6),
+                  for (final u in c.unitHistory) _UnitTile(unit: u),
+                ]),
+    );
+  }
+}
+
+class _UnitTile extends StatelessWidget {
+  const _UnitTile({required this.unit});
+  final UnitHistory unit;
+
+  @override
+  Widget build(BuildContext context) {
+    final title = unit.boardName.isEmpty ? unit.unitId : '${unit.boardName} · ${unit.unitId}';
+    return Theme(
+      data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+      child: ExpansionTile(
+        key: PageStorageKey('unit-${unit.mediaKey}-${unit.unitId}'),
+        tilePadding: EdgeInsets.zero,
+        childrenPadding: const EdgeInsets.only(left: 8, bottom: 8),
+        expandedCrossAxisAlignment: CrossAxisAlignment.start,
+        title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+        subtitle: Text('${context.ui('Version')} V${unit.currentVersion}', key: Key('unit-ver-${unit.unitId}'), style: const TextStyle(fontSize: 12)),
+        children: [for (final v in unit.versions.reversed) _UnitVersionTile(v: v, unitId: unit.unitId)],
+      ),
+    );
+  }
+}
+
+class _UnitVersionTile extends StatelessWidget {
+  const _UnitVersionTile({required this.v, required this.unitId});
+  final UnitVersion v;
+  final String unitId;
+
+  @override
+  Widget build(BuildContext context) {
+    final head = '${context.ui('Version')} ${v.version}${v.current ? ' — ${context.ui('Current')}' : ''}${v.shopVersion == null ? '' : ' · ${context.ui('Shop version')} V${v.shopVersion}'}';
+    return ExpansionTile(
+      key: PageStorageKey('unit-$unitId-v${v.version}'),
+      initiallyExpanded: v.current,
+      tilePadding: EdgeInsets.zero,
+      childrenPadding: const EdgeInsets.only(left: 8, bottom: 6),
+      expandedCrossAxisAlignment: CrossAxisAlignment.start,
+      title: Text(head, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+      subtitle: v.submittedAt == null ? null : Text(fmtDateTime(v.submittedAt!), style: const TextStyle(fontSize: 11)),
+      children: [
+        if (v.measurement.isNotEmpty) Text('${context.ui('Size')}: ${v.measurement}', style: const TextStyle(fontSize: 12)),
+        for (final p in v.photos)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 2),
+            child: Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              Text('${photoCategoryLabel(p.category)}${p.angleNo == null ? '' : ' #${p.angleNo}'}${p.state == 'SUPERSEDED' ? ' (${context.ui('Replaced')})' : ''}', style: const TextStyle(fontSize: 12)),
+              if (p.url != null) TextButton(onPressed: () => showAppPhotoViewer(context, title: context.ui('Original Photo'), url: p.url), child: Text(context.ui('Original'))),
+              if (p.editedUrl != null) TextButton(onPressed: () => showAppPhotoViewer(context, title: context.ui('Drawing Photo'), url: p.editedUrl), child: Text(context.ui('Drawing'))),
+            ]),
+          ),
+        for (final r in v.reviews)
+          Text('${r.stageLabel}: ${r.decision}${r.reviewer == null ? '' : ' · ${r.reviewer}'}${r.comment.isEmpty ? '' : ' — ${r.comment}'}', style: const TextStyle(fontSize: 12, color: AdinnColors.red)),
+      ],
+    );
+  }
 }

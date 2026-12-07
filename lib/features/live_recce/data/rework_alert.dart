@@ -136,7 +136,8 @@ class ReworkAlert {
     return ReworkAlert(
       requestKey: ([for (final r in open) r.id]..sort()).join('|'),
       photos: [
-        for (final p in d.photos.where((p) => p.needsRework && !p.isDraft))
+        // One flagged capture = one photo (original + its Drawing Photo are the same record); duplicates by id never count twice.
+        for (final p in {for (final p in d.photos.where((p) => p.needsRework && !p.isDraft)) p.id: p}.values)
           FlaggedPhoto(
             photo: p,
             angle: d.categoryLabel(p.category),

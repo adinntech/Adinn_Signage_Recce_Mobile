@@ -35,7 +35,7 @@ const otherMediaVoiceMarker = 'Voice note';
 ///  * screens -> server: a local edit ([localChanged]) is copied into the controller's boards and saved as the server draft
 ///    after a short pause; a photo taken on the phone goes through the upload queue into the first free photo place of its board.
 ///  * submit goes through [ShopDetailController.submit], so the server's own checks apply.
-class LiveShopBridge extends ChangeNotifier implements LiveShopLink, LiveLinkPhotoRefresh {
+class LiveShopBridge extends ChangeNotifier implements LiveShopLink, LiveLinkPhotoRefresh, LiveLinkCorrection, LiveLinkRetake {
   LiveShopBridge({required this.app, required this.ctrl, required this.userId, required this.userName, this.userPhone = '', this.cache, this.renderMarked = _renderMarked, this.renderReport, this.reportMarks}) {
     ctrl.pruneAnswersOnSave = false;
     ctrl.localInstallation = _hasLocalInstallation;
@@ -171,6 +171,7 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink, LiveLinkPho
       app.replaceLiveShop(shop);
     }
     app.setReworkFlags(siteId, _reworkFlagsFrom(d));
+    app.setCorrectionIds(siteId, ctrl.inCorrection ? d.correctionPhotoIds : const {});
     notifyListeners();
     _syncMarkedSoon();
   }
@@ -345,7 +346,7 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink, LiveLinkPho
     final catalog = ctrl.catalog;
     final media = b.mediaCode.isEmpty ? null : catalog.mediaByCode(b.mediaCode);
     final photos = <SitePhoto>[
-      ..._orderedServerPhotos(d, b).map((p) => _photoFrom(d, p)),
+      ..._orderedServerPhotos(d, b, pendingReplaces: {for (final u in [...ctrl.pending, ...ctrl.syncing]) ?u.replaces}).map((p) => _photoFrom(d, p)),
       // Photos taken on this phone that are still on their way up.
       // ... and photos the server stored whose picture the shop read does not list yet (kept from the phone's copy: no "Photo not found").
       for (final u in [...ctrl.pending, ...ctrl.syncing])
@@ -396,10 +397,19 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink, LiveLinkPho
   /// Left angle, Right angle, Back view, Close-up, Long shot, Surroundings), then every other category in the order the server sent
   /// them. Superseded and removed photos, photos without a picture yet and the generated 2D / 3D pictures (not site photos, see
   /// [isRenderCategory]) are left out. The order is stable and no photo id changes (markings are copied by id).
-  static List<ShopPhoto> _orderedServerPhotos(ShopDetail d, BoardItem b) {
-    final shown = [
+  static List<ShopPhoto> _orderedServerPhotos(ShopDetail d, BoardItem b, {Set<String> pendingReplaces = const {}}) {
+    final all = [
       for (final p in d.photos)
         if (p.mediaKey == b.key && p.removedAt == null && p.supersededBy == null && !isRenderCategory(p.category) && (p.url ?? '').isNotEmpty) p,
+    ];
+    // A rejected photo that already has its replacement (a draft that `replaces` it, or one still uploading) is not shown as a second
+    // current photo: the replacement takes its place in the list. The old photo stays on the server (history; SUPERSEDED on submit).
+    final replacedBy = {for (final p in all) if (p.isDraft && p.replaces != null) p.replaces!: p};
+    final shown = <ShopPhoto>[
+      for (final p in all)
+        if (replacedBy.containsKey(p.id)) replacedBy[p.id]!
+        else if (pendingReplaces.contains(p.id)) ...const <ShopPhoto>[]
+        else if (!(p.isDraft && p.replaces != null && all.any((o) => o.id == p.replaces))) p,
     ];
     int rank(ShopPhoto p) {
       final i = boardPhotoCategories.indexWhere((c) => c.key == p.category);
@@ -475,7 +485,7 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink, LiveLinkPho
 
   @override
   void localChanged() {
-    if (_disposed || !ctrl.canEdit) return;
+    if (_disposed || !(ctrl.canEdit || ctrl.inCorrection)) return;
     _editSeq++;
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 900), () => unawaited(_push()));
@@ -491,7 +501,19 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink, LiveLinkPho
   /// Copies the local boards into the controller's boards, hands new photos to the upload queue and saves the draft.
   Future<String?> _push() async {
     final shop = app.shop(siteId);
-    if (shop == null || _disposed || !ctrl.canEdit) return null;
+    if (shop == null || _disposed) return null;
+    if (!ctrl.canEdit) {
+      // Locked under review: only a photo that replaces a rejected one goes to the server (the draft itself is never saved here).
+      if (!ctrl.inCorrection) return null;
+      try {
+        await _syncPhotos(shop);
+        _syncMarkedSoon(fromEdit: true);
+      } catch (e) {
+        return e.toString();
+      }
+      notifyListeners();
+      return null;
+    }
     if (syncing) {
       _debounce?.cancel();
       _debounce = Timer(const Duration(milliseconds: 600), () => unawaited(_push()));
@@ -741,14 +763,36 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink, LiveLinkPho
         // The server only takes a photo for a board (unit) its line already holds: a unit added since waits for the next save.
         final unitKey = _unitKeyOf(b, p);
         if (unitKey != null && saved.units.isNotEmpty && !saved.units.any((u) => u.key == unitKey)) continue;
+        // A locked shop under review accepts ONLY the photo that replaces a rejected one (same board, unit and angle): the server checks it too.
+        // A photo taken with the targeted Retake action names the rejected photo it replaces: that link is used as-is (same board only),
+        // never guessed from the angle. Without it, a locked shop still falls back to the scoped match below.
+        final named = p.replacesId == null ? null : d.photos.where((x) => (x.id == p.replacesId || x.clientId == p.replacesId) && x.mediaKey == b.id && !x.isDraft && x.supersededBy == null).firstOrNull;
+        final old = named ?? (ctrl.inCorrection ? _correctionTargetFor(d, b, p, unitKey) : null);
+        if (ctrl.inCorrection && old == null) continue;
+        if (ctrl.inCorrection && named != null && !d.correctionPhotoIds.contains(named.id)) continue;
         final slot = _freeSlot(saved, p.label);
-        if (slot == null) continue;
+        if (slot == null && old == null) continue;
         _queuedIds.add(p.id);
+        if (old != null) {
+          ctrl.queue.add(UploadItem.replacement(
+            old,
+            id: p.id,
+            siteId: siteId,
+            path: p.path,
+            capturedAt: p.capturedAt,
+            lat: p.geo?.latitude,
+            lng: p.geo?.longitude,
+            accuracy: p.geo?.accuracyM,
+            width: p.width,
+            height: p.height,
+          ));
+          continue;
+        }
         ctrl.queue.add(UploadItem(
           id: p.id,
           siteId: siteId,
           path: p.path,
-          category: slot.category,
+          category: slot!.category,
           mediaKey: b.id,
           unitKey: unitKey,
           caption: p.label,
@@ -798,7 +842,7 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink, LiveLinkPho
   /// Marked copies are sent in the background and never hold a draft save: one run at a time, a change that comes meanwhile runs after.
   /// [fromEdit]: the run follows an edit of the person (a save), not just a fresh read of the shop.
   void _syncMarkedSoon({bool fromEdit = false}) {
-    if (_disposed || ctrl.marked == null || !ctrl.canEdit) return;
+    if (_disposed || ctrl.marked == null || !(ctrl.canEdit || ctrl.inCorrection)) return;
     if (_markedBusy) {
       _markedAgain = true;
       _markedAgainFromEdit = _markedAgainFromEdit || fromEdit;
@@ -829,7 +873,7 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink, LiveLinkPho
     final out = ctrl.marked;
     final d = ctrl.detail;
     final shop = app.shop(siteId);
-    if (out == null || d == null || shop == null || _disposed || !ctrl.canEdit) return;
+    if (out == null || d == null || shop == null || _disposed || !(ctrl.canEdit || ctrl.inCorrection)) return;
     try {
       final server = <String, ShopPhoto>{};
       for (final p in d.photos) {
@@ -874,6 +918,20 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink, LiveLinkPho
   /// places' own names, so a picked angle always finds its place). A label no place carries (an unsynced photo from an older build,
   /// a name typed by hand) is still never dropped: it takes the first free place. The server's own name for a place is accepted too,
   /// so a label such as "Full Shop Front View" written by an older build still finds the Front view place.
+  /// The rejected server photo a new local photo [p] of board [b] replaces: same board and unit, named like its angle, not answered yet.
+  ShopPhoto? _correctionTargetFor(ShopDetail d, Board b, SitePhoto p, String? unitKey) {
+    final want = p.label.trim().toLowerCase();
+    for (final old in d.photos) {
+      if (!d.correctionPhotoIds.contains(old.id) || old.mediaKey != b.id) continue;
+      if (unitKey != null && old.unitKey != null && old.unitKey != unitKey) continue;
+      final names = [d.categoryLabel(old.category), photoCategoryLabel(old.category), ?d.categoryNames[old.category]].map((n) => n.toLowerCase());
+      if (!names.contains(want)) continue;
+      if (ctrl.draftReplacementOf(old) != null || ctrl.pendingReplacementOf(old) != null) continue;
+      return old;
+    }
+    return null;
+  }
+
   PhotoSlot? _freeSlot(BoardItem saved, String label) {
     final d = ctrl.detail!;
     final slots = ctrl.photoSlotsOf(saved);
@@ -938,6 +996,43 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink, LiveLinkPho
     final v = out.version;
     final note = renderReport != null && v != null ? await syncReport(v) : null;
     return LiveSubmitResult(version: out.version, note: note);
+  }
+
+  @override
+  (ShopDetailController, ShopPhoto)? retakeTarget(String localPhotoId) {
+    final d = ctrl.detail;
+    if (d == null) return null;
+    // A card shows a phone-taken photo under its clientId (see _photoFrom): match either id, never by angle or position.
+    final old = d.photos.where((p) => (p.id == localPhotoId || p.clientId == localPhotoId) && !p.isDraft && p.supersededBy == null && p.needsRework).firstOrNull;
+    if (old == null || !(ctrl.canEdit || ctrl.canCorrectPhoto(old))) return null;
+    return (ctrl, old);
+  }
+
+  @override
+  List<CorrectionTarget> correctionOf(String unitKey) => ctrl.correctionOf(unitKey);
+
+  @override
+  Future<String?> saveCorrectionMeasurement(String unitKey, {double? width, double? height, String? unit}) async {
+    final err = await ctrl.saveCorrectionMeasurement(unitKey, width: width, height: height, unit: unit);
+    if (err == null) {
+      _hydratedFor = null;
+      hydrate();
+    }
+    return err;
+  }
+
+  @override
+  Future<LiveSubmitResult> submitCorrection({String? unitKey}) async {
+    final waiting = await _flushMarkedCopies();
+    if (waiting > 0) {
+      return LiveSubmitResult(problems: ['$waiting marked photo(s) are not on the server yet. Keep the app open on a good connection and try again in a moment.']);
+    }
+    final err = await ctrl.submitCorrection(unitKey: unitKey);
+    if (err != null) return LiveSubmitResult(problems: [err]);
+    await cache?.clear(userId, siteId);
+    _hydratedFor = null;
+    hydrate();
+    return const LiveSubmitResult();
   }
 
   var _reportRun = false;

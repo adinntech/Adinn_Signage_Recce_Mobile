@@ -83,7 +83,7 @@ class ShopListController extends ChangeNotifier {
     final q = query.trim().toLowerCase();
     return shops.where((s) {
       if (projectId != null && s.projectId != projectId) return false;
-      if (!filter.matches(s.status)) return false;
+      if (!filter.matchesShop(s)) return false;
       if (q.isEmpty) return true;
       return [s.title, s.siteCode, s.address, s.projectCode, s.projectName].any((f) => f.toLowerCase().contains(q));
     }).toList();
@@ -220,6 +220,52 @@ class ShopDetailController extends ChangeNotifier {
   /// Rework: the server's own status says the reviewers asked for changes and the field person may edit again.
   bool get inRework => detail?.status == 'REWORK_REQUIRED' && canEdit;
 
+  /// The server lets this login replace the rejected photos named in `correction` although the shop is under review (all else stays locked).
+  bool get inCorrection => detail != null && detail!.inCorrection && !detail!.project.closed;
+  bool canCorrectPhoto(ShopPhoto p) => inCorrection && detail!.correctionPhotoIds.contains(p.id);
+
+  /// Sends only the corrected photos (the server checks every one). Returns an error text, or null on success.
+  /// The open correction targets of one board (a board = one unit key).
+  List<CorrectionTarget> correctionOf(String unitKey) => [for (final t in detail?.correction ?? const <CorrectionTarget>[]) if (t.unitKey == unitKey) t];
+
+  /// Saves the corrected measurement of [unitKey]. Returns an error text, or null.
+  Future<String?> saveCorrectionMeasurement(String unitKey, {double? width, double? height, String? unit}) async {
+    if (busy) return 'Wait for the current save to finish';
+    busy = true;
+    _notify();
+    try {
+      final out = await _api.saveCorrectionMeasurement(siteId, unitKey, width: width, height: height, unit: unit);
+      if (_disposed) return null;
+      _adopt(out, keepLocal: true);
+      return null;
+    } catch (e) {
+      return errorText(e);
+    } finally {
+      busy = false;
+      _notify();
+    }
+  }
+
+  Future<String?> submitCorrection({String? unitKey}) async {
+    if (detail == null || !inCorrection) return 'There is no open correction to send.';
+    if (busy || _submitRun != null) return 'Wait for the current save to finish';
+    busy = true;
+    _notify();
+    try {
+      await reapSwaps();
+      final out = await _api.submitCorrection(siteId, unitKey: unitKey);
+      if (_disposed) return null;
+      _adopt(out, keepLocal: false);
+      unawaited(loadUnitHistory(force: true));
+      return null;
+    } catch (e) {
+      return errorText(e);
+    } finally {
+      busy = false;
+      _notify();
+    }
+  }
+
   /// Photos of older versions that are not live any more (replaced or removed), from the versions list.
   List<PreviousPhoto> get previousPhotos => previousPhotosOf(versionList, (detail?.photos ?? const []).map((p) => p.id));
 
@@ -242,6 +288,30 @@ class ShopDetailController extends ChangeNotifier {
       dirty = false;
     }
     if (d.version > 0 && d.version != _versionsLoadedFor) unawaited(loadVersions());
+  }
+
+  /// Unit-level history (read only). Reloaded on open, after Send correction and on pull-to-refresh; never changes the shop version.
+  List<UnitHistory> unitHistory = const [];
+  bool unitHistoryLoading = false;
+  String? unitHistoryError;
+  bool _unitHistoryLoaded = false;
+
+  Future<void> loadUnitHistory({bool force = false}) async {
+    if (_disposed || unitHistoryLoading || (!force && _unitHistoryLoaded)) return;
+    unitHistoryLoading = true;
+    unitHistoryError = null;
+    _notify();
+    try {
+      final list = await _api.unitVersions(siteId);
+      if (_disposed) return;
+      unitHistory = list;
+      _unitHistoryLoaded = true;
+    } catch (e) {
+      if (!_disposed) unitHistoryError = errorText(e);
+    } finally {
+      unitHistoryLoading = false;
+      _notify();
+    }
   }
 
   /// Loads the version list. [force] reloads even when this version was already read.
@@ -392,7 +462,9 @@ class ShopDetailController extends ChangeNotifier {
   bool get installDone => (_boardsOwnInstallation || installation.unanswered.isEmpty) && installation.heightProblem == null;
 
   /// Boards that carry their own installation requirement (method + site questions) replace the old shop-level yes / no list.
-  bool get _boardsOwnInstallation => boards.any((b) => needsInstallation(b));
+  // Not tied to the version: after the first submit a board-wise shop must NOT fall back to the old shop-level yes / no list (that list
+  // was never asked for such a shop, so a rework resubmit reported "Installation not answered: Ladder, ..." for answers it never needed).
+  bool get _boardsOwnInstallation => boards.any((b) => (b.isNumbered || b.mediaCode.isNotEmpty) && installationsOf(b).isNotEmpty);
 
   /// A board changes its media type from the cards. A single older line (no number yet) becomes a numbered board of the new type
   /// (GSB-01 ...); a line that stands for several boards only takes the name, because one number cannot name several boards.
@@ -780,6 +852,7 @@ class ShopDetailController extends ChangeNotifier {
   Future<void> refreshAll() async {
     await refresh();
     if ((detail?.version ?? 0) > 0) await loadVersions(force: true);
+    if (_unitHistoryLoaded) await loadUnitHistory(force: true);
   }
 
   /// True when the last read is old enough that signed photo links may have run out.
@@ -876,6 +949,7 @@ class ShopDetailController extends ChangeNotifier {
         reworks: detail?.reworks ?? const [],
         pendingReplaces: {for (final u in pending) ?u.replaces},
         pendingCategories: {for (final u in pending) u.category},
+        boardLabels: {for (final b in boards) b.key: b.label},
         serverMissing: detail?.missing ?? const [],
         photoCategoriesFor: detail?.photoCategoriesFor,
       );

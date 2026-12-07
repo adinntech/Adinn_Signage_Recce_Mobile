@@ -118,7 +118,7 @@ class _ReworkSheetState extends State<ReworkSheet> {
                   const SizedBox(height: 12),
                   _ReplacementStatus(draft: draft, waiting: waiting),
                 ],
-                if (ctrl.canEdit) ...[
+                if (ctrl.canEdit || ctrl.canCorrectPhoto(p)) ...[
                   const SizedBox(height: 14),
                   SizedBox(
                     width: double.infinity,

@@ -78,6 +78,12 @@ class _ProjectCard extends StatelessWidget {
                   if (p.submitted > 0) TagChip('${p.submitted} submitted', color: statusColor('SUBMITTED')),
                   if (p.done > 0) TagChip('${p.done} approved', color: statusColor('APPROVED')),
                   if (p.rework > 0) TagChip('${p.rework} rework', color: statusColor('REWORK_REQUIRED')),
+                  if (p.correctionShops > 0)
+                    TagChip(
+                      p.correctionShops == 1 ? '1 shop requires rework' : '${p.correctionShops} shops require rework',
+                      icon: Icons.flag,
+                      color: statusColor('REWORK_REQUIRED'),
+                    ),
                 ],
               ),
               const SizedBox(height: 8),

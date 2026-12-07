@@ -414,6 +414,7 @@ class SitePhoto {
     this.gsbView,
     this.rework,
     this.angleNo,
+    this.replacesId,
   }) : annotations = annotations ?? [],
        unitIds = unitIds ?? [],
        markup = markup ?? SiteMarkup();
@@ -453,6 +454,9 @@ class SitePhoto {
   /// Display only: the photo's identity is [id], never this number or [label].
   int? angleNo;
 
+  /// The server id of the rejected photo this NEW photo replaces (set only by the targeted Retake action; never guessed from the angle).
+  String? replacesId;
+
   /// English name for reports: "Front view #2" (the angle and its stable number), or just the angle before the first upload.
   String get displayName => angleNo == null ? label : '$label #$angleNo';
 
@@ -476,6 +480,7 @@ class SitePhoto {
     if (!markup.isEmpty) 'markup': markup.toJson(),
     if (gsbView != null) 'gsbView': gsbView,
     if (angleNo != null) 'angleNo': angleNo,
+    if (replacesId != null) 'replacesId': replacesId,
   };
 
   factory SitePhoto.fromJson(Map<String, dynamic> j) => SitePhoto(
@@ -491,6 +496,7 @@ class SitePhoto {
     markup: SiteMarkup.fromJson(j['markup']),
     gsbView: j['gsbView'] is String ? j['gsbView'] as String : null,
     angleNo: (j['angleNo'] as num?)?.toInt(),
+    replacesId: j['replacesId'] is String ? j['replacesId'] as String : null,
   );
 }
 

@@ -1210,6 +1210,42 @@ void main() {
       expect(jumped, 1);
     });
 
+    testWidgets('a Photo Rework Requested card: tapping its PHOTO chip opens the exact flagged photo with Replace photo; another flagged photo opens its own sheet', (tester) async {
+      Map<String, dynamic> flagged(String id, String cat, String note) => {
+            'id': id, 'category': cat, 'state': 'SUBMITTED', 'mediaKey': 'b1', 'version': 1, 'url': 'http://host/file/$id.jpg',
+            'review': {'status': 'REWORK_REQUIRED', 'openRework': {'note': note, 'stage': 'CS', 'stageLabel': 'Client Servicing', 'requestedBy': 'Vignesh', 'rejected': true}},
+          };
+      _phone(tester);
+      final api = _M3Api();
+      api.thread.add(_msg(1, card: {'title': 'Photo Rework Requested', 'tone': 'warn', 'lines': [{'label': 'Reviewer Feedback', 'value': 'Wrong angle'}]}, refs: [{'type': 'VERSION', 'id': '1'}, {'type': 'PHOTO', 'id': 'p2'}, {'type': 'PHOTO', 'id': 'p1'}]));
+      final rig = _Rig(api);
+      final detail = _detailJson(photos: [flagged('p1', 'SHOP_FRONT', 'Wrong angle'), flagged('p2', 'LEFT_SIDE', 'Image not clear'), {..._photoJson('p3', 'BACK_VIEW'), 'state': 'SUBMITTED'}]);
+      detail['status'] = 'UNDER_REVIEW';
+      detail['editable'] = false;
+      // The server authorises ONLY p2 (p1 is flagged too, but is not in the correction scope): the shop itself stays locked.
+      detail['correction'] = {'targets': [{'reworkId': 'rw1', 'mediaKey': 'b1', 'unitKey': 'b1-u1', 'unitId': 'SS-01', 'stage': 'CS', 'version': 1, 'photos': [{'photoId': 'p2', 'category': 'LEFT_SIDE', 'reason': 'Image not clear'}]}]};
+      final shop = ShopDetailController(rig.api, rig.queue, 's1')..detail = ShopDetail.fromJson(detail);
+      final chat = rig.services.chat.open('s1', myId: 'u1');
+      await chat.load();
+      await tester.pumpWidget(rig.host(Scaffold(body: ChatTab(shop: shop, chat: chat, onOpenBoards: () {}))));
+      await tester.pump();
+      addTearDown(() { chat.dispose(); shop.dispose(); rig.dispose(); });
+      expect(shop.canEdit, isFalse);
+      expect(find.text('Photo Rework Requested'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('ref-PHOTO:p2')));
+      await tester.pumpAndSettle();
+      expect(find.text('Replace photo'), findsOneWidget);
+      expect(find.textContaining('Image not clear'), findsWidgets);
+      await tester.tapAt(const Offset(5, 5)); // close the sheet
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('ref-PHOTO:p1')));
+      await tester.pumpAndSettle();
+      expect(find.text('Replace photo'), findsNothing); // flagged but outside the authorised scope: no replace action
+      expect(find.textContaining('Wrong angle'), findsWidgets);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('empty, loading and error states', (tester) async {
       await pumpChat(tester);
       expect(find.text('No messages yet'), findsOneWidget);

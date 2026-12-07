@@ -77,6 +77,8 @@ class _Api extends RecceApi {
   Future<ShopDetail> detail(String siteId) async => ShopDetail.fromJson(json);
   @override
   Future<List<RecceVersion>> versions(String siteId) async => const [];
+  @override
+  Future<List<UnitHistory>> unitVersions(String siteId) async => const [];
 }
 
 Future<({UploadQueue queue, ShopDetailController c})> _rig([Map<String, dynamic>? json]) async {

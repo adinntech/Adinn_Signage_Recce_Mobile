@@ -1,6 +1,38 @@
 // Hand-written Tamil wording for the logged-in (live) home screens.
 // Kept apart from the generated ta_ui_extra.dart so a regeneration never drops it.
 const taUiLive = <String, String>{
+  // Scoped correction while the shop is under review.
+  'Rework Required — {0} item(s)': 'மறுபணி தேவை — {0} உருப்படி',
+  'Rework required — replace the rejected photo': 'மறுபணி தேவை — நிராகரிக்கப்பட்ட புகைப்படத்தை மாற்றவும்',
+  'Replace the rejected photo now. Other boards stay under review and locked.': 'நிராகரிக்கப்பட்ட புகைப்படத்தை இப்போது மாற்றவும். மற்ற பலகைகள் மதிப்பாய்வில் பூட்டப்பட்டே இருக்கும்.',
+  'Replace the rejected photo and mark it again. Other boards stay locked and under review.': 'நிராகரிக்கப்பட்ட புகைப்படத்தை மாற்றி மீண்டும் குறியிடவும். மற்ற பலகைகள் பூட்டப்பட்டு மதிப்பாய்வில் இருக்கும்.',
+  'Correct now': 'இப்போது திருத்தவும்',
+  'Unit versions': 'பலகை பதிப்புகள்',
+  'No unit history yet.': 'பதிப்பு வரலாறு இல்லை',
+  'Shop version': 'கடை பதிப்பு',
+  'Each board has its own version': 'ஒவ்வொரு பலகைக்கும் தனி பதிப்பு',
+  'Version': 'பதிப்பு',
+  'Current': 'தற்போதைய பதிப்பு',
+  'Original': 'அசல் புகைப்படம்',
+  'Replaced': 'மாற்றப்பட்டது',
+  'Enter a valid measurement': 'சரியான அளவை உள்ளிடவும்',
+  'Measurement saved. Submit the rework when ready.': 'அளவீடு சேமிக்கப்பட்டது. தயாரானதும் திருத்தத்தைச் சமர்ப்பிக்கவும்.',
+  'Only this board goes back to review. Other boards and the shop version do not change.': 'இந்தப் பலகை மட்டும் மதிப்பாய்வுக்குச் செல்லும். மற்ற பலகைகளும் கடை பதிப்பும் மாறாது.',
+  'Rework submitted. Pending review.': 'திருத்தம் சமர்ப்பிக்கப்பட்டது. மதிப்பாய்வுக்காகக் காத்திருக்கிறது.',
+  'Retake Photo': 'புகைப்படத்தை மீண்டும் எடுக்கவும்',
+  'Rework Photo': 'திருத்தம் கோரப்பட்ட புகைப்படம்',
+  'View Photo': 'புகைப்படத்தைக் காண்க',
+  'Replacement Saved': 'மாற்றுப் புகைப்படம் சேமிக்கப்பட்டது',
+  'Photo fix only': 'புகைப்படத் திருத்தம் மட்டும்',
+    'Replace photo': 'புகைப்படத்தை மாற்று',
+  'Send correction': 'திருத்தத்தை அனுப்பு',
+  'Send correction?': 'திருத்தத்தை அனுப்பவா?',
+  'Correction sent for review.': 'திருத்தம் மதிப்பாய்வுக்கு அனுப்பப்பட்டது.',
+  'Only the replaced photo(s) of the {0} rejected item(s) go back to review. Other boards are not sent again.': 'நிராகரிக்கப்பட்ட {0} உருப்படியின் மாற்றிய புகைப்படம் மட்டும் மதிப்பாய்வுக்குச் செல்லும். மற்ற பலகைகள் மீண்டும் அனுப்பப்படாது.',
+  '1 shop requires rework': '1 கடைக்கு மறுபணி தேவை',
+  // Shop banner: rework asked while other boards are still under review.
+  'v{0} rework requested on {1} item(s)': 'v{0} – {1} உருப்படியில் மறுபணி கோரப்பட்டுள்ளது',
+  'Other boards are still being reviewed. You can correct once the review round ends.': 'மற்ற பலகைகள் இன்னும் மதிப்பாய்வில் உள்ளன. மதிப்பாய்வுச் சுற்று முடிந்ததும் திருத்தலாம்.',
   // Sales Manager Details section of a shop (all optional).
   'Sales Manager Details': 'விற்பனை மேலாளர் விவரங்கள்',
   'Sales Person Name': 'விற்பனைப் பணியாளர் பெயர்',

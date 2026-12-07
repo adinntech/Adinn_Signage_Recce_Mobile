@@ -91,6 +91,8 @@ class _ReviewTabState extends State<ReviewTab> {
           const SizedBox(height: 12),
           VersionsSection(ctrl: ctrl),
           const SizedBox(height: 12),
+          UnitVersionsSection(ctrl: ctrl),
+          const SizedBox(height: 12),
           SectionCard(
             title: 'Reviews',
             icon: Icons.rate_review_outlined,

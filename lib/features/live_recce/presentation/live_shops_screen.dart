@@ -78,7 +78,7 @@ class _LiveShopsScreenState extends State<LiveShopsScreen> {
                   Padding(
                     padding: const EdgeInsets.only(right: 8),
                     child: ChoiceChip(
-                      label: Text('${f.label} (${scoped.where((s) => f.matches(s.status)).length})'),
+                      label: Text('${f.label} (${scoped.where(f.matchesShop).length})'),
                       selected: _filter == f,
                       onSelected: (_) => setState(() => _filter = f),
                     ),

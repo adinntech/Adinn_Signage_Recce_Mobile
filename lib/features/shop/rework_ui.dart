@@ -252,6 +252,7 @@ Future<void> showReworkFeedbackSheet(
   ReworkPhotoFlag flag, {
   String? unavailable,
   VoidCallback? onOpenEditor,
+  String openLabel = 'Open photo',
 }) {
   return showModalBottomSheet<void>(
     context: context,
@@ -312,7 +313,7 @@ Future<void> showReworkFeedbackSheet(
                 Navigator.pop(ctx);
                 onOpenEditor();
               },
-              child: Text(ctx.ui('Open photo')),
+              child: Text(ctx.ui(openLabel)),
             )
           else
             OutlinedButton(
@@ -403,6 +404,92 @@ class _ReworkPicker extends StatelessWidget {
         ),
         trailing: ReworkFlagIcon(done: f.answered),
         onTap: () => Navigator.pop(context, f),
+      ),
+    );
+  }
+}
+
+
+/// The shop is under review, but a reviewer rejected photo(s) the person may replace now: the exact count, "Correct now" and "Send correction".
+/// Only the replaced photos go back to review; every other board stays as it is (the server enforces it).
+class CorrectionCard extends StatefulWidget {
+  const CorrectionCard({super.key, required this.shopId});
+  final String shopId;
+
+  @override
+  State<CorrectionCard> createState() => _CorrectionCardState();
+}
+
+class _CorrectionCardState extends State<CorrectionCard> {
+  bool _busy = false;
+
+  Future<void> _send() async {
+    if (_busy) return; // a double tap never sends twice
+    final c = context.read<AppController>();
+    final n = c.reworkFlagsOf(widget.shopId).openCount;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(ctx.ui('Send correction?')),
+        content: Text(ctx.uf('Only the replaced photo(s) of the {0} rejected item(s) go back to review. Other boards are not sent again.', [n])),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(ctx.ui('Cancel'))),
+          FilledButton(key: const Key('correction_confirm'), onPressed: () => Navigator.pop(ctx, true), child: Text(ctx.ui('Send correction'))),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      final out = await c.submitCorrection(widget.shopId);
+      if (!mounted) return;
+      final problem = out?.problems.firstOrNull;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(problem ?? context.ui('Correction sent for review.'))));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final n = context.watch<AppController>().reworkFlagsOf(widget.shopId).openCount;
+    return Card(
+      key: const Key('correction_card'),
+      color: const Color(0xFFFFF1F1),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(children: [
+              const Icon(Icons.flag, color: AdinnColors.red),
+              const SizedBox(width: 8),
+              Expanded(child: Text(context.uf('Rework Required — {0} item(s)', [n]), style: const TextStyle(fontWeight: FontWeight.w800, color: AdinnColors.red))),
+            ]),
+            const SizedBox(height: 6),
+            Text(context.ui('Replace the rejected photo and mark it again. Other boards stay locked and under review.')),
+            const SizedBox(height: 10),
+            Row(children: [
+              Expanded(
+                child: OutlinedButton(
+                  key: const Key('correction_open'),
+                  onPressed: () => openReworkTarget(context, shopId: widget.shopId),
+                  child: Text(context.ui('Correct now')),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: FilledButton(
+                  key: const Key('correction_send'),
+                  onPressed: _busy ? null : _send,
+                  child: Text(context.ui('Send correction')),
+                ),
+              ),
+            ]),
+          ],
+        ),
       ),
     );
   }

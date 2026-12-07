@@ -365,6 +365,13 @@ class RecceApi {
         return [for (final e in _list(r)) RecceVersion.fromJson(e)];
       });
 
+  /// Version history of every physical unit (`GET /recce/shops/:siteId/unit-versions`); independent of the shop version.
+  Future<List<UnitHistory>> unitVersions(String siteId) => _run(() async {
+        final r = await _dio.get<dynamic>('/recce/shops/$siteId/unit-versions');
+        final body = r.data;
+        return UnitHistory.listFrom(body is Map ? body['data'] : null);
+      });
+
   /// What changed between two versions (`GET /recce/shops/:siteId/versions/compare?from=&to=`).
   Future<VersionCompare> compare(String siteId, int from, int to) => _run(() async {
         final r = await _dio.get<dynamic>('/recce/shops/$siteId/versions/compare', queryParameters: {'from': from, 'to': to});
@@ -495,6 +502,20 @@ class RecceApi {
 
   /// Submits a version. The same [idempotencyKey] returns the same version (never a second one).
   /// The server answers the shop detail, or `{duplicate, version, detail}`; both are handled.
+  /// Sends only the corrected photos of boards sent back (`POST /recce/shops/:id/correction/submit`). The server refuses anything else.
+  /// [unitKey] sends one board only (every rejected item of that board must be answered); null sends every answered board.
+  Future<ShopDetail> submitCorrection(String siteId, {String? unitKey}) => _run(() async {
+        final r = await _dio.post<dynamic>('/recce/shops/$siteId/correction/submit', data: {'unitKey': ?unitKey});
+        return ShopDetail.fromJson(_data(r));
+      });
+
+  /// Saves the corrected measurement of one board whose rework asked for it (`PUT /recce/shops/:id/correction/measurement`).
+  /// Only the fields the reviewer named are accepted by the server.
+  Future<ShopDetail> saveCorrectionMeasurement(String siteId, String unitKey, {double? width, double? height, String? unit}) => _run(() async {
+        final r = await _dio.put<dynamic>('/recce/shops/$siteId/correction/measurement', data: {'unitKey': unitKey, 'width': ?width, 'height': ?height, 'unit': ?unit});
+        return ShopDetail.fromJson(_data(r));
+      });
+
   Future<ShopDetail> submit(String siteId, String idempotencyKey, {String? notes}) => _run(() async {
         final r = await _dio.post<dynamic>(
           '/recce/shops/$siteId/submit',

@@ -4,6 +4,7 @@ import '../../shop/rework_ui.dart' show reviewerAskedText;
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/common_widgets.dart';
+import '../../../l10n/l10n.dart';
 import '../data/recce_models.dart';
 
 /// Status chip of a shop (same pill look as the offline screens).
@@ -119,7 +120,7 @@ class ShopCard extends StatelessWidget {
                       child: Row(mainAxisSize: MainAxisSize.min, children: [
                         const Icon(Icons.flag, size: 16, color: AdinnColors.red),
                         const SizedBox(width: 4),
-                        Text(reviewerAskedText(context), style: const TextStyle(color: AdinnColors.red, fontWeight: FontWeight.w700, fontSize: 13)),
+                        Text(shop.correctionOpen ? context.uf('Rework Required — {0} item(s)', [shop.correctionItems]) : reviewerAskedText(context), style: const TextStyle(color: AdinnColors.red, fontWeight: FontWeight.w700, fontSize: 13)),
                         if (onReworkTap != null) const Icon(Icons.chevron_right, size: 16, color: AdinnColors.red),
                       ]),
                     ),

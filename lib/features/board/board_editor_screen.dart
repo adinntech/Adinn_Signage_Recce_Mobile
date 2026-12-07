@@ -14,6 +14,7 @@ import '../../data/models/models.dart';
 import '../../data/models/photo_requirement.dart';
 import '../../data/models/installation_poles.dart';
 import '../../state/app_controller.dart';
+import '../live_recce/data/recce_models.dart' show CorrectionTarget;
 import '../gsb/gsb_board.dart';
 import '../gsb/gsb_rules.dart';
 import '../gsb/gsb_type_sheet.dart';
@@ -1497,8 +1498,11 @@ class _BoardEditorScreenState extends State<BoardEditorScreen> {
             issues: issues,
             warnings: warnings,
             readOnly: !editable,
+            correction: !editable && c.reworkFlagsOf(widget.shopId).boardIds.contains(board.id) && c.inCorrection(widget.shopId),
             onRemoveMedia: editable ? () => _removeMedia(shop, board) : null,
           ),
+          if (!editable && _unit(board) != null)
+            BoardCorrectionBar(shopId: widget.shopId, unitKey: _unit(board)!.id),
           Expanded(
             // Clip scrolled steps to the stepper area: unclipped content
             // slid under the AppBar / unit bar and could not be tapped.
@@ -1806,6 +1810,7 @@ class _Header extends StatelessWidget {
     required this.issues,
     required this.warnings,
     required this.readOnly,
+    this.correction = false,
     this.details = const [],
     this.onIssueTap,
     this.onRemoveMedia,
@@ -1824,9 +1829,12 @@ class _Header extends StatelessWidget {
   final List<String> warnings;
   final bool readOnly;
 
+  /// The shop is locked under review, but a rejected photo of THIS board may be replaced now (the server decides what).
+  final bool correction;
+
   @override
   Widget build(BuildContext context) {
-    final ok = issues.isEmpty;
+    final ok = issues.isEmpty && !correction;
     return Container(
       width: double.infinity,
       color: Colors.white,
@@ -1903,21 +1911,25 @@ class _Header extends StatelessWidget {
                     child: Row(
                       children: [
                         Icon(
-                          ok ? Icons.check_circle : Icons.error_outline,
+                          correction ? Icons.flag : ok ? Icons.check_circle : Icons.error_outline,
                           size: 18,
-                          color: ok ? AdinnColors.success : AdinnColors.warning,
+                          color: correction ? AdinnColors.red : ok ? AdinnColors.success : AdinnColors.warning,
                         ),
                         const SizedBox(width: 6),
                         Flexible(
                           child: Text(
-                            ok
+                            correction
+                                ? context.ui('Rework required — replace the rejected photo')
+                                : ok
                                 ? (warnings.isEmpty
                                       ? context.t.boardReady
                                       : 'Ready • ${warnings.length} suggestion(s)')
                                 : context.t.pendingItems(issues.length),
                             style: TextStyle(
                               fontWeight: FontWeight.w600,
-                              color: ok
+                              color: correction
+                                  ? AdinnColors.red
+                                  : ok
                                   ? AdinnColors.success
                                   : AdinnColors.warning,
                             ),
@@ -1929,7 +1941,8 @@ class _Header extends StatelessWidget {
                 ),
               ),
               if (readOnly)
-                const TagChip('Read only', icon: Icons.lock_outline),
+                // Only the rejected photo can be replaced; every other field of this board stays locked.
+                TagChip(correction ? context.ui('Photo fix only') : 'Read only', icon: correction ? Icons.edit_outlined : Icons.lock_outline),
               if (onRemoveMedia != null)
                 IconButton(
                   key: const Key('remove_media'),
@@ -2536,4 +2549,104 @@ class _NoListenable implements Listenable {
   void addListener(VoidCallback listener) {}
   @override
   void removeListener(VoidCallback listener) {}
+}
+
+
+/// Board-wise rework while the shop is under review: the measurement fields the reviewer named (only those) and "Submit Rework" for
+/// THIS physical board. Shows nothing when the server sent no correction for the board. The server checks every value again.
+class BoardCorrectionBar extends StatefulWidget {
+  const BoardCorrectionBar({super.key, required this.shopId, required this.unitKey});
+  final String shopId;
+  final String unitKey;
+
+  @override
+  State<BoardCorrectionBar> createState() => _BoardCorrectionBarState();
+}
+
+class _BoardCorrectionBarState extends State<BoardCorrectionBar> {
+  final _w = TextEditingController();
+  final _h = TextEditingController();
+  bool _busy = false;
+  String? _seededFor;
+
+  @override
+  void dispose() {
+    _w.dispose();
+    _h.dispose();
+    super.dispose();
+  }
+
+  String _num(Object? v) => v is num ? (v == v.roundToDouble() ? v.toInt().toString() : v.toString()) : '';
+
+  Future<void> _save(AppController c, CorrectionTarget t) async {
+    if (_busy) return;
+    final w = t.allows('width') ? double.tryParse(_w.text.trim()) : null;
+    final h = t.allows('height') ? double.tryParse(_h.text.trim()) : null;
+    if ((t.allows('width') && (w == null || w <= 0)) || (t.allows('height') && (h == null || h <= 0))) {
+      showSnack(context, context.ui('Enter a valid measurement'), error: true);
+      return;
+    }
+    setState(() => _busy = true);
+    final err = await c.saveCorrectionMeasurement(widget.shopId, widget.unitKey, width: w, height: h);
+    if (!mounted) return;
+    setState(() => _busy = false);
+    showSnack(context, err ?? context.ui('Measurement saved. Submit the rework when ready.'), error: err != null);
+  }
+
+  Future<void> _submit(AppController c) async {
+    if (_busy) return;
+    final ok = await confirmDialog(
+      context,
+      title: context.ui('Submit Rework'),
+      message: context.ui('Only this board goes back to review. Other boards and the shop version do not change.'),
+      confirmText: context.ui('Submit Rework'),
+    );
+    if (!ok || !mounted) return;
+    setState(() => _busy = true);
+    final out = await c.submitCorrection(widget.shopId, unitKey: widget.unitKey);
+    if (!mounted) return;
+    setState(() => _busy = false);
+    final err = out == null ? context.ui('This shop is not connected.') : (out.problems.isEmpty ? null : out.problems.join(' '));
+    showSnack(context, err ?? context.ui('Rework submitted. Pending review.'), error: err != null);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.watch<AppController>();
+    final targets = c.correctionOf(widget.shopId, widget.unitKey);
+    if (targets.isEmpty) return const SizedBox.shrink();
+    final m = targets.where((t) => t.isMeasurement).firstOrNull;
+    if (m != null && _seededFor != '${widget.unitKey}:${m.reworkId}') {
+      _seededFor = '${widget.unitKey}:${m.reworkId}';
+      final src = m.draftMeasurement ?? m.measurement ?? const {};
+      _w.text = _num(src['width']);
+      _h.text = _num(src['height']);
+    }
+    return Container(
+      key: Key('board_correction_${widget.unitKey}'),
+      margin: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(color: AdinnColors.red.withValues(alpha: 0.05), borderRadius: BorderRadius.circular(10), border: Border.all(color: AdinnColors.red.withValues(alpha: 0.4))),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (m != null) ...[
+          Text(context.ui('Measurement fix only'), style: const TextStyle(fontWeight: FontWeight.w700, color: AdinnColors.red)),
+          Row(children: [
+            if (m.allows('width'))
+              Expanded(child: TextField(key: const Key('corr_width'), controller: _w, enabled: !_busy, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: InputDecoration(labelText: context.ui('Corrected width')))),
+            if (m.allows('width') && m.allows('height')) const SizedBox(width: 8),
+            if (m.allows('height'))
+              Expanded(child: TextField(key: const Key('corr_height'), controller: _h, enabled: !_busy, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: InputDecoration(labelText: context.ui('Corrected height')))),
+          ]),
+          Align(alignment: Alignment.centerRight, child: TextButton(key: const Key('corr_save_measure'), onPressed: _busy ? null : () => _save(c, m), child: Text(context.ui('Save measurement')))),
+        ],
+        FilledButton.icon(
+          key: const Key('board_submit_rework'),
+          style: FilledButton.styleFrom(backgroundColor: AdinnColors.red),
+          onPressed: _busy ? null : () => _submit(c),
+          icon: const Icon(Icons.send_outlined),
+          label: Text(context.ui('Submit Rework')),
+        ),
+      ]),
+    );
+  }
 }

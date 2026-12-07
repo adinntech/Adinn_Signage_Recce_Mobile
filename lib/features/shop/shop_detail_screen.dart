@@ -267,6 +267,10 @@ class ShopDetailScreen extends StatelessWidget {
                   _openBoard(context, boardId, issue: issue),
             ),
           ],
+          if (c.inCorrection(shopId)) ...[
+            const SizedBox(height: 12),
+            CorrectionCard(shopId: shopId),
+          ],
           if (!c.reworkFlagsOf(shopId).isEmpty) ...[
             const SizedBox(height: 12),
             ReworkSummaryCard(shopId: shopId),
@@ -363,6 +367,10 @@ class StatusBanner extends StatelessWidget {
     String title;
     String? body;
     ReviewRecord? rejection;
+    // A reviewer already sent something back while other boards are still being reviewed: the shop round is still open (locked), but
+    // "waiting for approval" alone would hide the rework the reviewer asked for.
+    final open = context.watch<AppController>().reworkFlagsOf(shop.id).openCount;
+    final partial = open > 0 && (status == RecceStatus.pendingBusiness || status == RecceStatus.pendingOps);
     switch (status) {
       case RecceStatus.notStarted:
         title = context.ui('Recce not started');
@@ -376,6 +384,12 @@ class StatusBanner extends StatelessWidget {
         body = context.ui(
           'Complete all boards, then submit for Business approval.',
         );
+      case RecceStatus.pendingBusiness when partial:
+      case RecceStatus.pendingOps when partial:
+        title = context.uf('v{0} rework requested on {1} item(s)', [sub?.version ?? 1, open]);
+        body = context.ui(context.read<AppController>().inCorrection(shop.id)
+            ? 'Replace the rejected photo now. Other boards stay under review and locked.'
+            : 'Other boards are still being reviewed. You can correct once the review round ends.');
       case RecceStatus.pendingBusiness:
         title = context.uf('v{0} waiting for Business Team approval', [
           sub?.version ?? 1,

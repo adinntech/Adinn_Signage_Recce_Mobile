@@ -113,4 +113,53 @@ void main() {
       expect(viewForAngleLabel(l), isNull, reason: l);
     }
   });
+
+  group('rework photo popup', () {
+  // Site Photos & Annotation, rework mode: no standalone Retake buttons; tapping the flagged photo offers View Photo / Retake Photo.
+  Future<AppController> bootRework(WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    final c = AppController(store: MemoryLocalStore());
+    await c.init();
+    c.loginWithPin('5678');
+    final created = c.addBoard('s_lakshmi')..mediaCode = SignageCatalog.foamVinyl;
+    c.touchBoard('s_lakshmi', created);
+    for (final id in ['old1', 'ok2']) {
+      c.addPhoto('s_lakshmi', created.id, SitePhoto(id: id, path: 'http://host/$id.jpg', label: 'Front view', capturedAt: DateTime(2026, 12, 7), width: 100, height: 80, unitIds: [for (final u in created.activeUnits) u.id]));
+    }
+    final b = c.shop('s_lakshmi')!.boards.firstWhere((x) => x.id == created.id);
+    b.photos.firstWhere((p) => p.id == 'old1').rework = const PhotoReworkFlag(comment: 'SS-01: Image not clear', reviewerRole: 'Recce Operations');
+    await tester.pumpWidget(ChangeNotifierProvider<AppController>.value(
+      value: c,
+      child: MaterialApp(theme: AppTheme.light(), home: Scaffold(body: SingleChildScrollView(child: PhotoSection(shopId: 's_lakshmi', board: b, editable: true)))),
+    ));
+    await tester.pumpAndSettle();
+    return c;
+  }
+
+  testWidgets('flagged photo: popup with View Photo / Retake Photo, no standalone Retake button, no Gallery; Cancel changes nothing', (tester) async {
+    final c = await bootRework(tester);
+    final before = c.shop('s_lakshmi')!.boards.last.photos.length;
+    expect(find.text('Retake Photo'), findsNothing);
+    expect(find.byKey(const Key('capture_gallery')), findsNothing);
+    await tester.tap(find.byKey(const Key('photo_tile_old1')));
+    await tester.pumpAndSettle();
+    expect(find.text('Rework Photo'), findsOneWidget);
+    expect(find.byKey(const Key('rework_popup_view')), findsOneWidget);
+    expect(find.byKey(const Key('rework_popup_retake')), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.text('Rework Photo'), findsNothing);
+    expect(c.shop('s_lakshmi')!.boards.last.photos.length, before);
+  });
+
+  testWidgets('an unflagged photo keeps its existing tap (no rework popup)', (tester) async {
+    await bootRework(tester);
+    await tester.tap(find.byKey(const Key('photo_tile_ok2')));
+    await tester.pumpAndSettle();
+    expect(find.text('Rework Photo'), findsNothing);
+  });
+
+  });
 }

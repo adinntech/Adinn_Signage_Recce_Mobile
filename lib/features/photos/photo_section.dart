@@ -20,6 +20,7 @@ import '../annotation/photo_tour.dart';
 import '../compare/comparison_screen.dart';
 import '../location/gps_widgets.dart';
 import '../review_comments/photo_comments_screen.dart';
+import '../live_recce/presentation/rework_sheet.dart' show replaceFlaggedPhoto;
 import '../shop/rework_ui.dart';
 import '../survey/markup_entry.dart';
 import '../survey/site_markup_controller.dart';
@@ -104,7 +105,8 @@ class _PhotoSectionState extends State<PhotoSection> {
     await showReworkFeedbackSheet(
       context,
       flag,
-      onOpenEditor: widget.editable ? () => _openWorkspace(photo) : null,
+      onOpenEditor: () => _reworkPopup(photo),
+      openLabel: 'Retake Photo',
     );
     if (mounted) setState(() => _focusId = null);
   }
@@ -250,8 +252,62 @@ class _PhotoSectionState extends State<PhotoSection> {
     }
   }
 
-  Future<void> _capture(ImageSource source) async {
-    if (_busy) return; // one capture at a time (a double tap never opens two cameras)
+  /// Rejected photos the server lets this login replace now although the shop is under review (everything else stays locked).
+  Set<String> get _fixes => context.read<AppController>().correctionIdsOf(widget.shopId);
+  bool get _inFix => context.read<AppController>().inCorrection(widget.shopId);
+
+  /// A photo taken on this phone to replace a rejected one can be marked / opened; a submitted or approved photo never can.
+  bool _canTouch(SitePhoto p) => widget.editable || (_inFix && !p.path.startsWith('http'));
+
+  /// The rejected photo itself (submitted, named by the server's correction scope) while the shop is locked: it may be replaced.
+  /// A reviewer-flagged photo was tapped: "Rework Photo" with View Photo / Retake Photo. Retake goes through the SAME handler as the
+  /// Chat rework sheet (`replaceFlaggedPhoto`: camera only, GPS, `replaces` = the exact server photo id). Retake is offered only when
+  /// the server lets this login replace that photo now (editable rework shop, or the scoped correction while under review).
+  Future<void> _reworkPopup(SitePhoto p) async {
+    final c = context.read<AppController>();
+    final target = c.retakeTarget(widget.shopId, p.id);
+    final offline = !c.isLiveShop(widget.shopId) && widget.editable;
+    final saved = target != null && (target.$1.draftReplacementOf(target.$2) != null || target.$1.pendingReplacementOf(target.$2) != null);
+    final pick = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
+            child: Text(ctx.ui('Rework Photo'), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: AdinnColors.red)),
+          ),
+          if (p.rework != null && p.rework!.comment.trim().isNotEmpty)
+            Padding(padding: const EdgeInsets.fromLTRB(20, 0, 20, 8), child: Text(p.rework!.comment.trim(), style: const TextStyle(color: AdinnColors.red))),
+          if (saved) Padding(padding: const EdgeInsets.fromLTRB(20, 0, 20, 8), child: Text(ctx.ui('Replacement Saved'), style: const TextStyle(color: AdinnColors.success, fontWeight: FontWeight.w700))),
+          ListTile(key: const Key('rework_popup_view'), leading: const Icon(Icons.visibility_outlined), title: Text(ctx.ui('View Photo')), onTap: () => Navigator.pop(ctx, 'view')),
+          if (target != null || offline)
+            ListTile(key: const Key('rework_popup_retake'), leading: const Icon(Icons.photo_camera_outlined, color: AdinnColors.red), title: Text(ctx.ui('Retake Photo')), onTap: () => Navigator.pop(ctx, 'retake')),
+          ListTile(leading: const Icon(Icons.close), title: Text(ctx.ui('Cancel')), onTap: () => Navigator.pop(ctx)),
+        ]),
+      ),
+    );
+    if (!mounted || pick == null) return;
+    if (pick == 'view') return _view(p);
+    if (target != null) {
+      await replaceFlaggedPhoto(context, target.$1, target.$2);
+    } else if (offline) {
+      await _capture(ImageSource.camera, replacing: p);
+    }
+  }
+
+  /// Any reviewer-flagged photo on this board: replacement mode, so the Gallery is not offered (camera + GPS only).
+  bool get _reworkMode => _inFix || widget.board.photos.any((p) => p.rework != null);
+
+  Future<void> _fixSheet(SitePhoto p) async {
+    final flag = context.read<AppController>().reworkFlagsOf(widget.shopId).photo(p.id);
+    if (flag == null) return _view(p);
+    await showReworkFeedbackSheet(context, flag, onOpenEditor: () => _capture(ImageSource.camera, replacing: p), openLabel: 'Replace photo');
+  }
+
+  Future<void> _capture(ImageSource source, {SitePhoto? replacing}) async {
+    if (_busy) return;
+    if (source != ImageSource.camera && (replacing != null || _reworkMode)) return; // never a gallery picture for a reviewer rework // one capture at a time (a double tap never opens two cameras)
     final c = context.read<AppController>();
     // The target is fixed NOW: a slow camera / Retake never moves the photo to another shop or board.
     final shopId = widget.shopId;
@@ -260,7 +316,7 @@ class _PhotoSectionState extends State<PhotoSection> {
     if (fixture != null) {
       final base = await fixture(source);
       if (base == null || !mounted) return;
-      final label = await _labelForNewPhoto();
+      final label = replacing?.label ?? await _labelForNewPhoto();
       if (label == null || !mounted) return;
       if (_isLive && (source != ImageSource.camera || base.geo == null)) {
         showSnack(context, context.ui('Photo not added: GPS location is not available. Turn on location, move to an open area and take it again.'), error: true);
@@ -274,7 +330,8 @@ class _PhotoSectionState extends State<PhotoSection> {
         width: base.width,
         height: base.height,
         geo: source == ImageSource.camera ? base.geo : null,
-        unitIds: _newPhotoUnits,
+        unitIds: replacing?.unitIds ?? _newPhotoUnits,
+        replacesId: replacing?.id,
       );
       c.addPhoto(shopId, boardId, photo);
       await _startTileTour(photo);
@@ -328,7 +385,7 @@ class _PhotoSectionState extends State<PhotoSection> {
       final height = decoded.height;
       decoded.dispose();
       if (!mounted) return;
-      final label = await _labelForNewPhoto();
+      final label = replacing?.label ?? await _labelForNewPhoto();
       if (label == null) {
         // No angle picked: the photo is dropped, never saved under a guessed angle.
         if (!kIsWeb) {
@@ -366,7 +423,8 @@ class _PhotoSectionState extends State<PhotoSection> {
         width: width,
         height: height,
         geo: geo,
-        unitIds: _newPhotoUnits,
+        unitIds: replacing?.unitIds ?? _newPhotoUnits,
+        replacesId: replacing?.id,
       );
       c.addPhoto(shopId, boardId, photo);
       // Verify the tag against the shop's address location on the map (a warning, the photo is kept).
@@ -670,9 +728,11 @@ class _PhotoSectionState extends State<PhotoSection> {
                   label: Text(context.ui('Camera')),
                 ),
               ),
-              const SizedBox(width: 8),
-              Expanded(
+              // Rework replacement is camera-only (live photo + GPS): no Gallery while a reviewer-flagged photo is open on this board.
+              if (!_reworkMode) const SizedBox(width: 8),
+              if (!_reworkMode) Expanded(
                 child: OutlinedButton.icon(
+                  key: const Key('capture_gallery'),
                   onPressed: _busy ? null : () => _capture(ImageSource.gallery),
                   icon: const Icon(Icons.photo_library_outlined),
                   label: Text(context.ui('Gallery')),
@@ -700,6 +760,7 @@ class _PhotoSectionState extends State<PhotoSection> {
               final cols = box.maxWidth > 520 ? 3 : 2;
               const gap = 10.0;
               final cellW = (box.maxWidth - gap * (cols - 1)) / cols;
+              // A rejected photo the server lets us replace gets a Replace Photo button under it: a little more room.
               final ratio = photos.any((p) => p.rework != null) ? 0.66 : 0.78;
               // A photo with drawings shows its Original Photo and its Drawing Photo side by side, so its tile is two cells wide.
               return Wrap(
@@ -737,8 +798,10 @@ class _PhotoSectionState extends State<PhotoSection> {
                     child: InkWell(
                       key: Key('photo_tile_${p.id}'),
                       borderRadius: BorderRadius.circular(10),
-                      onTap: () => !widget.editable
-                          ? _view(p)
+                      onTap: () => p.rework != null && p.path.startsWith('http')
+                          ? _reworkPopup(p)
+                          : !widget.editable
+                          ? (_canTouch(p) ? _openWorkspace(p) : (_inFix && _fixes.contains(p.id) ? _fixSheet(p) : _view(p)))
                           : _tourPhotoId == p.id
                           ? _openFromTour(p)
                           : _openWorkspace(p),

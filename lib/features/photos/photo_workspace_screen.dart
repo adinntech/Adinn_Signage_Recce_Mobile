@@ -190,7 +190,8 @@ class _PhotoWorkspaceScreenState extends State<PhotoWorkspaceScreen>
         ),
       );
     }
-    final editable = c.canEdit(shop);
+    // Locked under review: only a photo taken on this phone to replace a rejected one can be marked (the server checks it too).
+    final editable = c.canEdit(shop) || (c.inCorrection(shop.id) && !photo.path.startsWith('http'));
     final unit = b.unitById(_unitId) ?? b.units.first;
     final media = SignageCatalog.media(b.mediaCode);
     final project = c.project(shop.projectId);
