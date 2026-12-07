@@ -234,7 +234,7 @@ Future<void> openReworkTarget(
           builder: (_) => BoardEditorScreen(
             shopId: shopId,
             boardId: board.id,
-            initialStep: BoardEditorScreen.siteQuestionsStep + 1,
+            initialStep: BoardEditorScreen.photosStep,
             initialUnitId: photo.unitIds.firstOrNull,
             initialPhotoId: photo.id,
           ),

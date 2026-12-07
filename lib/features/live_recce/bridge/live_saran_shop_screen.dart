@@ -7,6 +7,7 @@ import '../../../l10n/l10n.dart';
 import '../../../state/app_controller.dart';
 import '../../live_auth/presentation/live_auth_controller.dart';
 import '../../shop/rework_ui.dart';
+import '../../report/report_service.dart';
 import '../../shop/shop_detail_screen.dart';
 import '../data/live_draft_cache.dart';
 import '../data/live_services.dart';
@@ -52,11 +53,26 @@ class _LiveSaranShopScreenState extends State<LiveSaranShopScreen> with WidgetsB
     final user = context.read<LiveAuthController>().user;
     _app = context.read<AppController>();
     _ctrl = ShopDetailController(s.api, s.queue, widget.siteId, catalog: s.catalog, marked: s.marked);
-    _bridge = LiveShopBridge(app: _app, ctrl: _ctrl, userId: user?.id ?? 'live-user', userName: user?.name ?? 'Vendor', userPhone: user?.phone ?? '', cache: LiveDraftCache());
+    _bridge = LiveShopBridge(
+      app: _app,
+      ctrl: _ctrl,
+      userId: user?.id ?? 'live-user',
+      userName: user?.name ?? 'Vendor',
+      userPhone: user?.phone ?? '',
+      cache: LiveDraftCache(),
+      // The final report PDF is built by the existing report engine (English, all media groups) from the submitted shop data and sent to
+      // the server after a submit. Photo links are refreshed first (the report downloads every picture).
+      renderReport: (siteId) async {
+        await _bridge.refreshPhotoLinks();
+        return ReportService().renderBytes(_app, siteId, requireComplete: true, tamil: false);
+      },
+    );
     unawaited(s.catalog.refresh());
     unawaited(_ctrl.load().then((_) async {
       _bridge.hydrate();
       await _bridge.restoreJournal(); // an unsent draft of an earlier visit (no network, app closed) is shown and sent again
+      final note = await _bridge.retryPendingReport(); // the report PDF of a submit that could not send it
+      if (note != null && mounted) _messenger?.showSnackBar(SnackBar(content: Text(note)));
     }));
     WidgetsBinding.instance.addObserver(this);
   }

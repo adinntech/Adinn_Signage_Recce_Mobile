@@ -653,7 +653,7 @@ void main() {
       _phone(tester);
       final (c, b) = await pair(tester);
       await pump(tester, c, b);
-      await _tap(tester, 'step_next_6');
+      await _tap(tester, 'step_next_${BoardEditorScreen.drawingStep}');
       expect(find.byKey(const Key('done_pending_sheet')), findsOneWidget);
       expect(
         find.textContaining('GSB Single 01 is not complete'),
@@ -674,7 +674,7 @@ void main() {
       b.units[1].checklist.clear();
       await pump(tester, c, b);
       expect(_title(tester), 'GSB Single 01');
-      await _tap(tester, 'step_next_6');
+      await _tap(tester, 'step_next_${BoardEditorScreen.drawingStep}');
       expect(find.byType(BoardEditorScreen), findsOneWidget);
       expect(_title(tester), 'GSB Single 02');
       expect(_step(tester), BoardEditorScreen.siteQuestionsStep);
@@ -687,13 +687,13 @@ void main() {
       // Finish board 02 through the visible form, then DONE twice, quickly.
       await answerThroughUi(tester, c, b, b.units[1]);
       expect(c.boardIssues(b), isEmpty);
-      for (var i = 0; i < 3; i++) {
+      for (var i = 0; i < 4; i++) {
         await _tap(
           tester,
           'step_next_${BoardEditorScreen.siteQuestionsStep + i}',
         );
       }
-      final done = find.byKey(const Key('step_next_6'));
+      final done = find.byKey(const Key('step_next_${BoardEditorScreen.drawingStep}'));
       await tester.ensureVisible(done);
       await tester.pumpAndSettle();
       await tester.tap(done);
@@ -717,7 +717,7 @@ void main() {
       b.units[2].siteAnswers.clear();
       b.units[2].checklist.clear();
       await pump(tester, c, b);
-      await _tap(tester, 'step_next_6');
+      await _tap(tester, 'step_next_${BoardEditorScreen.drawingStep}');
       // Board 02 is already complete: board 03 opens.
       expect(_title(tester), 'GSB Single 03');
     });
@@ -740,11 +740,14 @@ void main() {
       await c.flush();
       store.fail = true;
       await pump(tester, c, b);
-      await _tap(tester, 'step_next_6');
+      await _tap(tester, 'step_next_${BoardEditorScreen.drawingStep}');
       expect(find.byType(BoardEditorScreen), findsOneWidget);
       expect(find.textContaining('Could not save'), findsOneWidget);
       store.fail = false;
-      await _tap(tester, 'step_next_6');
+      // The error snackbar is shown for a few seconds; wait it out so it does not cover the DONE button (the longer stepper puts it lower).
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pumpAndSettle();
+      await _tap(tester, 'step_next_${BoardEditorScreen.drawingStep}');
       expect(find.byType(BoardEditorScreen), findsNothing);
     });
   });
@@ -827,7 +830,7 @@ void main() {
       expect(c.boardIssues(b), isEmpty);
 
       // 4. Drawings step: buttons enabled, board selection popup.
-      for (var i = 0; i < 3; i++) {
+      for (var i = 0; i < 4; i++) {
         await _tap(
           tester,
           'step_next_${BoardEditorScreen.siteQuestionsStep + i}',
@@ -854,7 +857,7 @@ void main() {
 
       // 5. DONE: both boards complete -> the next incomplete media group
       // (Acrylic) opens; back returns to Shop Details.
-      await _tap(tester, 'step_next_6');
+      await _tap(tester, 'step_next_${BoardEditorScreen.drawingStep}');
       expect(
         tester.widget<BoardEditorScreen>(find.byType(BoardEditorScreen)).boardId,
         acrylic.id,

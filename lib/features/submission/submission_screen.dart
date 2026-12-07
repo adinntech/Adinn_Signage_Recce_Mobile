@@ -92,7 +92,7 @@ class _SubmissionScreenState extends State<SubmissionScreen> {
       builder: (ctx) => AlertDialog(
         icon: const Icon(Icons.check_circle, color: AdinnColors.success, size: 48),
         title: Text('Submitted v${out.version ?? ''}'),
-        content: const Text('The recce has been sent for approval. You will see the decision in the Submitted tab.'),
+        content: Text('The recce has been sent for approval. You will see the decision in the Submitted tab.${out.note == null ? '' : '\n\n${out.note}'}'),
         actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK'))],
       ),
     );

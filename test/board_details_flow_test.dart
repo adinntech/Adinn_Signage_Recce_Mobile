@@ -67,6 +67,7 @@ void main() {
       'Board Details',
       'Installation Type',
       'Site Questions',
+      'Sales Manager Details',
       'Site Photos & Annotation',
       'Voice & Text Notes',
       '2D Drawing & 3D Preview',

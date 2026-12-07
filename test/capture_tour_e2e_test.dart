@@ -93,7 +93,7 @@ void main() {
             home: BoardEditorScreen(
               shopId: _shop,
               boardId: b.id,
-              initialStep: BoardEditorScreen.siteQuestionsStep + 1,
+              initialStep: BoardEditorScreen.photosStep,
             ),
           ),
         ),
@@ -192,10 +192,10 @@ void main() {
       expect(groupReportReady(c, s, b), isTrue);
       expect(recceComplete(c, s), isTrue);
       await _toEnd(tester);
-      await tester.tap(find.byKey(const Key('step_next_4')));
+      await tester.tap(find.byKey(const Key('step_next_5')));
       await _pump(tester);
       await _toEnd(tester);
-      await tester.tap(find.byKey(const Key('step_next_5')));
+      await tester.tap(find.byKey(const Key('step_next_6')));
       await _pump(tester);
       await tester.ensureVisible(find.byKey(const Key('open_2d')));
       await tester.tap(find.byKey(const Key('open_2d')));
@@ -355,7 +355,7 @@ void main() {
                 key: UniqueKey(),
                 shopId: _shop,
                 boardId: b.id,
-                initialStep: BoardEditorScreen.siteQuestionsStep + 1,
+                initialStep: BoardEditorScreen.photosStep,
               ),
             ),
           ),
@@ -421,7 +421,7 @@ void main() {
           home: BoardEditorScreen(
             shopId: _shop,
             boardId: b.id,
-            initialStep: BoardEditorScreen.siteQuestionsStep + 1,
+            initialStep: BoardEditorScreen.photosStep,
           ),
         ),
       ),

@@ -53,6 +53,8 @@ Map<String, dynamic> encodeBoardDetails(Board b) {
       'gsbLedSide': b.gsbLedSide,
       if (b.answersArchive.isNotEmpty) 'answersArchive': b.answersArchive,
       'legacyMediaCode': b.legacyMediaCode,
+      // "Same installation: Other" is not one of the server's codes (`base` reads it as empty): kept here so a fresh read restores it.
+      if (SignageCatalog.isOtherInstallation(b.installationCode)) 'otherInstallation': true,
     },
   };
   return {'v': boardDetailsVersion, 'data': _safe(data) as Map<String, dynamic>};
@@ -216,6 +218,10 @@ void applyBoardDetails(Board b, Object? details) {
         base['height'] == now['height'] &&
         base['unit'] == now['unit'];
     _applyUnits(b, data, sizesFresh: sameSize, installFresh: sameMedia);
+    final extras = data['extras'];
+    if (sameMedia && b.installationCode == null && extras is Map && extras['otherInstallation'] == true) {
+      b.installationCode = SignageCatalog.otherInstallation;
+    }
     if (sameSize && b.quantity > 1 && data['sizeMode'] == SizeMode.different.name) b.sizeMode = SizeMode.different;
     _applyPhotos(b, data['photos']);
     _applyExtras(b, data['extras']);

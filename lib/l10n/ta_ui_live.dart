@@ -1,6 +1,28 @@
 // Hand-written Tamil wording for the logged-in (live) home screens.
 // Kept apart from the generated ta_ui_extra.dart so a regeneration never drops it.
 const taUiLive = <String, String>{
+  // Sales Manager Details section of a shop (all optional).
+  'Sales Manager Details': 'விற்பனை மேலாளர் விவரங்கள்',
+  'Sales Person Name': 'விற்பனைப் பணியாளர் பெயர்',
+  'Enter sales person name': 'விற்பனைப் பணியாளர் பெயரை உள்ளிடவும்',
+  'Email': 'மின்னஞ்சல்',
+  'Enter email address': 'மின்னஞ்சல் முகவரியை உள்ளிடவும்',
+  'Phone Number': 'தொலைபேசி எண்',
+  'Enter phone number': 'தொலைபேசி எண்ணை உள்ளிடவும்',
+  'Visiting Card Photo': 'விசிட்டிங் கார்டு புகைப்படம்',
+  'Optional': 'விருப்பத்திற்குரியது',
+  'Optional · No details entered': 'விருப்பத்திற்குரியது · விவரங்கள் இல்லை',
+  'Sales Manager Details saved': 'விற்பனை மேலாளர் விவரங்கள் சேமிக்கப்பட்டன',
+  'Add Visiting Card Photo': 'விசிட்டிங் கார்டு புகைப்படத்தைச் சேர்க்கவும்',
+  'Replace Photo': 'புகைப்படத்தை மாற்றவும்',
+  'Remove Photo': 'புகைப்படத்தை நீக்கவும்',
+  'Enter a valid email address': 'சரியான மின்னஞ்சல் முகவரியை உள்ளிடவும்',
+  'Enter a valid 10-digit mobile number': 'சரியான 10 இலக்க மொபைல் எண்ணை உள்ளிடவும்',
+  'Not saved yet. Tap Retry.': 'இன்னும் சேமிக்கப்படவில்லை. மீண்டும் முயலவும்.',
+  'Could not save the visiting card. The earlier card is unchanged.': 'விசிட்டிங் கார்டைச் சேமிக்க முடியவில்லை. முந்தைய கார்டு மாறவில்லை.',
+  'The picture is larger than 3 MB. Take it again or choose a smaller one.': 'படம் 3 MB-ஐ விடப் பெரியது. மீண்டும் எடுக்கவும் அல்லது சிறியதைத் தேர்வு செய்யவும்.',
+  'Saved on the server for this shop only.': 'இந்தக் கடைக்கு மட்டும் சர்வரில் சேமிக்கப்படும்.',
+  'Sales manager details are saved for live shops after sign-in.': 'உள்நுழைந்த பிறகு நேரடிக் கடைகளுக்கு விற்பனை மேலாளர் விவரங்கள் சேமிக்கப்படும்.',
   // GST number field of a shop.
   'Valid GST number': 'சரியான GST எண்',
   'Checking GST number…': 'GST எண் சரிபார்க்கப்படுகிறது…',

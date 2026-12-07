@@ -1326,3 +1326,29 @@ class ShopDetail {
     );
   }
 }
+
+
+/// Optional sales manager details of one shop of one project (all four parts optional). The visiting card itself is fetched on demand;
+/// here only whether one exists and its name/size.
+class SalesManager {
+  const SalesManager({this.name = '', this.email = '', this.phone = '', this.cardName, this.cardSize = 0});
+  final String name;
+  final String email;
+  final String phone;
+  final String? cardName;
+  final int cardSize;
+
+  bool get hasCard => cardName != null;
+  bool get isEmpty => name.isEmpty && email.isEmpty && phone.isEmpty && !hasCard;
+
+  factory SalesManager.fromJson(Map<String, dynamic> j) {
+    final c = j['card'];
+    return SalesManager(
+      name: (j['name'] ?? '').toString(),
+      email: (j['email'] ?? '').toString(),
+      phone: (j['phone'] ?? '').toString(),
+      cardName: c is Map && (c['name'] ?? '').toString().isNotEmpty ? c['name'].toString() : null,
+      cardSize: c is Map ? ((c['size'] as num?)?.toInt() ?? 0) : 0,
+    );
+  }
+}

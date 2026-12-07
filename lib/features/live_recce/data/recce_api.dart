@@ -450,6 +450,49 @@ class RecceApi {
         await _dio.post<dynamic>('/notifications/read', data: <String, dynamic>{});
       });
 
+  /// Stores the final report PDF of submitted version [versionNo] (`PUT /recce/shops/:siteId/report`, multipart `file` + fields). The
+  /// SERVER decides where it is kept (its storage setting); the phone never names a destination. Repeating it returns the stored record.
+  Future<Map<String, dynamic>> uploadReport(String siteId, Uint8List pdf, {required int versionNo, String scope = 'SHOP', String lang = 'en'}) => _run(() async {
+        final form = FormData.fromMap({
+          'versionNo': '$versionNo',
+          'scope': scope,
+          'lang': lang,
+          'file': MultipartFile.fromBytes(pdf, filename: 'report_v$versionNo.pdf', contentType: DioMediaType('application', 'pdf')),
+        });
+        return _data(await _dio.put<dynamic>('/recce/shops/$siteId/report', data: form));
+      });
+
+  /// The report PDFs the server already holds for this shop (checked before uploading again after a lost answer).
+  Future<List<Map<String, dynamic>>> reports(String siteId) => _run(() async {
+        final r = await _dio.get<dynamic>('/recce/shops/$siteId/reports');
+        final d = r.data is Map ? (r.data as Map)['data'] : null;
+        return [for (final e in (d is List ? d : const [])) if (e is Map) Map<String, dynamic>.from(e)];
+      });
+
+  /// The shop's optional sales manager details (`GET /recce/shops/:siteId/sales-manager`).
+  Future<SalesManager> salesManager(String siteId) => _run(() async => SalesManager.fromJson(_data(await _dio.get<dynamic>('/recce/shops/$siteId/sales-manager'))));
+
+  /// Saves only the given text fields (an omitted field keeps its value, an empty string clears it).
+  Future<SalesManager> saveSalesManager(String siteId, {String? name, String? email, String? phone}) => _run(() async {
+        final body = <String, dynamic>{'name': ?name, 'email': ?email, 'phone': ?phone};
+        return SalesManager.fromJson(_data(await _dio.put<dynamic>('/recce/shops/$siteId/sales-manager', data: body)));
+      });
+
+  /// Stores or replaces the visiting card (multipart `file`). The server decides where it is kept.
+  Future<SalesManager> uploadSalesCard(String siteId, Uint8List bytes, {String filename = 'card.jpg'}) => _run(() async {
+        final png = bytes.length > 3 && bytes[0] == 0x89 && bytes[1] == 0x50;
+        final form = FormData.fromMap({'file': MultipartFile.fromBytes(bytes, filename: filename, contentType: DioMediaType('image', png ? 'png' : 'jpeg'))});
+        return SalesManager.fromJson(_data(await _dio.put<dynamic>('/recce/shops/$siteId/sales-manager/card', data: form)));
+      });
+
+  Future<SalesManager> removeSalesCard(String siteId) => _run(() async => SalesManager.fromJson(_data(await _dio.delete<dynamic>('/recce/shops/$siteId/sales-manager/card'))));
+
+  /// The card picture (authenticated read; never a public link).
+  Future<Uint8List> salesCardBytes(String siteId) => _run(() async {
+        final r = await _dio.get<List<int>>('/recce/shops/$siteId/sales-manager/card', options: Options(responseType: ResponseType.bytes));
+        return Uint8List.fromList(r.data ?? const <int>[]);
+      });
+
   /// Submits a version. The same [idempotencyKey] returns the same version (never a second one).
   /// The server answers the shop detail, or `{duplicate, version, detail}`; both are handled.
   Future<ShopDetail> submit(String siteId, String idempotencyKey, {String? notes}) => _run(() async {

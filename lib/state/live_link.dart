@@ -29,8 +29,11 @@ abstract interface class LiveLinkPhotoRefresh {
 }
 
 class LiveSubmitResult {
-  const LiveSubmitResult({this.problems = const [], this.version});
+  const LiveSubmitResult({this.problems = const [], this.version, this.note});
   final List<String> problems;
   final int? version;
+
+  /// Set when the version WAS submitted but something after it still needs attention (the report PDF did not reach the server yet).
+  final String? note;
   bool get ok => problems.isEmpty;
 }

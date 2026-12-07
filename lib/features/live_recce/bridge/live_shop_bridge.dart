@@ -14,6 +14,7 @@ import '../../../features/survey/site_markup_painter.dart' show MarkupLabels;
 import '../data/live_draft_cache.dart';
 import '../data/marked_copy_outbox.dart';
 import '../data/recce_api.dart';
+import '../data/report_marks.dart';
 import '../data/recce_controllers.dart';
 import '../data/recce_models.dart';
 import 'board_details_codec.dart';
@@ -35,13 +36,42 @@ const otherMediaVoiceMarker = 'Voice note';
 ///    after a short pause; a photo taken on the phone goes through the upload queue into the first free photo place of its board.
 ///  * submit goes through [ShopDetailController.submit], so the server's own checks apply.
 class LiveShopBridge extends ChangeNotifier implements LiveShopLink, LiveLinkPhotoRefresh {
-  LiveShopBridge({required this.app, required this.ctrl, required this.userId, required this.userName, this.userPhone = '', this.cache, this.renderMarked = _renderMarked}) {
+  LiveShopBridge({required this.app, required this.ctrl, required this.userId, required this.userName, this.userPhone = '', this.cache, this.renderMarked = _renderMarked, this.renderReport, this.reportMarks}) {
     ctrl.pruneAnswersOnSave = false;
+    ctrl.localInstallation = _hasLocalInstallation;
     ctrl.addListener(_onCtrl);
+  }
+
+  /// The "Other" installation is not sent to the server (its catalog has no such code, see [_copyBoards]): a unit whose effective
+  /// installation is Other WITH a valid description (text or voice) still has its installation chosen. Never true for a standard code
+  /// the server should hold, nor for an Other installation that was not described.
+  bool _hasLocalInstallation(BoardItem item, String? unitKey) {
+    final b = app.shop(siteId)?.boards.where((x) => x.id == item.key).firstOrNull;
+    if (b == null) return false;
+    final units = [for (final u in b.activeUnits) if (unitKey == null || u.id == unitKey) u];
+    if (units.isEmpty) return false;
+    // A line the server returned WITHOUT units (an older server) has no per-board codes of its own on this phone's copy: the boards'
+    // standard codes, checked against the media, count from the phone's own state. Never a missing or incompatible code.
+    final standardOk = unitKey == null;
+    return units.every((u) {
+      final code = b.installationOf(u);
+      if (SignageCatalog.isOtherInstallation(code)) return u.customInstallation?.isValid ?? false;
+      return standardOk && code != null && (SignageCatalog.allowsInstallation(b, code) || (SignageCatalog.media(b.mediaCode)?.installations.contains(code) ?? false));
+    });
   }
 
   /// The on-device retry journal (null = none, e.g. in a test that does not need it).
   final LiveDraftCache? cache;
+
+  /// Builds the final report PDF of this shop with the phone's existing report engine (null = reports are not sent to the server, e.g. in a
+  /// test). Nothing is stored on the phone by it, so no history entry is made.
+  final Future<Uint8List> Function(String siteId)? renderReport;
+
+  /// Where the "report still to send" marker of a shop is kept (shop id -> version). Defaults to the app's SharedPreferences.
+  final ReportMarks? reportMarks;
+
+  /// Real stage of the report after a submit ("Generating PDF…", "Uploading PDF…"), or null.
+  String? reportStage;
 
   /// Draws the marked copy of a photo (a test gives its own: the real one reads the picture from its file or link).
   final Future<Uint8List?> Function(SitePhoto photo, MarkupLabels labels) renderMarked;
@@ -904,7 +934,56 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink, LiveLinkPho
     await cache?.clear(userId, siteId);
     _hydratedFor = null;
     hydrate();
-    return LiveSubmitResult(version: out.version);
+    // The submitted version's official report PDF goes to the server now. A failure never undoes the submit: it is told and retried.
+    final v = out.version;
+    final note = renderReport != null && v != null ? await syncReport(v) : null;
+    return LiveSubmitResult(version: out.version, note: note);
+  }
+
+  var _reportRun = false;
+
+  /// Generates the final report PDF of submitted version [version] and stores it on the server (once: the server keeps one per version and
+  /// a repeat returns the stored one, so a retry, a double tap or a lost answer never makes a second record). Returns null when the server
+  /// holds the report, else the sentence to show; the marker stays so the next visit of the shop sends it again.
+  Future<String?> syncReport(int version) async {
+    final render = renderReport;
+    if (render == null) return null;
+    if (_reportRun) return 'The report PDF is already being sent.';
+    _reportRun = true;
+    final marks = reportMarks ?? const PrefsReportMarks();
+    await marks.set(siteId, version);
+    try {
+      reportStage = 'Checking report…';
+      notifyListeners();
+      if (!await ctrl.hasReport(version)) {
+        reportStage = 'Generating PDF…';
+        notifyListeners();
+        final bytes = await render(siteId);
+        if (bytes.length < 64 || String.fromCharCodes(bytes.sublist(0, 5)) != '%PDF-') throw StateError('The PDF came out invalid.');
+        reportStage = 'Uploading PDF…';
+        notifyListeners();
+        await ctrl.uploadReport(version, bytes);
+      }
+      await marks.clear(siteId);
+      return null;
+    } catch (e) {
+      return 'Submitted. The report PDF could not be sent to the office yet (${e is StateError ? e.message : e}). It will be sent again when you open this shop.';
+    } finally {
+      _reportRun = false;
+      reportStage = null;
+      if (!_disposed) notifyListeners();
+    }
+  }
+
+  /// A submit whose report did not reach the server (no network, app closed): sent now, once the shop is loaded and unchanged since
+  /// that submit (its data is the submitted version). Returns the sentence to show, or null (nothing pending, or done).
+  Future<String?> retryPendingReport() async {
+    if (renderReport == null || ctrl.detail == null) return null;
+    final v = await (reportMarks ?? const PrefsReportMarks()).get(siteId);
+    if (v == null) return null;
+    final d = ctrl.detail!;
+    if (d.version != v || ctrl.canEdit || ctrl.dirty || hasPending) return null; // newer data than the submitted version: never sent as its report
+    return syncReport(v);
   }
 
   /// Signed photo links last only minutes: read the shop again when they may have run out (the fresh read is shown by the listener).

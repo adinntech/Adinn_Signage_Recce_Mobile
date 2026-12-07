@@ -16,6 +16,7 @@ import 'dashboard_controller.dart';
 import 'notifications_controller.dart';
 import 'recce_api.dart';
 import 'recce_controllers.dart';
+import 'sales_manager_controller.dart';
 import 'upload_queue.dart';
 
 /// Wires the live backend: Dio + token refresh, auth, recce API, upload queue, the shop list, and the Milestone 3 parts (shop chats,
@@ -33,6 +34,7 @@ class LiveServices {
     required this.marked,
   }) {
     // The thread read in a shop also reads that shop's message notifications; new "shops added" news reads the shop list again.
+    salesManagers = SalesManagerHub(api);
     chat.onThreadRead ??= notifications.markSiteMessagesRead;
     notifications.onNewShops ??= () => shops.load(silent: true);
   }
@@ -78,6 +80,9 @@ class LiveServices {
   /// The marked (burned-in) copies of photos on their way to the server (retry, saved on the phone).
   final MarkedCopyOutbox marked;
   final ShopListController shops;
+
+  /// The optional sales manager details of the shops opened in this session (one controller per shop).
+  late final SalesManagerHub salesManagers;
 
   /// Open shop threads and their unread counts.
   final ChatHub chat;
@@ -136,6 +141,7 @@ class LiveServices {
   /// notifications (the poll stops). Safe to call twice.
   void clearLive() {
     shops.reset();
+    salesManagers.reset();
     chat.reset();
     dashboard.reset();
     notifications.reset();

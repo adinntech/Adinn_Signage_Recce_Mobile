@@ -35,6 +35,9 @@ import '../../core/widgets/language_switcher.dart';
 import '../../l10n/l10n.dart';
 import '../notes/other_spec_dialog.dart';
 import 'gst_field.dart';
+import 'sales_manager_section.dart';
+import '../live_recce/data/live_services.dart';
+import '../live_recce/data/sales_manager_controller.dart';
 import 'media_tabs.dart';
 import 'quantity_size_section.dart';
 import 'site_questions_form.dart';
@@ -109,20 +112,27 @@ class BoardEditorScreen extends StatefulWidget {
 
   static const siteQuestionsStep = 3;
 
+  /// Optional sales manager details (name, email, phone, visiting card): never a readiness item.
+  static const salesManagerStep = 4;
+
+  static const photosStep = 5;
+  static const notesStep = 6;
+  static const drawingStep = 7;
+
   /// Editor step that resolves an issue of [section].
   static int stepFor(IssueSection section) => switch (section) {
     IssueSection.media => mediaTypeStep,
     IssueSection.details => boardDetailsStep,
     IssueSection.installation => installationStep,
     IssueSection.questions => siteQuestionsStep,
-    IssueSection.photos => siteQuestionsStep + 1,
+    IssueSection.photos => photosStep,
   };
 
   /// Legacy name kept for callers: there is no separate measurements step
   /// any more, it is part of Board Details.
   static const measurementsStep = boardDetailsStep;
 
-  static const stepCount = 7;
+  static const stepCount = 8;
 
   @override
   State<BoardEditorScreen> createState() => _BoardEditorScreenState();
@@ -163,6 +173,27 @@ class _BoardEditorScreenState extends State<BoardEditorScreen> {
   final _w = TextEditingController();
   final _h = TextEditingController();
   final _note = TextEditingController();
+
+  SalesManagerController? _sales;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    SalesManagerController? next;
+    try {
+      next = context.read<LiveServices>().salesManagers.of(widget.shopId);
+    } catch (_) {
+      next = null; // offline demo / tests without live services
+    }
+    if (identical(next, _sales)) return;
+    _sales?.removeListener(_salesChanged);
+    _sales = next;
+    next?.addListener(_salesChanged);
+  }
+
+  void _salesChanged() {
+    if (mounted) setState(() {});
+  }
 
   @override
   void initState() {
@@ -417,6 +448,7 @@ class _BoardEditorScreenState extends State<BoardEditorScreen> {
     _w.dispose();
     _h.dispose();
     _note.dispose();
+    _sales?.removeListener(_salesChanged);
     super.dispose();
   }
 
@@ -460,7 +492,7 @@ class _BoardEditorScreenState extends State<BoardEditorScreen> {
     if (!_detailsDone(b)) return BoardEditorScreen.boardDetailsStep;
     if (!_installDone(b)) return BoardEditorScreen.installationStep;
     if (!_questionsDone(b)) return BoardEditorScreen.siteQuestionsStep;
-    if (b.photos.isEmpty) return BoardEditorScreen.siteQuestionsStep + 1;
+    if (b.photos.isEmpty) return BoardEditorScreen.photosStep;
     return 0;
   }
 
@@ -1278,6 +1310,19 @@ class _BoardEditorScreenState extends State<BoardEditorScreen> {
                 ],
               ),
       ),
+      // Optional, shop-level (one record for every media group and board of this shop): never counted as pending.
+      Step(
+        title: Text(context.ui('Sales Manager Details')),
+        subtitle: ListenableBuilder(
+          listenable: _sales ?? const _NoListenable(),
+          builder: (_, _) => Text(context.ui(salesManagerSummary(_sales)), key: const Key('sales_manager_subtitle')),
+        ),
+        state: _sales != null && _sales!.hasAny
+            ? StepState.complete
+            : (_step == BoardEditorScreen.salesManagerStep ? StepState.editing : StepState.indexed),
+        isActive: _step >= BoardEditorScreen.salesManagerStep,
+        content: SalesManagerSection(shopId: widget.shopId, enabled: editable),
+      ),
       Step(
         title: Text(context.t.stepSitePhotos),
         subtitle: Text(
@@ -1300,8 +1345,8 @@ class _BoardEditorScreenState extends State<BoardEditorScreen> {
                     : '');
           }(),
         ),
-        state: _state(board.photoRequirement.photoCount > 0, 4, editable),
-        isActive: _step >= 4,
+        state: _state(board.photoRequirement.photoCount > 0, BoardEditorScreen.photosStep, editable),
+        isActive: _step >= BoardEditorScreen.photosStep,
         content: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -1336,10 +1381,10 @@ class _BoardEditorScreenState extends State<BoardEditorScreen> {
         ),
         state: _state(
           board.voiceNotes.isNotEmpty || board.textNote.isNotEmpty,
-          5,
+          BoardEditorScreen.notesStep,
           editable,
         ),
-        isActive: _step >= 5,
+        isActive: _step >= BoardEditorScreen.notesStep,
         content: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -1378,8 +1423,8 @@ class _BoardEditorScreenState extends State<BoardEditorScreen> {
         ),
         state: board.drawingPath != null
             ? StepState.complete
-            : (_step == 6 ? StepState.editing : StepState.indexed),
-        isActive: _step >= 6,
+            : (_step == BoardEditorScreen.drawingStep ? StepState.editing : StepState.indexed),
+        isActive: _step >= BoardEditorScreen.drawingStep,
         content: _DrawingsStep(board: board, onOpen: _openView),
       ),
     ];
@@ -2482,4 +2527,13 @@ class _SidednessChoice extends StatelessWidget {
       ],
     ),
   );
+}
+
+/// A [Listenable] that never changes (the sales manager step of an offline demo shop has nothing to listen to).
+class _NoListenable implements Listenable {
+  const _NoListenable();
+  @override
+  void addListener(VoidCallback listener) {}
+  @override
+  void removeListener(VoidCallback listener) {}
 }

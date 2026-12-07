@@ -323,6 +323,110 @@ void main() {
     });
   });
 
+  group('each physical board resolves its own installation (Same / Different / Other)', () {
+    // A line of [inst].length boards; null = that board has no own code. [line] = the line's own ("Same installation") code.
+    Map<String, dynamic> line(List<String?> inst, {String? line, Map<String, dynamic>? answers}) => _gsb('b1', 1, extra: {
+          'quantity': inst.length,
+          'installationType': ?line,
+          'answers': ?answers,
+          'units': [
+            for (final (i, c) in inst.indexed) {'key': 'b1_u${i + 1}', 'unitNo': i + 1, 'width': 6, 'height': 4, 'unit': 'FT', 'installationType': ?c},
+          ],
+        });
+    List<String> chooseLines(ShopDetailController c) => c.installationProblems(c.boards.first).where((p) => p.contains('choose the installation type')).toList();
+
+    // What the same answers give with "Same installation: [code]" (the rule the line's own code always had).
+    Future<List<String>> sameAs(String code, int qty) async {
+      final s = await _rig([line(List.filled(qty, null), line: code, answers: _allAnswers)]);
+      final out = s.c.installationProblems(s.c.boards.first);
+      s.c.dispose();
+      s.queue.dispose();
+      return out;
+    }
+
+    test('quantity 1: the board\'s own code is its installation (the line holds none)', () async {
+      final r = await _rig([line(['shop_fascia'], answers: _allAnswers)]);
+      expect(chooseLines(r.c), isEmpty);
+      expect(r.c.installationProblems(r.c.boards.first), await sameAs('shop_fascia', 1));
+      r.c.dispose();
+      r.queue.dispose();
+    });
+
+    test('same installation, same or different sizes: every board resolves the line\'s code', () async {
+      final expected = await sameAs('shop_fascia', 2);
+      expect(expected.where((p) => p.contains('installation type')), isEmpty);
+      for (final units in [<String?>[null, null], <String?>['shop_fascia', 'shop_fascia']]) {
+        final r = await _rig([line(units, line: 'shop_fascia', answers: _allAnswers)]);
+        r.c.boards.first.units[1]
+          ..width = 3
+          ..height = 2;
+        expect(r.c.installationProblems(r.c.boards.first), expected, reason: '$units');
+        r.c.dispose();
+        r.queue.dispose();
+      }
+    });
+
+    test('different installations (the line holds none): each board validates its own code; the reported false error is gone', () async {
+      final r = await _rig([line(['shop_fascia', 'wall_mount'], answers: _allAnswers)]);
+      expect(chooseLines(r.c), isEmpty);
+      // The line's answers are board 01's: checked against board 01's OWN installation (shop fascia), never board 02's.
+      expect(r.c.installationProblems(r.c.boards.first), await sameAs('shop_fascia', 2));
+      expect(r.c.problems().where((p) => p.contains('installation type')), isEmpty);
+      r.c.dispose();
+      r.queue.dispose();
+    });
+
+    test('board 02 has no installation: only board 02 is named, board 01\'s code is never copied to it', () async {
+      final r = await _rig([line(['shop_fascia', null], answers: _allAnswers)]);
+      expect(chooseLines(r.c), ['choose the installation type for GSB Board (Glow Sign Board) 02']);
+      expect(r.c.boardInstallDone(r.c.boards.first), isFalse);
+      expect(r.c.problems(), contains('choose the installation type for GSB Board (Glow Sign Board) 02'));
+      expect(r.c.boards.first.units[1].installationType, isNull);
+
+      final first = await _rig([line([null, 'wall_mount'])]);
+      expect(chooseLines(first.c), ['choose the installation type for GSB Board (Glow Sign Board) 01']);
+      for (final x in [r, first]) {
+        x.c.dispose();
+        x.queue.dispose();
+      }
+    });
+
+    test('no board has any installation: the one line as before (named by board when the shop has several)', () async {
+      final r = await _rig([line([null, null])]);
+      expect(r.c.installationProblems(r.c.boards.first), ['choose the installation type']);
+      final two = await _rig([line([null, null]), _gsb('b2', 2)]);
+      expect(two.c.installationProblems(two.c.boards.first), ['GSB-01: choose the installation type']);
+      for (final x in [r, two]) {
+        x.c.dispose();
+        x.queue.dispose();
+      }
+    });
+
+    test('an installation kept on the phone ("Other" with its description) counts only for the board it is set for', () async {
+      final r = await _rig([line([null, null])]);
+      final asked = <String?>[];
+      r.c.localInstallation = (b, unit) {
+        asked.add(unit);
+        return unit == 'b1_u1';
+      };
+      expect(chooseLines(r.c), ['choose the installation type for GSB Board (Glow Sign Board) 02']);
+      expect(asked, containsAll(['b1_u1', 'b1_u2']));
+      r.c.localInstallation = (b, unit) => true; // both boards: Other, described
+      expect(r.c.installationProblems(r.c.boards.first), isEmpty); // its questions are checked by the phone's own editor
+      r.c.localInstallation = (b, unit) => false; // an Other installation that was not described is not chosen
+      expect(r.c.installationProblems(r.c.boards.first), ['choose the installation type']);
+      r.c.dispose();
+      r.queue.dispose();
+    });
+
+    test('a resubmission still never asks (rework asks only for what the reviewer flagged)', () async {
+      final r = await _rig([line([null, null])], version: 1);
+      expect(r.c.installationProblems(r.c.boards.first), isEmpty);
+      r.c.dispose();
+      r.queue.dispose();
+    });
+  });
+
   group('quantity per media type', () {
     test('"+" adds a board like the last one of its type: same size, installation and answers; its own number and no photos; saved at once', () async {
       final r = await _rig([_gsb('b1', 1, extra: {'width': 8, 'installationType': 'shop_fascia', 'answers': {'fascia_material': 'Brick'}})]);

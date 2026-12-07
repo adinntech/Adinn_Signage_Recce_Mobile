@@ -426,12 +426,38 @@ class ShopDetailController extends ChangeNotifier {
     return installationsOf(b).isNotEmpty;
   }
 
+  /// Set by a layer that keeps an installation the server cannot store (the phone's "Other" installation with its description, see
+  /// LiveShopBridge): true when unit [unitKey] of [b] (the whole line when null) has such a valid installation. Null = none.
+  bool Function(BoardItem b, String? unitKey)? localInstallation;
+
+  static String? _code(String? c) => (c ?? '').trim().isEmpty ? null : c!.trim();
+
   /// What is still missing of [b]'s installation requirement, as sentences ("GSB-01: choose the installation type"). Empty = done.
+  ///
+  /// Each physical board (unit) resolves its OWN installation: its own code ("Different installations"), else the line's code ("Same
+  /// installation"), else a valid installation kept on the phone ([localInstallation], "Other"). A unit never borrows another unit's code.
   List<String> installationProblems(BoardItem b) {
     if (!needsInstallation(b)) return const [];
     final who = boards.length > 1 ? '${b.label}: ' : '';
-    final chosen = b.installationType;
-    if (chosen == null || chosen.isEmpty) return ['${who}choose the installation type'];
+    final group = _code(b.installationType);
+    final local = localInstallation;
+    if (b.units.isEmpty) {
+      if (group == null && !(local?.call(b, null) ?? false)) return ['${who}choose the installation type'];
+    } else if (group == null) {
+      final missing = [
+        for (final u in b.units)
+          if (_code(u.installationType) == null && !(local?.call(b, u.key) ?? false)) u,
+      ];
+      if (missing.isNotEmpty && missing.length == b.units.length) return ['${who}choose the installation type'];
+      if (missing.isNotEmpty) {
+        final name = b.name.trim().isEmpty ? b.label : b.name.trim();
+        return [for (final u in missing) '${who}choose the installation type for $name ${u.unitNo.toString().padLeft(2, '0')}'];
+      }
+    }
+    // The line's answers are the first unit's: they are checked against that unit's own installation. A line whose installation is
+    // kept on the phone only ("Other") has its questions checked there.
+    final chosen = group ?? (b.units.isEmpty ? null : _code(b.units.first.installationType));
+    if (chosen == null) return const [];
     return [for (final q in catalog.missingAnswers(mediaOf(b)?.code, chosen, b.answers)) '${who}answer "${q.label}"'];
   }
 
@@ -893,6 +919,15 @@ class ShopDetailController extends ChangeNotifier {
       _notify();
     }
   }
+
+  /// True when the server already holds the official report PDF (combined, English) of [versionNo].
+  Future<bool> hasReport(int versionNo) async {
+    final list = await _api.reports(siteId);
+    return list.any((r) => r['versionNo'] == versionNo && r['scope'] == 'SHOP' && (r['lang'] ?? 'en') == 'en');
+  }
+
+  /// Sends the final report PDF of submitted version [versionNo]. The server keeps one per version: a repeat is harmless.
+  Future<void> uploadReport(int versionNo, Uint8List pdf) => _api.uploadReport(siteId, pdf, versionNo: versionNo);
 
   /// Deletes a draft photo. Returns the server's error text, or null.
   Future<String?> deletePhoto(ShopPhoto p, {String? reason}) async {
