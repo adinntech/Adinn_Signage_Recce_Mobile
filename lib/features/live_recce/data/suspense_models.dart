@@ -149,9 +149,16 @@ class ProjectSuspense {
     this.submittedBills,
     this.excessPaise,
     this.recognizedPaise,
+    this.pendingReturnPaise,
+    this.pendingReturnCount,
   });
 
   final String projectId;
+
+  /// Server `pendingReturnAmount` / `pendingReturnCount`: cash returns waiting for Recce Operations (not yet in `returned`).
+  /// Null = not sent (older server). Display only; never added to any figure on the phone.
+  final int? pendingReturnPaise;
+  final int? pendingReturnCount;
 
   /// Server `excessAmount` (expense above the net issued cash of this project); null = not sent (older server).
   final int? excessPaise;
@@ -232,6 +239,8 @@ class ProjectSuspense {
       submittedBills: SubmittedBills.fromJson(j),
       excessPaise: _paise(j['excessAmount']),
       recognizedPaise: _paise(j['recognizedExpense']),
+      pendingReturnPaise: _paise(j['pendingReturnAmount']),
+      pendingReturnCount: _countOrNull(j['pendingReturnCount']),
     );
   }
 

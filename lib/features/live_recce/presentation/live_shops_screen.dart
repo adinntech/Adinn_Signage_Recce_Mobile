@@ -17,6 +17,7 @@ import '../data/live_services.dart';
 import 'live_shop_screen.dart';
 import 'excess_screens.dart';
 import 'live_widgets.dart';
+import 'recce_returns_screen.dart' show openProjectReturns;
 import 'suspense_widgets.dart';
 
 /// Opens one shop; [tab] is one of [ShopTab] (a notification about a message opens the Chat tab). Null: the shop opens on the step
@@ -93,9 +94,39 @@ class _LiveShopsScreenState extends State<LiveShopsScreen> {
         excessPaise: p?.excessPaise,
         showExcess: p != null,
         onExcessTap: p == null ? null : () => openProjectExcess(context, p, widget.title),
-        action: _submitBillsButton(context, id),
+        action: _moneyActions(context, id, p),
       ),
     );
+  }
+
+  /// Submit Bills, then Return Amount below it (with the server's pending-return figure, if any). In-house only.
+  Widget? _moneyActions(BuildContext context, String projectId, ProjectSuspense? p) {
+    final bills = _submitBillsButton(context, projectId);
+    if (bills == null) return null;
+    final pendingCount = p?.pendingReturnCount ?? 0;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+      bills,
+      const SizedBox(height: 8),
+      OutlinedButton.icon(
+        key: const ValueKey('open-return-amount'),
+        onPressed: () async {
+          await openProjectReturns(context, projectId, widget.title);
+          if (mounted) _loadSuspense();
+        },
+        icon: const Icon(Icons.currency_rupee),
+        label: Text(context.ui('Return Amount')),
+      ),
+      if (pendingCount > 0)
+        Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: Text(
+            context.uf('{0} return(s) pending review · {1}', [pendingCount, formatInr(p?.pendingReturnPaise) ?? '-']),
+            key: const ValueKey('pending-return-note'),
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 12, color: AdinnColors.warning, fontWeight: FontWeight.w600),
+          ),
+        ),
+    ]);
   }
 
   /// In-house only (same gate as the suspense header). The bills screen re-reads the project suspense and dashboard after a

@@ -1225,6 +1225,27 @@ void main() {
       expect(api.projectCalls, isEmpty);
       expect(find.text('Project Suspense'), findsNothing);
       expect(find.text('Shop s1'), findsOneWidget);
+      expect(find.byKey(const ValueKey('open-return-amount')), findsNothing);
+      expect(find.byKey(const ValueKey('open-submit-bills')), findsNothing);
+    });
+
+    testWidgets('in-house: Return Amount below Submit Bills; pending note only from the server keys', (tester) async {
+      final api = _Api()..projects[_pA] = {..._projectJson(_pA, issued: 500, outstanding: 500), 'pendingReturnAmount': 200, 'pendingReturnCount': 2};
+      await pump(tester, _inhouse(), _pA, api: api);
+      final bills = tester.getTopLeft(find.byKey(const ValueKey('open-submit-bills')));
+      final ret = tester.getTopLeft(find.byKey(const ValueKey('open-return-amount')));
+      expect(ret.dy, greaterThan(bills.dy), reason: 'Return Amount sits below Submit Bills');
+      expect(find.text('2 return(s) pending review · ₹200.00'), findsOneWidget);
+      // the Returned tile is the ledger figure only (a pending return is not counted)
+      expect(_tile(tester, SuspenseMetric.returned), '₹0.00');
+      expect(_tile(tester, SuspenseMetric.outstanding), '₹500.00');
+    });
+
+    testWidgets('in-house: no pending note when nothing is pending (or an older server sends no keys)', (tester) async {
+      final api = _Api()..projects[_pA] = _projectJson(_pA, issued: 500, outstanding: 500);
+      await pump(tester, _inhouse(), _pA, api: api);
+      expect(find.byKey(const ValueKey('open-return-amount')), findsOneWidget);
+      expect(find.byKey(const ValueKey('pending-return-note')), findsNothing);
     });
 
     testWidgets('all-shops list (no project) shows no suspense', (

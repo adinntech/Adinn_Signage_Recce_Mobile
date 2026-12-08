@@ -14,6 +14,7 @@ import '../../../data/storage/web_media.dart';
 import 'photo_shrink.dart';
 import 'catalog_data.dart';
 import 'recce_bill_models.dart';
+import 'recce_return_models.dart' show RecceReturn, RecceReturnList;
 import 'recce_models.dart';
 
 String newClientId() => 'c${DateTime.now().microsecondsSinceEpoch}${Random().nextInt(1 << 31)}';
@@ -562,6 +563,75 @@ class RecceApi {
   Future<Uint8List> billFile(String projectId, String billId, String fileId) => _run(() async {
         final r = await _dio.get<List<int>>(
           '${_bills(projectId)}/${Uri.encodeComponent(billId)}/files/${Uri.encodeComponent(fileId)}',
+          options: Options(responseType: ResponseType.bytes),
+        );
+        return Uint8List.fromList(r.data ?? const []);
+      });
+
+  /* ---- in-house cash returns (RECCE_EXECUTIVE only; the server refuses any other login) ---- */
+  String _returns(String projectId) => '/recce/inhouse/projects/${Uri.encodeComponent(projectId)}/returns';
+
+  /// This login's own cash returns of one project, newest first, with what can still be returned.
+  Future<RecceReturnList> returns(String projectId) => _run(() async => RecceReturnList.fromJson(_data(await _dio.get<dynamic>(_returns(projectId)))));
+
+  /// Sends several returns at once (one per row). Screenshots go as `file_<rowKey>`, voice notes as `voice_<rowKey>`; the same
+  /// [idempotencyKey] on a retry returns the first result instead of creating new returns.
+  Future<List<RecceReturn>> submitReturns(String projectId, {required String idempotencyKey, required List<BillDraftRow> rows, required Map<String, int> paiseByKey}) =>
+      _run(() async {
+        final form = FormData();
+        form.fields.add(MapEntry('meta', jsonEncode({
+          'idempotencyKey': idempotencyKey,
+          'returns': [
+            for (final r in rows) {'key': r.key, 'amount': paiseToRupees(paiseByKey[r.key]!), 'description': r.description.trim()},
+          ],
+        })));
+        for (final r in rows) {
+          for (final f in r.files) {
+            form.files.add(MapEntry('file_${r.key}', await MultipartFile.fromFile(f.path, filename: f.name)));
+          }
+          for (final v in r.voice) {
+            form.files.add(MapEntry('voice_${r.key}', await MultipartFile.fromFile(v.path, filename: v.name)));
+          }
+        }
+        final d = _data(await _dio.post<dynamic>(_returns(projectId), data: form));
+        final list = d['returns'];
+        return list is List ? [for (final b in list) if (b is Map) RecceReturn.fromJson(Map<String, dynamic>.from(b))] : <RecceReturn>[];
+      });
+
+  /// Edits / resubmits one return (PENDING or REJECTED only). A new version on the server; a stale [expectedVersion] fails (409).
+  Future<RecceReturn> editReturn(
+    String projectId,
+    String returnId, {
+    required int expectedVersion,
+    required int paise,
+    required String description,
+    required List<String> keepFiles,
+    required List<String> keepVoice,
+    List<LocalBillFile> newFiles = const [],
+    List<LocalBillFile> newVoice = const [],
+  }) =>
+      _run(() async {
+        final form = FormData();
+        form.fields.add(MapEntry('meta', jsonEncode({
+          'expectedVersion': expectedVersion,
+          'amount': paiseToRupees(paise),
+          'description': description.trim(),
+          'keepFiles': keepFiles,
+          'keepVoice': keepVoice,
+        })));
+        for (final f in newFiles) {
+          form.files.add(MapEntry('file', await MultipartFile.fromFile(f.path, filename: f.name)));
+        }
+        for (final v in newVoice) {
+          form.files.add(MapEntry('voice', await MultipartFile.fromFile(v.path, filename: v.name)));
+        }
+        return RecceReturn.fromJson(_data(await _dio.put<dynamic>('${_returns(projectId)}/${Uri.encodeComponent(returnId)}', data: form)));
+      });
+
+  /// Bytes of one of this login's return files (screenshot / voice note).
+  Future<Uint8List> returnFile(String projectId, String returnId, String fileId) => _run(() async {
+        final r = await _dio.get<List<int>>(
+          '${_returns(projectId)}/${Uri.encodeComponent(returnId)}/files/${Uri.encodeComponent(fileId)}',
           options: Options(responseType: ResponseType.bytes),
         );
         return Uint8List.fromList(r.data ?? const []);
