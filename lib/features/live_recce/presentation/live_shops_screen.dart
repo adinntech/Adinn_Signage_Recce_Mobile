@@ -4,13 +4,17 @@ import 'package:provider/provider.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/common_widgets.dart';
+import '../../live_auth/domain/auth_models.dart' show LiveRole;
+import '../../live_auth/presentation/live_auth_controller.dart';
 import '../data/chat_controller.dart';
+import '../data/dashboard_controller.dart';
 import '../data/notifications_controller.dart';
 import '../data/recce_controllers.dart';
 import '../data/recce_models.dart';
 import '../bridge/live_saran_shop_screen.dart';
 import 'live_shop_screen.dart';
 import 'live_widgets.dart';
+import 'suspense_widgets.dart';
 
 /// Opens one shop; [tab] is one of [ShopTab] (a notification about a message opens the Chat tab). Null: the shop opens on the step
 /// the person is at (see [LiveShopScreen.initialTab]).
@@ -35,6 +39,56 @@ class LiveShopsScreen extends StatefulWidget {
 class _LiveShopsScreenState extends State<LiveShopsScreen> {
   final _search = TextEditingController();
   late ShopFilter _filter = widget.initialFilter;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _loadSuspense());
+  }
+
+  @override
+  void didUpdateWidget(LiveShopsScreen old) {
+    super.didUpdateWidget(old);
+    // After the frame: the read notifies listeners, which must not happen while this widget is being built.
+    if (old.projectId != widget.projectId) WidgetsBinding.instance.addPostFrameCallback((_) => _loadSuspense());
+  }
+
+  /// In-house login on one project: its suspense is read when the screen opens and on pull-to-refresh (never on a rebuild).
+  bool _showsSuspense(BuildContext context) {
+    final id = widget.projectId;
+    if (id == null || id.isEmpty) return false;
+    final role = context.read<LiveAuthController?>()?.user?.role;
+    final dash = context.read<FieldDashboardController?>();
+    return role == LiveRole.recceExecutive && dash != null && dash.canSeeSuspense;
+  }
+
+  Future<void> _loadSuspense() async {
+    if (!mounted || !_showsSuspense(context)) return;
+    await context.read<FieldDashboardController>().loadProject(widget.projectId!);
+  }
+
+  Future<void> _refresh(ShopListController list) => Future.wait([list.load(), _loadSuspense()]);
+
+  /// Project Suspense: the six figures of THIS project only (never the overall amount, never another project's).
+  Widget? _suspenseHeader(BuildContext context) {
+    if (!_showsSuspense(context)) return null;
+    final dash = context.watch<FieldDashboardController>();
+    final id = widget.projectId!;
+    final p = dash.projectSuspense(id);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: SuspenseSection(
+        key: ValueKey('project-suspense-$id'),
+        title: 'Project Suspense',
+        mainLabel: 'Project Outstanding Suspense',
+        totals: p?.totals,
+        loading: dash.projectSuspenseLoading(id),
+        error: dash.projectSuspenseError(id),
+        onRetry: _loadSuspense,
+        allocations: p?.allocations ?? const [],
+      ),
+    );
+  }
 
   @override
   void dispose() {
@@ -95,26 +149,31 @@ class _LiveShopsScreenState extends State<LiveShopsScreen> {
   Widget _body(ShopListController list, List<ShopSummary> shown) {
     if (!list.loaded && list.loading) return const Center(child: CircularProgressIndicator());
     if (!list.loaded && list.error != null) return ErrorRetry(message: list.error!, onRetry: list.load);
+    final header = _suspenseHeader(context);
+    final skip = header == null ? 0 : 1;
     return RefreshIndicator(
-      onRefresh: list.load,
+      onRefresh: () => _refresh(list),
       color: AdinnColors.red,
       child: shown.isEmpty
-          ? ListView(children: const [
-              SizedBox(height: 60),
-              EmptyState(icon: Icons.storefront_outlined, title: 'No shops here', message: 'Shops assigned to you by Operations appear here.'),
+          ? ListView(padding: header == null ? null : const EdgeInsets.fromLTRB(16, 4, 16, 24), children: [
+              ?header,
+              const SizedBox(height: 60),
+              const EmptyState(icon: Icons.storefront_outlined, title: 'No shops here', message: 'Shops assigned to you by Operations appear here.'),
             ])
           : ListView.separated(
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-              itemCount: shown.length,
+              itemCount: shown.length + skip,
               separatorBuilder: (_, _) => const SizedBox(height: 10),
-              itemBuilder: (_, i) => ShopCard(
+              itemBuilder: (_, j) => j < skip ? header! : _card(shown, j - skip),
+            ),
+    );
+  }
+
+  Widget _card(List<ShopSummary> shown, int i) => ShopCard(
                 shop: shown[i],
                 showProject: widget.projectId == null,
                 unread: shopUnreadCount(context.read<ChatHub>(), context.read<NotificationsController>(), shown[i].siteId),
                 onTap: () => openShop(context, shown[i].siteId),
                 onReworkTap: () => openShop(context, shown[i].siteId, rework: true),
-              ),
-            ),
-    );
-  }
+              );
 }

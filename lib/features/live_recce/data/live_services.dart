@@ -7,6 +7,7 @@ import '../../../core/network/dio_client.dart';
 import '../../../core/network/token_manager.dart';
 import '../../../core/storage/session_store.dart';
 import '../../live_auth/data/auth_repository.dart';
+import '../../live_auth/domain/auth_models.dart' show LiveRole;
 import '../../live_auth/presentation/live_auth_controller.dart';
 import 'catalog_controller.dart';
 import 'chat_controller.dart';
@@ -67,7 +68,7 @@ class LiveServices {
           queue: queue,
           shops: shops,
           chat: chat ?? ChatHub(api),
-          dashboard: dashboard ?? FieldDashboardController(api),
+          dashboard: dashboard ?? FieldDashboardController(api, canSeeSuspense: () => auth.user?.role == LiveRole.recceExecutive),
           notifications: notifications ?? NotificationsController(api),
           catalog: catalog ?? CatalogController(api),
           marked: marked ?? MarkedCopyOutbox(api, autoRetry: false),

@@ -10,6 +10,7 @@ part 'recce_history_models.dart';
 part 'chat_models.dart';
 part 'unit_version_models.dart';
 part 'dashboard_models.dart';
+part 'suspense_models.dart';
 part 'notification_models.dart';
 
 typedef Json = Map<String, dynamic>;

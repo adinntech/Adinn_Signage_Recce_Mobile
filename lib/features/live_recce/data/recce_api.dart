@@ -446,6 +446,11 @@ class RecceApi {
   /// The field dashboard (`GET /recce/dashboard`): only the shops given to this login.
   Future<FieldDashboard> dashboard() => _run(() async => FieldDashboard.fromJson(_data(await _dio.get<dynamic>('/recce/dashboard'))));
 
+  /// Suspense of ONE project for the signed-in in-house login (`GET /recce/inhouse/projects/:projectId/suspense`, backend
+  /// `suspense.service.ts myProject`; the person always comes from the token). Read-only; vendors get 403.
+  Future<ProjectSuspense> projectSuspense(String projectId) => _run(
+      () async => ProjectSuspense.fromJson(_data(await _dio.get<dynamic>('/recce/inhouse/projects/${Uri.encodeComponent(projectId)}/suspense'))));
+
   /// The bell: the newest notifications and the unread total (`GET /notifications`).
   Future<NotificationFeed> notifications() => _run(() async => NotificationFeed.fromEnvelope((await _dio.get<dynamic>('/notifications')).data));
 

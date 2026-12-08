@@ -6,6 +6,7 @@ import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/common_widgets.dart';
 import '../../../l10n/l10n.dart';
 import '../../../core/widgets/language_switcher.dart';
+import '../../live_auth/domain/auth_models.dart' show LiveRole;
 import '../../live_auth/presentation/live_auth_controller.dart';
 import '../data/chat_controller.dart';
 import '../data/dashboard_controller.dart';
@@ -18,6 +19,7 @@ import 'dashboard_widgets.dart';
 import 'live_shops_screen.dart';
 import 'live_widgets.dart';
 import 'notifications_screen.dart';
+import 'suspense_widgets.dart';
 
 /// Tab numbers of the home shell, so the dashboard can jump to them ("View All", "View Timeline").
 abstract final class HomeTab {
@@ -152,6 +154,11 @@ class _LiveDashboardScreenState extends State<LiveDashboardScreen> {
                         const SizedBox(height: 10),
                         const DashboardNote('Completed = approved by both reviewers on the latest version. An approval of an older version does not count. Pending = assigned shops that are not completed yet.'),
                       ],
+                      // In-house logins only: the server sends `suspense` only to them, and the role is checked again here.
+                      if (user?.role == LiveRole.recceExecutive && dash.canSeeSuspense && data?.suspense != null) ...[
+                        const SizedBox(height: 14),
+                        _OverallSuspense(data!.suspense!),
+                      ],
                       const SizedBox(height: 18),
                       if (attention.isNotEmpty) ...[
                         DashSectionHeader('Needs Your Attention', onAction: () => _open('Rework shops', ShopFilter.rework)),
@@ -277,6 +284,24 @@ class _ExtraNumbers extends StatelessWidget {
           cell(context.ui('Rework rate'), fmtPercent(d.reworkPercent), AdinnColors.red),
         ]),
       ),
+    );
+  }
+}
+
+/// Overall suspense of all projects (open allocations only, as the server sums them): the server's `outstanding` as the main figure,
+/// the other figures from the server or from verified sums; what cannot be added up safely shows "Not available".
+class _OverallSuspense extends StatelessWidget {
+  const _OverallSuspense(this.s);
+  final SuspenseSummary s;
+
+  @override
+  Widget build(BuildContext context) {
+    final counts = s.projectCount != null && s.shopCount != null ? ' · ${context.uf('{0} project(s) · {1} shop(s)', [s.projectCount, s.shopCount])}' : '';
+    return SuspenseSection(
+      title: 'Suspense Summary',
+      subtitle: '${context.ui('All Projects')}$counts',
+      totals: s.totals,
+      note: 'Open allocations only. Fully settled allocations are not included.',
     );
   }
 }
