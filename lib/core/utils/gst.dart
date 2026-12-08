@@ -14,6 +14,7 @@ class GstCheck {
     this.address = '',
     this.entityType = '',
     this.registeredOn = '',
+    this.stateName = '',
   });
 
   final String gstin;
@@ -32,6 +33,9 @@ class GstCheck {
   final String entityType;
   final String registeredOn;
 
+  /// State read from the number itself, e.g. "Tamil Nadu (33)" (also filled when the portal could not be asked).
+  final String stateName;
+
   bool get isVerified => state == 'VERIFIED';
 
   factory GstCheck.fromJson(Map<String, dynamic> j) => GstCheck(
@@ -46,6 +50,7 @@ class GstCheck {
     address: '${j['address'] ?? ''}',
     entityType: '${j['entityType'] ?? ''}',
     registeredOn: '${j['registrationDate'] ?? ''}',
+    stateName: '${j['stateName'] ?? ''}',
   );
 
   Map<String, dynamic> toJson() => {
@@ -60,6 +65,7 @@ class GstCheck {
     if (address.isNotEmpty) 'address': address,
     if (entityType.isNotEmpty) 'entityType': entityType,
     if (registeredOn.isNotEmpty) 'registrationDate': registeredOn,
+    if (stateName.isNotEmpty) 'stateName': stateName,
   };
 
   /// Lines for the report. [tamil] only switches the labels / verdict words;

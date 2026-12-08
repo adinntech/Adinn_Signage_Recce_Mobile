@@ -47,3 +47,9 @@ app.*.map.json
 # Local AI prompt files - Do not push to GitHub
 /prompt
 /prompt.txt
+
+# Gradle caches and JVM crash logs
+.gradle/
+**/.gradle/
+hs_err_pid*.log
+replay_pid*.log
