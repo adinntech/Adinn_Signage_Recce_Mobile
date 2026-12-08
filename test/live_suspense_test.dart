@@ -812,9 +812,8 @@ void main() {
   });
 
   /* ================================================================ widgets */
+  // Estimated / Allocated are no longer tiles (2026-12-08); the server still sends them.
   const supportLabels = [
-    'Estimated Amount',
-    'Allocated Amount',
     'Issued Amount',
     'Settled Amount',
     'Pending Issue',
@@ -851,8 +850,11 @@ void main() {
         for (final l in supportLabels) {
           expect(find.text(l), findsOneWidget, reason: l);
         }
-        expect(_tile(tester, SuspenseMetric.estimated), '₹1,078.20');
-        expect(_tile(tester, SuspenseMetric.allocated), '₹1,078.20');
+        for (final gone in ['Estimated Amount', 'Allocated Amount']) {
+          expect(find.text(gone), findsNothing, reason: gone);
+        }
+        expect(find.byKey(const ValueKey('suspense-estimated')), findsNothing);
+        expect(find.byKey(const ValueKey('suspense-allocated')), findsNothing);
         expect(_tile(tester, SuspenseMetric.issued), '₹1,078.20');
         expect(_tile(tester, SuspenseMetric.settled), '₹0.00');
         expect(_tile(tester, SuspenseMetric.pendingIssue), '₹0.00');
@@ -866,7 +868,7 @@ void main() {
         );
         final est = tester.widget<Text>(
           find.descendant(
-            of: find.byKey(const ValueKey('suspense-estimated')),
+            of: find.byKey(const ValueKey('suspense-issued')),
             matching: find.text('₹1,078.20'),
           ),
         );
@@ -996,8 +998,6 @@ void main() {
       for (final t in [
         'முன்பணச் சுருக்கம்',
         'நிலுவையிலுள்ள முன்பணம்',
-        'மதிப்பிடப்பட்ட தொகை',
-        'ஒதுக்கப்பட்ட தொகை',
         'வழங்கப்பட்ட தொகை',
         'கணக்கு முடிக்கப்பட்ட தொகை',
         'வழங்கப்பட வேண்டிய தொகை',
@@ -1006,10 +1006,12 @@ void main() {
       ]) {
         expect(find.text(t), findsOneWidget, reason: t);
       }
+      expect(find.text('மதிப்பிடப்பட்ட தொகை'), findsNothing);
+      expect(find.text('ஒதுக்கப்பட்ட தொகை'), findsNothing);
       expect(
         find.text('₹1,078.20'),
-        findsNWidgets(4),
-      ); // outstanding, estimated, allocated, issued
+        findsNWidgets(2),
+      ); // outstanding, issued
       expect(tester.takeException(), isNull);
     });
 
@@ -1087,8 +1089,8 @@ void main() {
         expect(find.text('Project Suspense'), findsOneWidget);
         expect(find.text('Project Outstanding Suspense'), findsOneWidget);
         expect(_tile(tester, SuspenseMetric.outstanding), '₹1,250.00');
-        expect(_tile(tester, SuspenseMetric.estimated), '₹2,500.00');
-        expect(_tile(tester, SuspenseMetric.allocated), '₹2,000.00');
+        expect(find.byKey(const ValueKey('suspense-estimated')), findsNothing);
+        expect(find.byKey(const ValueKey('suspense-allocated')), findsNothing);
         expect(_tile(tester, SuspenseMetric.issued), '₹2,000.00');
         expect(_tile(tester, SuspenseMetric.settled), '₹750.00');
         expect(_tile(tester, SuspenseMetric.pendingIssue), '₹0.00');

@@ -206,7 +206,7 @@ class ShopDetailController extends ChangeNotifier {
   final Map<String, String> _swaps = {};
   var _reaping = false;
 
-  bool get canEdit => detail != null && detail!.editable && !detail!.project.closed;
+  bool get canEdit => detail != null && detail!.editable && !detail!.project.closed && !detail!.contactLocked;
   List<UploadItem> get pending => queue.forShop(siteId);
 
   /// Photos stored on the server that the shop read does not list yet: still shown from the phone's own copy ("Processing").
@@ -828,7 +828,8 @@ class ShopDetailController extends ChangeNotifier {
     try {
       var d = await _api.detail(siteId);
       if (_disposed) return;
-      if (d.status == 'NOT_STARTED' && d.editable && !d.project.closed) {
+      // A shop whose contact is not confirmed is never started here (the server would refuse it too).
+      if (d.status == 'NOT_STARTED' && d.editable && !d.project.closed && !d.contactLocked) {
         await _api.start(siteId);
         if (_disposed) return;
         d = await _api.detail(siteId);

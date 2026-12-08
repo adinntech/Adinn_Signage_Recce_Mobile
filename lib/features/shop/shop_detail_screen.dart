@@ -77,9 +77,12 @@ String _unitNameL(BuildContext context, Board b, SignageUnit u) {
 }
 
 class ShopDetailScreen extends StatelessWidget {
-  const ShopDetailScreen({super.key, required this.shopId});
+  const ShopDetailScreen({super.key, required this.shopId, this.afterDetails = const []});
 
   final String shopId;
+
+  /// Extra cards shown right below the shop details (live shops: the contact history). Empty for the offline demo.
+  final List<Widget> afterDetails;
 
   void _openBoard(BuildContext context, String boardId, {BoardIssue? issue}) {
     Navigator.of(context).push(
@@ -256,6 +259,7 @@ class ShopDetailScreen extends StatelessWidget {
               ],
             ),
           ),
+          for (final w in afterDetails) ...[const SizedBox(height: 12), w],
           const SizedBox(height: 12),
           ShopLocationCard(shop: shop, editable: editable),
           if (shop.boards.isNotEmpty) ...[

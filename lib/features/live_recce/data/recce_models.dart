@@ -12,6 +12,7 @@ part 'unit_version_models.dart';
 part 'dashboard_models.dart';
 part 'suspense_models.dart';
 part 'notification_models.dart';
+part 'shop_contact_models.dart';
 
 typedef Json = Map<String, dynamic>;
 
@@ -118,6 +119,7 @@ class ShopSummary {
     this.correctionBoards = 0,
     this.correctionItems = 0,
     this.version = 0,
+    this.contact,
   });
 
   final String siteId;
@@ -144,6 +146,10 @@ class ShopSummary {
   bool get correctionOpen => correctionItems > 0;
   final int version;
 
+  /// Shop contact verification (server; null = older server, nothing to verify).
+  final ShopContactState? contact;
+  bool get onHold => contact?.onHold == true && contact?.required == true;
+
   String get title => shopName ?? siteCode;
 
   factory ShopSummary.fromJson(Json j) => ShopSummary(
@@ -166,6 +172,7 @@ class ShopSummary {
         correctionBoards: _i(j['correction'] is Map ? (j['correction'] as Map)['boards'] : 0),
         correctionItems: _i(j['correction'] is Map ? (j['correction'] as Map)['items'] : 0),
         version: _i(j['version']),
+        contact: ShopContactState.fromJson(j['contact']),
       );
 }
 
@@ -1111,7 +1118,12 @@ class ShopDetail {
     this.reviews = const [],
     this.reworks = const [],
     this.correction = const [],
+    this.contact,
   });
+
+  /// Shop contact verification (server). [contactLocked] = the recce may not start yet (call the owner and confirm first).
+  final ShopContactState? contact;
+  bool get contactLocked => contact?.locked == true;
 
   /// What the server lets this login correct NOW while the shop is still under review (derived there; `editable` stays false).
   final List<CorrectionTarget> correction;
@@ -1352,6 +1364,7 @@ class ShopDetail {
       reviews: [for (final e in _ml(j['reviews'])) ReviewEntry.fromJson(e)],
       reworks: [for (final e in _ml(j['reworks'])) ReworkEntry.fromJson(e)],
       correction: j['correction'] is Map ? [for (final e in _ml((j['correction'] as Map)['targets'])) CorrectionTarget.fromJson(e)] : const [],
+      contact: ShopContactState.fromJson(j['contact']),
     );
   }
 }

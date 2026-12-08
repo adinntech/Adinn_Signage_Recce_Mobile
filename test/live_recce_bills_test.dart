@@ -10,6 +10,7 @@ import 'package:signage_recce/features/live_recce/data/recce_api.dart';
 import 'package:signage_recce/features/live_recce/data/recce_bill_models.dart';
 import 'package:signage_recce/features/live_recce/data/recce_bills_controller.dart';
 import 'package:signage_recce/features/live_recce/data/recce_models.dart';
+import 'package:signage_recce/features/live_recce/presentation/excess_screens.dart';
 import 'package:signage_recce/features/live_recce/presentation/recce_bills_screen.dart';
 import 'package:signage_recce/features/live_recce/presentation/suspense_widgets.dart';
 import 'package:signage_recce/l10n/app_localizations.dart';
@@ -332,21 +333,87 @@ void main() {
   });
 
   group('widgets', () {
-    testWidgets('Submitted Bills & Amount tile shows the server figure; outstanding untouched', (t) async {
+    testWidgets('grid: Issued/Settled, Pending Issue/Returned, Submitted Bills/Excess; no Estimated/Allocated; outstanding full width', (t) async {
+      var taps = 0;
       await t.pumpWidget(_wrap(Scaffold(
         body: SingleChildScrollView(
           child: SuspenseSection(
             title: 'Project Suspense',
-            totals: SuspenseTotals.fromJson({'issued': 1000, 'settled': 250, 'outstanding': 750}),
-            submittedBills: const SubmittedBills(paise: 0, count: 0),
+            totals: SuspenseTotals.fromJson({'estimated': 900, 'allocated': 500, 'issued': 500, 'settled': 0, 'returned': 0, 'pendingIssue': 0, 'outstanding': 500}),
+            submittedBills: const SubmittedBills(paise: 70000, count: 2),
+            excessPaise: 20000,
+            showExcess: true,
+            onExcessTap: () => taps++,
           ),
         ),
       )));
-      expect(find.byKey(const ValueKey('suspense-submitted-bills')), findsOneWidget);
-      expect(find.text('₹750.00'), findsOneWidget);
-      expect(find.text('₹0.00'), findsWidgets);
-      expect(find.text('0 bill(s) waiting for review'), findsOneWidget);
+      expect(find.byKey(const ValueKey('suspense-estimated')), findsNothing);
+      expect(find.byKey(const ValueKey('suspense-allocated')), findsNothing);
+      expect(find.text('Estimated Amount'), findsNothing);
+      expect(find.text('Allocated Amount'), findsNothing);
+      Offset at(String k) => t.getTopLeft(find.byKey(ValueKey(k)));
+      // row order and two columns
+      expect(at('suspense-issued').dy, at('suspense-settled').dy);
+      expect(at('suspense-issued').dx < at('suspense-settled').dx, isTrue);
+      expect(at('suspense-pendingIssue').dy, at('suspense-returned').dy);
+      expect(at('suspense-pendingIssue').dy > at('suspense-issued').dy, isTrue);
+      expect(at('suspense-submitted-bills').dy, at('suspense-excess').dy);
+      expect(at('suspense-submitted-bills').dy > at('suspense-pendingIssue').dy, isTrue);
+      // equal tile height; outstanding spans the full width
+      expect(t.getSize(find.byKey(const ValueKey('suspense-issued'))).height, t.getSize(find.byKey(const ValueKey('suspense-excess'))).height);
+      expect(t.getSize(find.byKey(const ValueKey('suspense-outstanding'))).width > t.getSize(find.byKey(const ValueKey('suspense-issued'))).width * 1.8, isTrue);
+      // Submitted Bills: amount + count; Excess: ₹200 (not ₹700), clickable with a chevron
+      expect(find.descendant(of: find.byKey(const ValueKey('suspense-submitted-bills')), matching: find.text('₹700.00')), findsOneWidget);
+      expect(find.descendant(of: find.byKey(const ValueKey('suspense-submitted-bills')), matching: find.text('2 bill(s)')), findsOneWidget);
+      expect(find.descendant(of: find.byKey(const ValueKey('suspense-excess')), matching: find.text('₹200.00')), findsOneWidget);
+      expect(find.descendant(of: find.byKey(const ValueKey('suspense-excess')), matching: find.byIcon(Icons.chevron_right)), findsOneWidget);
+      await t.tap(find.byKey(const ValueKey('suspense-excess')));
+      expect(taps, 1);
+      expect(t.takeException(), isNull);
     });
+
+    testWidgets('Excess ₹0.00 when there is none; "Not available" when an older server sends nothing', (t) async {
+      await t.pumpWidget(_wrap(Scaffold(
+        body: SingleChildScrollView(
+          child: SuspenseSection(title: 'S', totals: SuspenseTotals.fromJson({'outstanding': 750}), submittedBills: const SubmittedBills(paise: 0, count: 0), excessPaise: 0, showExcess: true),
+        ),
+      )));
+      expect(find.descendant(of: find.byKey(const ValueKey('suspense-excess')), matching: find.text('₹0.00')), findsOneWidget);
+      await t.pumpWidget(_wrap(Scaffold(
+        body: SingleChildScrollView(child: SuspenseSection(title: 'S', totals: SuspenseTotals.fromJson({'outstanding': 750}), showExcess: true)),
+      )));
+      expect(find.descendant(of: find.byKey(const ValueKey('suspense-excess')), matching: find.text('Not available')), findsOneWidget);
+    });
+
+    for (final w in [320.0, 360.0]) {
+      for (final loc in [const Locale('en'), const Locale('ta')]) {
+        testWidgets('tiles fit without overflow at ${w.toInt()} dp (${loc.languageCode})', (t) async {
+          t.view.physicalSize = Size(w * 3, 2400);
+          t.view.devicePixelRatio = 3;
+          addTearDown(t.view.reset);
+          await t.pumpWidget(MaterialApp(
+            theme: AppTheme.light(),
+            locale: loc,
+            supportedLocales: AppLocalizations.supportedLocales,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            home: Scaffold(
+              body: SingleChildScrollView(
+                padding: const EdgeInsets.all(16),
+                child: SuspenseSection(
+                  title: 'Project Suspense',
+                  totals: SuspenseTotals.fromJson({'issued': 1234567.89, 'settled': 1234567.89, 'returned': 1234567.89, 'pendingIssue': 1234567.89, 'outstanding': 1234567.89}),
+                  submittedBills: const SubmittedBills(paise: 123456789, count: 12),
+                  excessPaise: 123456789,
+                  showExcess: true,
+                  onExcessTap: () {},
+                ),
+              ),
+            ),
+          ));
+          expect(t.takeException(), isNull);
+        });
+      }
+    }
 
     testWidgets('no tile when the server sends no bill keys', (t) async {
       await t.pumpWidget(_wrap(Scaffold(body: SingleChildScrollView(child: SuspenseSection(title: 'S', totals: SuspenseTotals.fromJson({'outstanding': 1}))))));
@@ -424,6 +491,89 @@ void main() {
       expect(find.text('பில் 1'), findsOneWidget);
       expect(find.text('இணைப்புகள் *'), findsWidgets);
       expect(t.takeException(), isNull);
+      c.dispose();
+    });
+  });
+
+  group('excess amount', () {
+    test('summary / project parse the server excess; absent or not a number -> null (never 0)', () {
+      final d = SuspenseSummary.fromJson({'outstanding': 1500, 'projectCount': 0, 'projects': <Object>[], 'excessAmount': 200, 'excessProjectCount': 1})!;
+      expect(d.excessPaise, 20000);
+      expect(d.excessProjectCount, 1);
+      expect(SuspenseSummary.fromJson({'outstanding': 1, 'projectCount': 0, 'projects': <Object>[]})!.excessPaise, isNull);
+      final p = ProjectSuspense.fromJson({'projectId': _project, 'outstanding': 500, 'excessAmount': 100.5, 'recognizedExpense': 600.5});
+      expect(p.excessPaise, 10050);
+      expect(p.recognizedPaise, 60050);
+      expect(ProjectSuspense.fromJson({'projectId': _project, 'excessAmount': '200'}).excessPaise, isNull);
+      final x = ExcessSummary.fromJson({
+        'excessAmount': 200,
+        'excessProjectCount': 1,
+        'projects': [
+          {'projectId': 'a', 'code': 'P-1', 'name': 'Alpha', 'issued': 500, 'outstanding': 500, 'settled': 0, 'returned': 0, 'submittedBillsAmount': 700, 'submittedBillsCount': 2, 'recognizedExpense': 700, 'excessAmount': 200, 'billStatus': {'pending': 2, 'settling': 0}, 'lastUpdatedAt': '2026-12-08T10:00:00.000Z'},
+          {'projectId': 'a', 'excessAmount': 999},
+        ],
+      });
+      expect(x.excess, 20000);
+      expect(x.projects.single.excess, 20000, reason: 'duplicate project ids are not listed twice');
+      expect(x.projects.single.pendingBills, 2);
+    });
+
+    testWidgets('dashboard details: total, project card with the breakdown, open bills; empty state; error + retry', (t) async {
+      t.view.physicalSize = const Size(1080, 2400);
+      t.view.devicePixelRatio = 2.5;
+      addTearDown(t.view.reset);
+      var calls = 0;
+      Object? fail = const ApiException(code: 'NETWORK', message: 'Network down');
+      ExcessSummary data = ExcessSummary.fromJson({
+        'excessAmount': 200,
+        'excessProjectCount': 1,
+        'projects': [
+          {'projectId': 'a', 'code': 'P-1', 'name': 'Alpha', 'issued': 500, 'outstanding': 500, 'settled': 0, 'returned': 0, 'submittedBillsAmount': 700, 'submittedBillsCount': 2, 'recognizedExpense': 700, 'excessAmount': 200, 'billStatus': {'pending': 2, 'settling': 0}},
+        ],
+      });
+      final opened = <String>[];
+      await t.pumpWidget(_wrap(ExcessDetailsScreen(
+        load: () async {
+          calls++;
+          if (fail != null) throw fail;
+          return data;
+        },
+        onOpenProject: (_, p) => opened.add(p.projectId),
+      )));
+      await t.pumpAndSettle();
+      expect(find.byKey(const ValueKey('excess-error')), findsOneWidget);
+      fail = null;
+      await t.tap(find.text('Retry'));
+      await t.pumpAndSettle();
+      expect(calls, 2);
+      expect(find.descendant(of: find.byKey(const ValueKey('excess-total')), matching: find.text('₹200.00')), findsOneWidget);
+      expect(find.text('Alpha'), findsOneWidget);
+      expect(find.text('₹700.00'), findsNWidgets(2)); // submitted bills + recognised expense
+      expect(find.text('2 pending review'), findsOneWidget);
+      await t.tap(find.byKey(const ValueKey('excess-open-a')));
+      expect(opened, ['a']);
+      data = const ExcessSummary(excess: 0, projectCount: 0);
+      await t.drag(find.byType(ListView), const Offset(0, 300));
+      await t.pumpAndSettle();
+      expect(find.text('No excess expense'), findsOneWidget);
+    });
+
+    testWidgets('project details: server breakdown and only the open bills (rejected / settled not counted)', (t) async {
+      t.view.physicalSize = const Size(1080, 2400);
+      t.view.devicePixelRatio = 2.5;
+      addTearDown(t.view.reset);
+      final api = _Api()..stored = [_bill('p1', amount: 400), _bill('p2', status: 'REJECTED', amount: 300, reason: 'Blurred photo'), _bill('s1', status: 'SETTLED', amount: 100, editable: false)];
+      final c = RecceBillsController(api, _project);
+      final s = ProjectSuspense.fromJson({'projectId': _project, 'issued': 500, 'settled': 100, 'returned': 0, 'outstanding': 400, 'submittedBillsAmount': 400, 'submittedBillsCount': 1, 'recognizedExpense': 500, 'excessAmount': 0});
+      var opened = 0;
+      await t.pumpWidget(_wrap(ProjectExcessScreen(suspense: s, bills: c, projectName: 'P-1', onOpenBills: (_) async => opened++)));
+      await t.pumpAndSettle();
+      expect(find.byKey(const ValueKey('project-excess-breakdown')), findsOneWidget);
+      expect(find.byKey(const ValueKey('excess-bill-p1')), findsOneWidget);
+      expect(find.byKey(const ValueKey('excess-bill-p2')), findsNothing);
+      expect(find.byKey(const ValueKey('excess-bill-s1')), findsNothing);
+      await t.tap(find.byKey(const ValueKey('excess-open-bills')));
+      expect(opened, 1);
       c.dispose();
     });
   });

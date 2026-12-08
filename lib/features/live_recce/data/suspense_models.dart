@@ -24,7 +24,7 @@ int? _paise(dynamic v) {
 }
 
 int? _countOrNull(dynamic v) => v is num && v.isFinite ? v.toInt() : null;
-Implement In-house Recce Daily Bill Submission & Settlement
+
 /// "Submitted Bills & Amount": bills of this login still waiting for Recce Operations (backend `submittedBillsAmount` rupees,
 /// `submittedBillsCount`). Separate from the seven figures: an approved bill moves into `settled` on the server and leaves this
 /// figure; the phone never adds or subtracts it. Null fields = not sent (older server), shown as "Not available".
@@ -147,9 +147,17 @@ class ProjectSuspense {
     this.allocations = const [],
     this.allocationsValid = true,
     this.submittedBills,
+    this.excessPaise,
+    this.recognizedPaise,
   });
 
   final String projectId;
+
+  /// Server `excessAmount` (expense above the net issued cash of this project); null = not sent (older server).
+  final int? excessPaise;
+
+  /// Server `recognizedExpense` (settled + open bills); null when not sent.
+  final int? recognizedPaise;
 
   /// Bills waiting for review in this project (server value only, never summed on the phone).
   final SubmittedBills? submittedBills;
@@ -222,6 +230,8 @@ class ProjectSuspense {
       allocations: seen.values.toList(),
       allocationsValid: valid,
       submittedBills: SubmittedBills.fromJson(j),
+      excessPaise: _paise(j['excessAmount']),
+      recognizedPaise: _paise(j['recognizedExpense']),
     );
   }
 
@@ -242,9 +252,15 @@ class SuspenseSummary {
     this.projects = const [],
     this.projectsValid = true,
     this.submittedBills,
+    this.excessPaise,
+    this.excessProjectCount,
   });
 
   final SuspenseTotals direct;
+
+  /// Server `excessAmount`: the sum of every project's own excess (no cross-project offset). Null = not sent.
+  final int? excessPaise;
+  final int? excessProjectCount;
 
   /// Bills waiting for review across every project of this login (server value only).
   final SubmittedBills? submittedBills;
@@ -278,6 +294,8 @@ class SuspenseSummary {
       projects: seen.values.toList(),
       projectsValid: valid,
       submittedBills: SubmittedBills.fromJson(j),
+      excessPaise: _paise(j['excessAmount']),
+      excessProjectCount: _countOrNull(j['excessProjectCount']),
     );
   }
 
@@ -334,4 +352,75 @@ String? formatInr(int? paise) {
     grouped = '${parts.join(',')},$last3';
   }
   return '${neg ? '-' : ''}₹$grouped.$fraction';
+}
+
+/// One project of `GET /recce/inhouse/suspense/excess` (only projects with an excess). Every amount is the server value.
+class ExcessProject {
+  const ExcessProject({
+    required this.projectId,
+    this.code,
+    this.name,
+    this.issued,
+    this.outstanding,
+    this.settled,
+    this.returned,
+    this.submittedBills,
+    this.billCount,
+    this.recognized,
+    this.excess,
+    this.pendingBills = 0,
+    this.settlingBills = 0,
+    this.lastUpdatedAt,
+  });
+
+  final String projectId;
+  final String? code;
+  final String? name;
+  final int? issued;
+  final int? outstanding;
+  final int? settled;
+  final int? returned;
+  final int? submittedBills;
+  final int? billCount;
+  final int? recognized;
+  final int? excess;
+  final int pendingBills;
+  final int settlingBills;
+  final DateTime? lastUpdatedAt;
+
+  factory ExcessProject.fromJson(Json j) {
+    final st = j['billStatus'] is Map ? Map<String, dynamic>.from(j['billStatus'] as Map) : const <String, dynamic>{};
+    final at = j['lastUpdatedAt'];
+    return ExcessProject(
+      projectId: _s(j['projectId']) ?? '',
+      code: _s(j['code']),
+      name: _s(j['name']),
+      issued: _paise(j['issued']),
+      outstanding: _paise(j['outstanding']),
+      settled: _paise(j['settled']),
+      returned: _paise(j['returned']),
+      submittedBills: _paise(j['submittedBillsAmount']),
+      billCount: _countOrNull(j['submittedBillsCount']),
+      recognized: _paise(j['recognizedExpense']),
+      excess: _paise(j['excessAmount']),
+      pendingBills: _countOrNull(st['pending']) ?? 0,
+      settlingBills: _countOrNull(st['settling']) ?? 0,
+      lastUpdatedAt: at is String ? DateTime.tryParse(at)?.toLocal() : null,
+    );
+  }
+}
+
+class ExcessSummary {
+  const ExcessSummary({this.excess, this.projectCount, this.projects = const []});
+  final int? excess;
+  final int? projectCount;
+  final List<ExcessProject> projects;
+
+  factory ExcessSummary.fromJson(Json j) {
+    final seen = <String, ExcessProject>{};
+    for (final p in _ml(j['projects']).map(ExcessProject.fromJson)) {
+      if (p.projectId.isNotEmpty) seen.putIfAbsent(p.projectId, () => p);
+    }
+    return ExcessSummary(excess: _paise(j['excessAmount']), projectCount: _countOrNull(j['excessProjectCount']), projects: seen.values.toList());
+  }
 }

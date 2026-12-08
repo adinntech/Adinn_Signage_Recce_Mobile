@@ -452,6 +452,51 @@ class RecceApi {
   Future<ProjectSuspense> projectSuspense(String projectId) => _run(
       () async => ProjectSuspense.fromJson(_data(await _dio.get<dynamic>('/recce/inhouse/projects/${Uri.encodeComponent(projectId)}/suspense'))));
 
+  /// Project-wise excess expense of this in-house login (only projects with an excess; server-calculated).
+  Future<ExcessSummary> myExcess() => _run(() async => ExcessSummary.fromJson(_data(await _dio.get<dynamic>('/recce/inhouse/suspense/excess'))));
+
+  /* ---- shop contact verification (vendor and in-house logins, own shops only) ---- */
+
+  /// The shop's contact state, the hold reasons and the full attempt history.
+  Future<ShopContactView> shopContact(String siteId) => _run(() async => ShopContactView.fromJson(_data(await _dio.get<dynamic>('/recce/shops/$siteId/contact'))));
+
+  /// Records one contact attempt. [idempotencyKey] stays the same for every retry of the same answer, so a lost response never
+  /// creates a second attempt; [expectedAttemptCount] makes an answer from an out-of-date screen fail (409) instead of overwriting.
+  Future<ShopContactView> submitContactAttempt(
+    String siteId, {
+    required String idempotencyKey,
+    required bool attended,
+    required int expectedAttemptCount,
+    String? reasonCode,
+    String remarks = '',
+    List<LocalBillFile> voice = const [],
+    void Function(double)? onProgress,
+  }) =>
+      _run(() async {
+        final form = FormData();
+        form.fields.add(MapEntry('meta', jsonEncode({
+          'idempotencyKey': idempotencyKey,
+          'attended': attended,
+          'expectedAttemptCount': expectedAttemptCount,
+          'reasonCode': ?reasonCode,
+          'remarks': remarks.trim(),
+        })));
+        for (final v in voice) {
+          form.files.add(MapEntry('voice', await MultipartFile.fromFile(v.path, filename: v.name)));
+        }
+        return ShopContactView.fromJson(_data(await _dio.post<dynamic>(
+          '/recce/shops/$siteId/contact-attempts',
+          data: form,
+          onSendProgress: (s, t) => onProgress?.call(t <= 0 ? 0 : s / t),
+        )));
+      });
+
+  /// The audio of one voice note of a contact attempt (authorised download, never a public link).
+  Future<Uint8List> contactVoice(String siteId, String attemptId, String fileId) => _run(() async {
+        final r = await _dio.get<List<int>>('/recce/shops/$siteId/contact-attempts/$attemptId/voice/$fileId', options: Options(responseType: ResponseType.bytes));
+        return Uint8List.fromList(r.data ?? const []);
+      });
+
   /* ---- in-house daily bills (RECCE_EXECUTIVE only; the server refuses any other login) ---- */
   String _bills(String projectId) => '/recce/inhouse/projects/${Uri.encodeComponent(projectId)}/bills';
 

@@ -12,8 +12,10 @@ import '../../shop/shop_detail_screen.dart';
 import '../data/live_draft_cache.dart';
 import '../data/live_services.dart';
 import '../data/recce_controllers.dart';
+import '../data/shop_contact_controller.dart';
 import '../presentation/live_shop_screen.dart';
 import '../presentation/live_widgets.dart';
+import '../presentation/shop_contact_section.dart';
 import 'live_shop_bridge.dart';
 
 /// A shop of the server shown with the shop detail / media type / board editor screens (the same ones the offline prototype uses),
@@ -34,6 +36,8 @@ class LiveSaranShopScreen extends StatefulWidget {
 class _LiveSaranShopScreenState extends State<LiveSaranShopScreen> with WidgetsBindingObserver {
   late final ShopDetailController _ctrl;
   late final LiveShopBridge _bridge;
+  late final ShopContactController _contact;
+  late final LiveServices _services;
   late final AppController _app;
   bool _reworkHandled = false;
 
@@ -50,7 +54,10 @@ class _LiveSaranShopScreenState extends State<LiveSaranShopScreen> with WidgetsB
   void initState() {
     super.initState();
     final s = context.read<LiveServices>();
+    _services = s;
     final user = context.read<LiveAuthController>().user;
+    _contact = ShopContactController(s.api, widget.siteId);
+    unawaited(_contact.load());
     _app = context.read<AppController>();
     _ctrl = ShopDetailController(s.api, s.queue, widget.siteId, catalog: s.catalog, marked: s.marked);
     _bridge = LiveShopBridge(
@@ -83,6 +90,8 @@ class _LiveSaranShopScreenState extends State<LiveSaranShopScreen> with WidgetsB
     if (state == AppLifecycleState.resumed && !_bridge.hasPending) {
       unawaited(_ctrl.refreshIfStale().then((_) => _bridge.hydrate()));
     }
+    // A callback from the owner may have come while the app was in the background: show the server's contact state again.
+    if (state == AppLifecycleState.resumed) unawaited(_contact.load(silent: true));
   }
 
   @override
@@ -90,6 +99,7 @@ class _LiveSaranShopScreenState extends State<LiveSaranShopScreen> with WidgetsB
     WidgetsBinding.instance.removeObserver(this);
     final bridge = _bridge;
     final ctrl = _ctrl;
+    final contact = _contact;
     final messenger = _messenger;
     // What was typed last still goes to the server before the screen lets go of the shop. A failed last save is never dropped
     // silently: leaving is not blocked, but the person is told that the latest changes did not reach the server.
@@ -102,6 +112,7 @@ class _LiveSaranShopScreenState extends State<LiveSaranShopScreen> with WidgetsB
       }
       bridge.dispose();
       ctrl.dispose();
+      contact.dispose();
       if (error != null) showLeaveSaveFailed(messenger, error);
     }());
     super.dispose();
@@ -116,6 +127,20 @@ class _LiveSaranShopScreenState extends State<LiveSaranShopScreen> with WidgetsB
     ));
   }
 
+  /// The server recorded "Yes": read the shop again (it starts as before) and refresh the lists that show its contact status.
+  Future<void> _afterConfirmed() async {
+    await _ctrl.load();
+    if (!mounted) return;
+    _bridge.hydrate();
+    unawaited(_contact.load(silent: true));
+    _refreshLists();
+  }
+
+  void _refreshLists() {
+    unawaited(_services.shops.load(silent: true));
+    unawaited(_services.dashboard.load(silent: true));
+  }
+
   void _openClassic(BuildContext context) {
     Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => LiveShopScreen(siteId: widget.siteId, initialTab: ShopTab.chat)));
   }
@@ -123,8 +148,13 @@ class _LiveSaranShopScreenState extends State<LiveSaranShopScreen> with WidgetsB
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([_ctrl, _bridge]),
+      listenable: Listenable.merge([_ctrl, _bridge, _contact]),
       builder: (context, _) {
+        final detail = _ctrl.detail;
+        // Contact not confirmed yet (server): only the contact verification screen; no recce panel is ever built for this shop.
+        if (detail != null && detail.contactLocked) {
+          return ShopContactGateScreen(detail: detail, contact: _contact, onConfirmed: _afterConfirmed, onHeld: _refreshLists);
+        }
         final loaded = _ctrl.detail != null && _app.shop(widget.siteId) != null;
         if (!loaded) {
           return Scaffold(
@@ -143,7 +173,10 @@ class _LiveSaranShopScreenState extends State<LiveSaranShopScreen> with WidgetsB
         final err = _bridge.syncError;
         return Stack(
           children: [
-            ShopDetailScreen(shopId: widget.siteId),
+            ShopDetailScreen(
+              shopId: widget.siteId,
+              afterDetails: [if (_contact.history.isNotEmpty) ContactHistoryCard(contact: _contact)],
+            ),
             if (err != null)
               Positioned(
                 left: 0,

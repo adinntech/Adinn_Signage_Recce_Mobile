@@ -16,6 +16,7 @@ import '../data/recce_models.dart';
 import '../data/recce_api.dart' show UploadStatus;
 import '../data/upload_queue.dart';
 import 'dashboard_widgets.dart';
+import 'excess_screens.dart';
 import 'live_shops_screen.dart';
 import 'live_widgets.dart';
 import 'notifications_screen.dart';
@@ -303,6 +304,9 @@ class _OverallSuspense extends StatelessWidget {
       totals: s.totals,
       note: 'Open allocations only. Fully settled allocations are not included.',
       submittedBills: s.submittedBills,
+      excessPaise: s.excessPaise,
+      showExcess: true,
+      onExcessTap: () => openExcessDetails(context),
     );
   }
 }

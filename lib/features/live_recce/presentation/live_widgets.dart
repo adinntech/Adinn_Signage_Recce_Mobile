@@ -108,6 +108,25 @@ class ShopCard extends StatelessWidget {
                 ],
               ),
               if (shop.expectedBy != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text('Expected by ${fmtDate(shop.expectedBy!)}', style: const TextStyle(color: AdinnColors.muted, fontSize: 12))),
+              // Shop contact verification (server): On Hold with its latest reason, or still to be called. A started shop shows nothing.
+              if (shop.contact?.required == true && shop.contact?.confirmed != true)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Row(key: ValueKey('shop-contact-${shop.siteId}'), children: [
+                    Icon(shop.onHold ? Icons.pause_circle_outline : Icons.phone_in_talk_outlined, size: 16, color: shop.onHold ? AdinnColors.warning : AdinnColors.info),
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Text(
+                        shop.onHold
+                            ? [context.ui('On Hold'), if (shop.contact?.holdReasonLabel != null) context.ui(shop.contact!.holdReasonLabel!)].join(' — ')
+                            : context.ui('Call the owner to start'),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: shop.onHold ? AdinnColors.warning : AdinnColors.info, fontWeight: FontWeight.w700, fontSize: 13),
+                      ),
+                    ),
+                  ]),
+                ),
               if (shop.reworkOpen)
                 Padding(
                   padding: const EdgeInsets.only(top: 6),

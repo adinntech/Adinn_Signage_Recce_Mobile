@@ -5,45 +5,14 @@ import '../../../core/utils/formatters.dart';
 import '../../../l10n/l10n.dart';
 import '../data/recce_models.dart';
 
-/// The six supporting figures under the main Outstanding tile, in grid order (2 columns x 3 rows). Outstanding is the main figure
-/// and has its own full-width tile ([SuspenseMainTile]).
+/// Supporting figures under the main Outstanding tile (2 columns): Issued / Settled, Pending Issue / Returned; then
+/// Submitted Bills & Amount / Excess Amount ([SuspenseTileGrid]). Estimated and Allocated are not shown as tiles (the server
+/// still sends them and the area-wise allocation details still list them).
 const suspenseTiles = <(SuspenseMetric, String, IconData, Color)>[
-  (
-    SuspenseMetric.estimated,
-    'Estimated Amount',
-    Icons.calculate_outlined,
-    AdinnColors.muted,
-  ),
-  (
-    SuspenseMetric.allocated,
-    'Allocated Amount',
-    Icons.assignment_outlined,
-    AdinnColors.info,
-  ),
-  (
-    SuspenseMetric.issued,
-    'Issued Amount',
-    Icons.payments_outlined,
-    AdinnColors.info,
-  ),
-  (
-    SuspenseMetric.settled,
-    'Settled Amount',
-    Icons.check_circle_outline,
-    AdinnColors.success,
-  ),
-  (
-    SuspenseMetric.pendingIssue,
-    'Pending Issue',
-    Icons.schedule,
-    AdinnColors.warning,
-  ),
-  (
-    SuspenseMetric.returned,
-    'Returned Amount',
-    Icons.keyboard_return,
-    AdinnColors.purple,
-  ),
+  (SuspenseMetric.issued, 'Issued Amount', Icons.payments_outlined, AdinnColors.info),
+  (SuspenseMetric.settled, 'Settled Amount', Icons.check_circle_outline, AdinnColors.success),
+  (SuspenseMetric.pendingIssue, 'Pending Issue', Icons.schedule, AdinnColors.warning),
+  (SuspenseMetric.returned, 'Returned Amount', Icons.keyboard_return, AdinnColors.purple),
 ];
 
 /// Every figure of one allocation, in the order shown when its card is opened.
@@ -82,8 +51,16 @@ class SuspenseSection extends StatelessWidget {
     this.note,
     this.allocations = const [],
     this.submittedBills,
+    this.excessPaise,
+    this.showExcess = false,
+    this.onExcessTap,
     this.action,
   });
+
+  /// Server `excessAmount` (null = not sent: "Not available"). The tile is shown when [showExcess] is true.
+  final int? excessPaise;
+  final bool showExcess;
+  final VoidCallback? onExcessTap;
 
   final String title;
 
@@ -154,12 +131,14 @@ class SuspenseSection extends StatelessWidget {
             paise: t.outstanding,
             subtitle: subtitle,
           ),
-          if (submittedBills != null) ...[
-            const SizedBox(height: 10),
-            SubmittedBillsTile(bills: submittedBills!),
-          ],
           const SizedBox(height: 10),
-          SuspenseTileGrid(totals: t),
+          SuspenseTileGrid(
+            totals: t,
+            submittedBills: submittedBills,
+            excessPaise: excessPaise,
+            showExcess: showExcess,
+            onExcessTap: onExcessTap,
+          ),
           if (note != null) ...[
             const SizedBox(height: 6),
             Text(
@@ -177,71 +156,6 @@ class SuspenseSection extends StatelessWidget {
           action!,
         ],
       ],
-    );
-  }
-}
-
-/// Full-width "Submitted Bills & Amount": bills sent to Recce Operations and not yet approved or rejected. Shown as sent by the
-/// server; approval moves the amount into Settled there (this tile then drops), the phone never recomputes it.
-class SubmittedBillsTile extends StatelessWidget {
-  const SubmittedBillsTile({super.key, required this.bills});
-  final SubmittedBills bills;
-
-  @override
-  Widget build(BuildContext context) {
-    final money = formatInr(bills.paise);
-    final count = bills.count;
-    return Container(
-      key: const ValueKey('suspense-submitted-bills'),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: AdinnColors.warning.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: AdinnColors.warning.withValues(alpha: 0.3)),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)),
-            child: const Icon(Icons.receipt_long_outlined, color: AdinnColors.warning, size: 22),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  context.ui('Submitted Bills & Amount'),
-                  maxLines: 2,
-                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AdinnColors.ink),
-                ),
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    money ?? context.ui('Not available'),
-                    maxLines: 1,
-                    style: TextStyle(
-                      fontSize: money == null ? 15 : 20,
-                      fontWeight: money == null ? FontWeight.w600 : FontWeight.w800,
-                      color: money == null ? AdinnColors.muted : AdinnColors.ink,
-                    ),
-                  ),
-                ),
-                Text(
-                  count == null
-                      ? context.ui('Waiting for review')
-                      : context.uf('{0} bill(s) waiting for review', [count]),
-                  maxLines: 2,
-                  style: const TextStyle(fontSize: 12, color: AdinnColors.muted),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
     );
   }
 }
@@ -337,17 +251,21 @@ class SuspenseMainTile extends StatelessWidget {
   }
 }
 
-/// The six supporting tiles. Height is fixed and grows with the phone's text size, like the dashboard tiles.
+/// The supporting tiles in a 2-column grid of equal height (grows with the phone's text size). Row 3 (Submitted Bills & Amount,
+/// Excess Amount) appears when the server sends the bill figures. Every amount is shown as sent by the server.
 class SuspenseTileGrid extends StatelessWidget {
-  const SuspenseTileGrid({super.key, required this.totals});
+  const SuspenseTileGrid({super.key, required this.totals, this.submittedBills, this.excessPaise, this.showExcess = false, this.onExcessTap});
   final SuspenseTotals totals;
+  final SubmittedBills? submittedBills;
+  final int? excessPaise;
+  final bool showExcess;
+  final VoidCallback? onExcessTap;
 
   @override
   Widget build(BuildContext context) {
-    final scale = (MediaQuery.textScalerOf(context).scale(14) / 14).clamp(
-      1.0,
-      1.6,
-    );
+    final scale = (MediaQuery.textScalerOf(context).scale(14) / 14).clamp(1.0, 1.6);
+    final bills = submittedBills;
+    final excess = excessPaise;
     return GridView(
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
@@ -356,103 +274,113 @@ class SuspenseTileGrid extends StatelessWidget {
         crossAxisCount: 2,
         mainAxisSpacing: 10,
         crossAxisSpacing: 10,
-        mainAxisExtent: 72 * scale,
+        mainAxisExtent: 84 * scale,
       ),
       children: [
         for (final (m, label, icon, color) in suspenseTiles)
+          SuspenseTile(key: ValueKey('suspense-${m.name}'), label: label, icon: icon, color: color, paise: totals.of(m)),
+        if (bills != null)
           SuspenseTile(
-            metric: m,
-            label: label,
-            icon: icon,
-            color: color,
-            paise: totals.of(m),
+            key: const ValueKey('suspense-submitted-bills'),
+            label: 'Submitted Bills & Amount',
+            icon: Icons.receipt_long_outlined,
+            color: AdinnColors.warning,
+            paise: bills.paise,
+            sub: bills.count == null ? null : context.uf('{0} bill(s)', [bills.count]),
+          ),
+        if (showExcess)
+          SuspenseTile(
+            key: const ValueKey('suspense-excess'),
+            label: 'Excess Amount',
+            icon: Icons.account_balance_wallet_outlined,
+            color: AdinnColors.redDark,
+            paise: excess,
+            alert: (excess ?? 0) > 0,
+            onTap: onExcessTap,
           ),
       ],
     );
   }
 }
 
+/// One supporting figure. [alert] shows the amount in the warning colour; [onTap] makes the tile clickable (chevron).
 class SuspenseTile extends StatelessWidget {
   const SuspenseTile({
     super.key,
-    required this.metric,
     required this.label,
     required this.icon,
     required this.color,
     required this.paise,
+    this.sub,
+    this.alert = false,
+    this.onTap,
   });
 
-  final SuspenseMetric metric;
   final String label;
   final IconData icon;
   final Color color;
   final int? paise;
+  final String? sub;
+  final bool alert;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final money = formatInr(paise);
-    return Container(
-      key: ValueKey('suspense-${metric.name}'),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-      decoration: BoxDecoration(
-        color: Colors.white,
+    return Material(
+      color: alert ? AdinnColors.redLight : Colors.white,
+      shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: AdinnColors.line),
+        side: BorderSide(color: alert ? AdinnColors.red.withValues(alpha: 0.35) : AdinnColors.line),
       ),
-      child: Row(
-        children: [
-          Container(
-            width: 34,
-            height: 34,
-            decoration: BoxDecoration(
-              color: color.withValues(alpha: 0.1),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Icon(icon, color: color, size: 19),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    context.ui(label),
-                    maxLines: 1,
-                    style: const TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      color: AdinnColors.muted,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          child: Row(
+            children: [
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(color: color.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(10)),
+                child: Icon(icon, color: color, size: 19),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(context.ui(label), maxLines: 1, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AdinnColors.muted)),
                     ),
-                  ),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        money ?? context.ui('Not available'),
+                        maxLines: 1,
+                        style: money == null
+                            ? const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: AdinnColors.muted)
+                            : TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: alert ? AdinnColors.redDark : AdinnColors.ink, height: 1.2),
+                      ),
+                    ),
+                    if (sub != null)
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Text(sub!, maxLines: 1, style: const TextStyle(fontSize: 11, color: AdinnColors.muted)),
+                      ),
+                  ],
                 ),
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    money ?? context.ui('Not available'),
-                    maxLines: 1,
-                    style: money == null
-                        ? const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                            color: AdinnColors.muted,
-                          )
-                        : const TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w700,
-                            color: AdinnColors.ink,
-                            height: 1.2,
-                          ),
-                  ),
-                ),
-              ],
-            ),
+              ),
+              if (onTap != null) const Icon(Icons.chevron_right, size: 20, color: AdinnColors.muted),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }

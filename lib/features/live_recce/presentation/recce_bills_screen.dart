@@ -60,9 +60,12 @@ String _nameOf(XFile x, String fallbackExt) {
 
 /// Submit Bills / Bill History of one project (in-house recce login only; the server refuses any other login).
 class RecceBillsScreen extends StatefulWidget {
-  const RecceBillsScreen({super.key, required this.controller, required this.projectName});
+  const RecceBillsScreen({super.key, required this.controller, required this.projectName, this.initialTab = 0});
   final RecceBillsController controller;
   final String projectName;
+
+  /// 0 = Submit Bills, 1 = Bill History.
+  final int initialTab;
 
   @override
   State<RecceBillsScreen> createState() => _RecceBillsScreenState();
@@ -81,6 +84,7 @@ class _RecceBillsScreenState extends State<RecceBillsScreen> {
       value: widget.controller,
       child: DefaultTabController(
         length: 2,
+        initialIndex: widget.initialTab.clamp(0, 1),
         child: Builder(
           builder: (context) => PopScope(
             canPop: !widget.controller.submitting,
@@ -302,11 +306,17 @@ class _BillRowCardState extends State<_BillRowCard> {
 
 /// Records .m4a voice notes into the app's temporary folder and lists them with play / remove. Used by the form and the edit sheet.
 class VoiceNotesEditor extends StatefulWidget {
-  const VoiceNotesEditor({super.key, required this.files, required this.onAdd, required this.onRemove, this.enabled = true});
+  const VoiceNotesEditor({super.key, required this.files, required this.onAdd, required this.onRemove, this.enabled = true, this.allowPause = false, this.prefix = 'bill_voice'});
   final List<LocalBillFile> files;
   final ValueChanged<LocalBillFile> onAdd;
   final ValueChanged<LocalBillFile> onRemove;
   final bool enabled;
+
+  /// Offers Pause / Resume while recording (off for the bill form, which keeps its simple record / stop).
+  final bool allowPause;
+
+  /// File name prefix of new recordings.
+  final String prefix;
 
   @override
   State<VoiceNotesEditor> createState() => _VoiceNotesEditorState();
@@ -317,6 +327,7 @@ class _VoiceNotesEditorState extends State<VoiceNotesEditor> {
   String? _path;
   Timer? _ticker;
   Duration _elapsed = Duration.zero;
+  bool _paused = false;
 
   @override
   void dispose() {
@@ -336,27 +347,50 @@ class _VoiceNotesEditorState extends State<VoiceNotesEditor> {
     }
     try {
       final dir = await getTemporaryDirectory();
-      final path = '${dir.path}${Platform.pathSeparator}bill_voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
+      final path = '${dir.path}${Platform.pathSeparator}${widget.prefix}_${DateTime.now().millisecondsSinceEpoch}.m4a';
       _recorder ??= AudioRecorder();
       await _recorder!.start(const RecordConfig(encoder: AudioEncoder.aacLc), path: path);
       if (!mounted) return;
       setState(() {
         _path = path;
         _elapsed = Duration.zero;
+        _paused = false;
       });
       _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
-        if (mounted) setState(() => _elapsed += const Duration(seconds: 1));
+        if (mounted && !_paused) setState(() => _elapsed += const Duration(seconds: 1));
       });
     } catch (_) {
       if (mounted) showSnack(context, context.ui('Could not start recording'), error: true);
     }
   }
 
+  Future<void> _togglePause() async {
+    try {
+      if (_paused) {
+        await _recorder?.resume();
+      } else {
+        await _recorder?.pause();
+      }
+      if (mounted) setState(() => _paused = !_paused);
+    } catch (_) {
+      if (mounted) showSnack(context, context.ui('Could not pause the recording'), error: true);
+    }
+  }
+
   Future<void> _stop() async {
     _ticker?.cancel();
-    final path = await _recorder?.stop() ?? _path;
+    String? path;
+    try {
+      path = await _recorder?.stop() ?? _path;
+    } catch (_) {
+      path = null; // interrupted (call, another app took the microphone): nothing usable was kept
+      if (mounted) showSnack(context, context.ui('The recording was interrupted. Record it again.'), error: true);
+    }
     if (!mounted) return;
-    setState(() => _path = null);
+    setState(() {
+      _path = null;
+      _paused = false;
+    });
     if (path == null || !File(path).existsSync()) return;
     widget.onAdd(LocalBillFile(path: path, name: path.split(Platform.pathSeparator).last));
   }
@@ -374,16 +408,35 @@ class _VoiceNotesEditorState extends State<VoiceNotesEditor> {
             onRemove: widget.enabled && !recording ? () => widget.onRemove(f) : null,
           ),
         ),
-      Align(
-        alignment: Alignment.centerLeft,
-        child: TextButton.icon(
+      Wrap(spacing: 4, children: [
+        TextButton.icon(
+          key: const ValueKey('voice-record'),
           onPressed: !widget.enabled ? null : (recording ? _stop : _start),
           icon: Icon(recording ? Icons.stop_circle_outlined : Icons.mic_none, color: recording ? AdinnColors.red : null),
           label: Text(recording ? '${context.ui('Stop recording')} ${fmtDuration(_elapsed)}' : context.ui('Record voice note')),
         ),
-      ),
+        if (recording && widget.allowPause)
+          TextButton.icon(
+            key: const ValueKey('voice-pause'),
+            onPressed: _togglePause,
+            icon: Icon(_paused ? Icons.play_circle_outline : Icons.pause_circle_outline),
+            label: Text(context.ui(_paused ? 'Resume' : 'Pause')),
+          ),
+      ]),
     ]);
   }
+}
+
+/// A stored voice note (played after an authorised download). Same look as the notes in the bill form.
+class StoredAudioTile extends StatelessWidget {
+  const StoredAudioTile({super.key, required this.label, required this.load});
+  final String label;
+
+  /// Returns a local file path of the audio.
+  final Future<String> Function() load;
+
+  @override
+  Widget build(BuildContext context) => _AudioTile(label: label, load: load);
 }
 
 /// One voice note: play / stop and optional remove. [load] returns a local file path (downloaded first for a stored note).

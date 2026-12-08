@@ -14,9 +14,8 @@ import '../data/recce_controllers.dart';
 import '../data/recce_models.dart';
 import '../bridge/live_saran_shop_screen.dart';
 import '../data/live_services.dart';
-import '../data/recce_bills_controller.dart';
 import 'live_shop_screen.dart';
-import 'recce_bills_screen.dart';
+import 'excess_screens.dart';
 import 'live_widgets.dart';
 import 'suspense_widgets.dart';
 
@@ -91,6 +90,9 @@ class _LiveShopsScreenState extends State<LiveShopsScreen> {
         onRetry: _loadSuspense,
         allocations: p?.allocations ?? const [],
         submittedBills: p?.submittedBills,
+        excessPaise: p?.excessPaise,
+        showExcess: p != null,
+        onExcessTap: p == null ? null : () => openProjectExcess(context, p, widget.title),
         action: _submitBillsButton(context, id),
       ),
     );
@@ -104,13 +106,7 @@ class _LiveShopsScreenState extends State<LiveShopsScreen> {
     return OutlinedButton.icon(
       key: const ValueKey('open-submit-bills'),
       onPressed: () async {
-        final dash = context.read<FieldDashboardController>();
-        final ctrl = RecceBillsController(live.api, projectId, onChanged: () {
-          dash.loadProject(projectId);
-          dash.load(silent: true);
-        });
-        await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => RecceBillsScreen(controller: ctrl, projectName: widget.title)));
-        ctrl.dispose();
+        await openProjectBills(context, projectId, widget.title);
         if (mounted) _loadSuspense();
       },
       icon: const Icon(Icons.receipt_long_outlined),
