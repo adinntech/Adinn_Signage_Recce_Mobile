@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/common_widgets.dart';
+import '../../../l10n/l10n.dart';
 import '../../live_auth/domain/auth_models.dart' show LiveRole;
 import '../../live_auth/presentation/live_auth_controller.dart';
 import '../data/chat_controller.dart';
@@ -12,7 +13,10 @@ import '../data/notifications_controller.dart';
 import '../data/recce_controllers.dart';
 import '../data/recce_models.dart';
 import '../bridge/live_saran_shop_screen.dart';
+import '../data/live_services.dart';
+import '../data/recce_bills_controller.dart';
 import 'live_shop_screen.dart';
+import 'recce_bills_screen.dart';
 import 'live_widgets.dart';
 import 'suspense_widgets.dart';
 
@@ -86,7 +90,31 @@ class _LiveShopsScreenState extends State<LiveShopsScreen> {
         error: dash.projectSuspenseError(id),
         onRetry: _loadSuspense,
         allocations: p?.allocations ?? const [],
+        submittedBills: p?.submittedBills,
+        action: _submitBillsButton(context, id),
       ),
+    );
+  }
+
+  /// In-house only (same gate as the suspense header). The bills screen re-reads the project suspense and dashboard after a
+  /// submit / edit; nothing is recalculated on the phone.
+  Widget? _submitBillsButton(BuildContext context, String projectId) {
+    final live = context.read<LiveServices?>();
+    if (live == null) return null;
+    return OutlinedButton.icon(
+      key: const ValueKey('open-submit-bills'),
+      onPressed: () async {
+        final dash = context.read<FieldDashboardController>();
+        final ctrl = RecceBillsController(live.api, projectId, onChanged: () {
+          dash.loadProject(projectId);
+          dash.load(silent: true);
+        });
+        await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => RecceBillsScreen(controller: ctrl, projectName: widget.title)));
+        ctrl.dispose();
+        if (mounted) _loadSuspense();
+      },
+      icon: const Icon(Icons.receipt_long_outlined),
+      label: Text(context.ui('Submit Bills')),
     );
   }
 

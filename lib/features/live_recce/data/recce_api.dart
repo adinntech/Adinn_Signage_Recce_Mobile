@@ -13,6 +13,7 @@ import '../../../core/utils/gst.dart';
 import '../../../data/storage/web_media.dart';
 import 'photo_shrink.dart';
 import 'catalog_data.dart';
+import 'recce_bill_models.dart';
 import 'recce_models.dart';
 
 String newClientId() => 'c${DateTime.now().microsecondsSinceEpoch}${Random().nextInt(1 << 31)}';
@@ -450,6 +451,76 @@ class RecceApi {
   /// `suspense.service.ts myProject`; the person always comes from the token). Read-only; vendors get 403.
   Future<ProjectSuspense> projectSuspense(String projectId) => _run(
       () async => ProjectSuspense.fromJson(_data(await _dio.get<dynamic>('/recce/inhouse/projects/${Uri.encodeComponent(projectId)}/suspense'))));
+
+  /* ---- in-house daily bills (RECCE_EXECUTIVE only; the server refuses any other login) ---- */
+  String _bills(String projectId) => '/recce/inhouse/projects/${Uri.encodeComponent(projectId)}/bills';
+
+  /// This login's own bills of one project, newest first.
+  Future<RecceBillList> bills(String projectId) => _run(() async => RecceBillList.fromJson(_data(await _dio.get<dynamic>(_bills(projectId)))));
+
+  /// Sends several bills at once (one per row). Files go as `file_<rowKey>` / `voice_<rowKey>`; the same [idempotencyKey] on a retry
+  /// returns the bills of the first call instead of creating new ones. Times come from the server.
+  Future<List<RecceBill>> submitBills(String projectId, {required String idempotencyKey, required List<BillDraftRow> rows, required Map<String, int> paiseByKey}) =>
+      _run(() async {
+        final form = FormData();
+        form.fields.add(MapEntry('meta', jsonEncode({
+          'idempotencyKey': idempotencyKey,
+          'bills': [
+            for (final r in rows) {'key': r.key, 'amount': paiseToRupees(paiseByKey[r.key]!), 'description': r.description.trim()},
+          ],
+        })));
+        for (final r in rows) {
+          for (final f in r.files) {
+            form.files.add(MapEntry('file_${r.key}', await MultipartFile.fromFile(f.path, filename: f.name)));
+          }
+          for (final v in r.voice) {
+            form.files.add(MapEntry('voice_${r.key}', await MultipartFile.fromFile(v.path, filename: v.name)));
+          }
+        }
+        final d = _data(await _dio.post<dynamic>(_bills(projectId), data: form));
+        final list = d['bills'];
+        return list is List ? [for (final b in list) if (b is Map) RecceBill.fromJson(Map<String, dynamic>.from(b))] : <RecceBill>[];
+      });
+
+  /// Edits / resubmits one bill (allowed while PENDING or REJECTED). Creates a new version on the server; [expectedVersion] makes a
+  /// stale edit fail (409) instead of overwriting a newer one.
+  Future<RecceBill> editBill(
+    String projectId,
+    String billId, {
+    required int expectedVersion,
+    required int paise,
+    required String description,
+    required List<String> keepFiles,
+    required List<String> keepVoice,
+    List<LocalBillFile> newFiles = const [],
+    List<LocalBillFile> newVoice = const [],
+  }) =>
+      _run(() async {
+        final form = FormData();
+        form.fields.add(MapEntry('meta', jsonEncode({
+          'expectedVersion': expectedVersion,
+          'amount': paiseToRupees(paise),
+          'description': description.trim(),
+          'keepFiles': keepFiles,
+          'keepVoice': keepVoice,
+        })));
+        for (final f in newFiles) {
+          form.files.add(MapEntry('file', await MultipartFile.fromFile(f.path, filename: f.name)));
+        }
+        for (final v in newVoice) {
+          form.files.add(MapEntry('voice', await MultipartFile.fromFile(v.path, filename: v.name)));
+        }
+        return RecceBill.fromJson(_data(await _dio.put<dynamic>('${_bills(projectId)}/${Uri.encodeComponent(billId)}', data: form)));
+      });
+
+  /// Bytes of one of this login's bill files (picture / PDF / voice note).
+  Future<Uint8List> billFile(String projectId, String billId, String fileId) => _run(() async {
+        final r = await _dio.get<List<int>>(
+          '${_bills(projectId)}/${Uri.encodeComponent(billId)}/files/${Uri.encodeComponent(fileId)}',
+          options: Options(responseType: ResponseType.bytes),
+        );
+        return Uint8List.fromList(r.data ?? const []);
+      });
 
   /// The bell: the newest notifications and the unread total (`GET /notifications`).
   Future<NotificationFeed> notifications() => _run(() async => NotificationFeed.fromEnvelope((await _dio.get<dynamic>('/notifications')).data));

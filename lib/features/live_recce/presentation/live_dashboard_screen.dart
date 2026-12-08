@@ -302,6 +302,7 @@ class _OverallSuspense extends StatelessWidget {
       subtitle: '${context.ui('All Projects')}$counts',
       totals: s.totals,
       note: 'Open allocations only. Fully settled allocations are not included.',
+      submittedBills: s.submittedBills,
     );
   }
 }

@@ -81,9 +81,17 @@ class SuspenseSection extends StatelessWidget {
     this.onRetry,
     this.note,
     this.allocations = const [],
+    this.submittedBills,
+    this.action,
   });
 
   final String title;
+
+  /// "Submitted Bills & Amount" (server value); null = the server sent none, the tile is not shown.
+  final SubmittedBills? submittedBills;
+
+  /// Optional button under the figures (project screen: "Submit Bills").
+  final Widget? action;
   final String mainLabel;
 
   /// Shown under the main amount (e.g. "1 project(s) · 6 shop(s)").
@@ -146,6 +154,10 @@ class SuspenseSection extends StatelessWidget {
             paise: t.outstanding,
             subtitle: subtitle,
           ),
+          if (submittedBills != null) ...[
+            const SizedBox(height: 10),
+            SubmittedBillsTile(bills: submittedBills!),
+          ],
           const SizedBox(height: 10),
           SuspenseTileGrid(totals: t),
           if (note != null) ...[
@@ -160,7 +172,76 @@ class SuspenseSection extends StatelessWidget {
             SuspenseAllocationDetails(allocations: allocations),
           ],
         ],
+        if (action != null) ...[
+          const SizedBox(height: 10),
+          action!,
+        ],
       ],
+    );
+  }
+}
+
+/// Full-width "Submitted Bills & Amount": bills sent to Recce Operations and not yet approved or rejected. Shown as sent by the
+/// server; approval moves the amount into Settled there (this tile then drops), the phone never recomputes it.
+class SubmittedBillsTile extends StatelessWidget {
+  const SubmittedBillsTile({super.key, required this.bills});
+  final SubmittedBills bills;
+
+  @override
+  Widget build(BuildContext context) {
+    final money = formatInr(bills.paise);
+    final count = bills.count;
+    return Container(
+      key: const ValueKey('suspense-submitted-bills'),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AdinnColors.warning.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AdinnColors.warning.withValues(alpha: 0.3)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)),
+            child: const Icon(Icons.receipt_long_outlined, color: AdinnColors.warning, size: 22),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  context.ui('Submitted Bills & Amount'),
+                  maxLines: 2,
+                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AdinnColors.ink),
+                ),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    money ?? context.ui('Not available'),
+                    maxLines: 1,
+                    style: TextStyle(
+                      fontSize: money == null ? 15 : 20,
+                      fontWeight: money == null ? FontWeight.w600 : FontWeight.w800,
+                      color: money == null ? AdinnColors.muted : AdinnColors.ink,
+                    ),
+                  ),
+                ),
+                Text(
+                  count == null
+                      ? context.ui('Waiting for review')
+                      : context.uf('{0} bill(s) waiting for review', [count]),
+                  maxLines: 2,
+                  style: const TextStyle(fontSize: 12, color: AdinnColors.muted),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

@@ -24,6 +24,21 @@ int? _paise(dynamic v) {
 }
 
 int? _countOrNull(dynamic v) => v is num && v.isFinite ? v.toInt() : null;
+Implement In-house Recce Daily Bill Submission & Settlement
+/// "Submitted Bills & Amount": bills of this login still waiting for Recce Operations (backend `submittedBillsAmount` rupees,
+/// `submittedBillsCount`). Separate from the seven figures: an approved bill moves into `settled` on the server and leaves this
+/// figure; the phone never adds or subtracts it. Null fields = not sent (older server), shown as "Not available".
+class SubmittedBills {
+  const SubmittedBills({this.paise, this.count});
+  final int? paise;
+  final int? count;
+
+  /// Null when the server sent neither key.
+  static SubmittedBills? fromJson(Json j) {
+    if (!j.containsKey('submittedBillsAmount') && !j.containsKey('submittedBillsCount')) return null;
+    return SubmittedBills(paise: _paise(j['submittedBillsAmount']), count: _countOrNull(j['submittedBillsCount']));
+  }
+}
 
 /// The seven figures of a suspense summary. Each one is resolved on its own.
 enum SuspenseMetric {
@@ -131,9 +146,13 @@ class ProjectSuspense {
     this.direct = const SuspenseTotals(),
     this.allocations = const [],
     this.allocationsValid = true,
+    this.submittedBills,
   });
 
   final String projectId;
+
+  /// Bills waiting for review in this project (server value only, never summed on the phone).
+  final SubmittedBills? submittedBills;
   final String? code;
   final String? name;
   final int? shops;
@@ -202,6 +221,7 @@ class ProjectSuspense {
       direct: SuspenseTotals.fromJson(j),
       allocations: seen.values.toList(),
       allocationsValid: valid,
+      submittedBills: SubmittedBills.fromJson(j),
     );
   }
 
@@ -221,9 +241,13 @@ class SuspenseSummary {
     this.balanceRevision,
     this.projects = const [],
     this.projectsValid = true,
+    this.submittedBills,
   });
 
   final SuspenseTotals direct;
+
+  /// Bills waiting for review across every project of this login (server value only).
+  final SubmittedBills? submittedBills;
   final int? projectCount;
   final int? shopCount;
   final int? balanceRevision;
@@ -253,6 +277,7 @@ class SuspenseSummary {
       balanceRevision: _countOrNull(j['balanceRevision']),
       projects: seen.values.toList(),
       projectsValid: valid,
+      submittedBills: SubmittedBills.fromJson(j),
     );
   }
 
