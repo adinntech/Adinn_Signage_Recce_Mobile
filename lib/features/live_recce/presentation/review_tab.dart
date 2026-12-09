@@ -51,7 +51,7 @@ class _ReviewTabState extends State<ReviewTab> {
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.all(16),
         children: [
-          ReviewStatusHeader(detail: d),
+          ReviewStatusHeader(detail: d, unitResubmitted: ctrl.unitHistory.any((u) => u.currentVersion > 1)),
           const SizedBox(height: 8),
           Align(
             alignment: Alignment.centerLeft,

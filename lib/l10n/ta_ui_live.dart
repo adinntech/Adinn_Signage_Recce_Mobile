@@ -24,6 +24,7 @@ const taUiLive = <String, String>{
   'View Photo': 'புகைப்படத்தைக் காண்க',
   'Replacement Saved': 'மாற்றுப் புகைப்படம் சேமிக்கப்பட்டது',
   'Photo fix only': 'புகைப்படத் திருத்தம் மட்டும்',
+  'Waiting for Business Team Review': 'வணிகக் குழு மதிப்பாய்வுக்காக காத்திருக்கிறது',
   // Board-wise rework inside the board editor (2026-12-08).
   'Edit Marking': 'குறியிடலைத் திருத்து',
   'Rework Required': 'மறுபணி தேவை',

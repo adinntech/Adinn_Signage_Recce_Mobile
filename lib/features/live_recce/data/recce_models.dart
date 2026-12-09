@@ -1138,6 +1138,14 @@ class ShopDetail {
   Set<String> get correctionPhotoIds => {for (final t in correction) for (final p in t.photos) p.photoId};
   bool get inCorrection => !editable && correction.isNotEmpty;
 
+  /// Display only: a rework was sent back and is now with the reviewers again (no active rework, shop in review). Shown only after the
+  /// server confirmed the resubmission (status / version come from the server). [unitResubmitted] = a board went V1 -> V2 inside this round.
+  bool awaitingBusinessReview({bool unitResubmitted = false}) =>
+      (status == 'SUBMITTED' || status == 'UNDER_REVIEW') &&
+      !inCorrection &&
+      !reworks.any((r) => r.isOpen) &&
+      (version > 1 || unitResubmitted || reworks.isNotEmpty);
+
   final String siteId;
   final String siteCode;
   final String? shopName;

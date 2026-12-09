@@ -245,9 +245,10 @@ class StageDecisionTile extends StatelessWidget {
 /// Status header of the Review tab: the shop's status exactly as the server sent it (UNDER_REVIEW / REWORK_REQUIRED /
 /// APPROVED ...) and the decision of every review stage on the CURRENT version. Nothing is worked out on the phone.
 class ReviewStatusHeader extends StatelessWidget {
-  const ReviewStatusHeader({super.key, required this.detail});
+  const ReviewStatusHeader({super.key, required this.detail, this.unitResubmitted = false});
 
   final ShopDetail detail;
+  final bool unitResubmitted;
 
   @override
   Widget build(BuildContext context) {
@@ -271,6 +272,15 @@ class ReviewStatusHeader extends StatelessWidget {
                 ]),
               ),
             ]),
+            if (d.awaitingBusinessReview(unitResubmitted: unitResubmitted))
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Row(children: [
+                  const Icon(Icons.hourglass_top_outlined, size: 18, color: Color(0xFF1A73E8)),
+                  const SizedBox(width: 6),
+                  Expanded(child: Text(context.ui('Waiting for Business Team Review'), key: const Key('waiting_business_review'), style: const TextStyle(fontWeight: FontWeight.w700, color: Color(0xFF1A73E8)))),
+                ]),
+              ),
             if (d.version == 0)
               const Padding(padding: EdgeInsets.only(top: 8), child: Text('Not submitted yet. Reviewers see this shop after you submit.', style: TextStyle(color: AdinnColors.muted)))
             else if (stages.isEmpty)
