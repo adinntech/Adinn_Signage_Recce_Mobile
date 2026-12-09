@@ -164,8 +164,11 @@ class _MediaTabsState extends State<MediaTabs> {
           final sel = b.id == widget.currentId;
           final st = mediaTabStatus(widget.controller, b);
           final rf = widget.shopId == null ? null : widget.controller.reworkFlagsOf(widget.shopId!);
-          final flagged = rf != null && rf.boardFlagged(b.id);
-          final flagDone = flagged && rf.openForBoard(b.id) == 0;
+          // An open server correction (photo and / or measurement) keeps "Rework Required" on this media group until it is sent
+          // (2026-12-08); a saved draft never turns the flag into "done".
+          final fix = widget.shopId != null && widget.controller.correctionBoardIdsOf(widget.shopId!).contains(b.id);
+          final flagged = fix || (rf != null && rf.boardFlagged(b.id));
+          final flagDone = flagged && !fix && rf != null && rf.openForBoard(b.id) == 0;
           return SizedBox(
             key: sel ? _selectedKey : null,
             child: Material(
@@ -203,11 +206,15 @@ class _MediaTabsState extends State<MediaTabs> {
                             ),
                           ),
                           Text(
-                            context.ui(st.label),
+                            context.ui(fix ? 'Rework Required' : st.label),
+                            key: fix ? Key('media_tab_rework_label_${b.id}') : null,
                             style: TextStyle(
                               fontSize: 10.5,
+                              fontWeight: fix ? FontWeight.w700 : null,
                               color: sel
                                   ? Colors.white70
+                                  : fix
+                                  ? AdinnColors.red
                                   : st == MediaTabStatus.completed
                                   ? AdinnColors.success
                                   : AdinnColors.muted,
@@ -228,7 +235,7 @@ class _MediaTabsState extends State<MediaTabs> {
                           child: ReworkFlagIcon(done: flagDone),
                         ),
                       ],
-                      if (st == MediaTabStatus.completed) ...[
+                      if (st == MediaTabStatus.completed && !fix) ...[
                         const SizedBox(width: 6),
                         Icon(
                           Icons.check_circle,

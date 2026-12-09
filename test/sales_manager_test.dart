@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
@@ -22,6 +23,7 @@ import 'package:signage_recce/features/live_recce/data/recce_controllers.dart';
 import 'package:signage_recce/features/live_recce/data/recce_models.dart';
 import 'package:signage_recce/features/live_recce/data/sales_manager_controller.dart';
 import 'package:signage_recce/features/live_recce/data/upload_queue.dart';
+import 'package:signage_recce/l10n/app_localizations.dart';
 import 'package:signage_recce/l10n/ta_ui.dart';
 import 'package:signage_recce/state/app_controller.dart';
 
@@ -145,14 +147,14 @@ void main() {
         await c.load();
         if (mask & 1 != 0) c.edit('name', 'Arun K');
         if (mask & 2 != 0) c.edit('email', 'Arun@Example.com');
-        if (mask & 4 != 0) c.edit('phone', '+91 98765 43210');
+        if (mask & 4 != 0) c.edit('phone', '0987654321');
         await c.flush();
         if (mask & 8 != 0) await c.setCard(_png);
         final fresh = SalesManagerController(r.api, 's$mask');
         await fresh.load();
         expect(fresh.saved.name, mask & 1 != 0 ? 'Arun K' : '', reason: 'mask $mask');
         expect(fresh.saved.email, mask & 2 != 0 ? 'arun@example.com' : '', reason: 'mask $mask');
-        expect(fresh.saved.phone, mask & 4 != 0 ? '9876543210' : '', reason: 'mask $mask');
+        expect(fresh.saved.phone, mask & 4 != 0 ? '0987654321' : '', reason: 'mask $mask');
         expect(fresh.saved.hasCard, mask & 8 != 0, reason: 'mask $mask');
         expect(salesManagerSummary(fresh), mask == 0 ? 'Optional · No details entered' : 'Sales Manager Details saved');
         c.dispose();
@@ -267,17 +269,33 @@ void main() {
       expect(r.api.server['s1']!.card, [..._png, 2]);
     });
 
-    test('validation: empty is fine; bad email / phone are named; +91 and spaces are accepted', () {
+    test('validation: empty is fine; bad email is named; phone = exactly ten ASCII digits, nothing rewritten (2026-12-08)', () {
       expect(SalesManagerController.emailError(''), isNull);
       expect(SalesManagerController.emailError('a@b.co'), isNull);
       expect(SalesManagerController.emailError('a@b'), isNotNull);
       expect(SalesManagerController.emailError('a b@c.com'), isNotNull);
       expect(SalesManagerController.phoneError(''), isNull);
-      expect(SalesManagerController.phoneError('+91 98765 43210'), isNull);
-      expect(SalesManagerController.phoneError('098765-43210'), isNull);
-      expect(SalesManagerController.phoneError('12345'), isNotNull);
-      expect(SalesManagerController.phoneError('5876543210'), isNotNull);
-      expect(SalesManagerController.normalizePhone('+91 98765 43210'), '9876543210');
+      expect(SalesManagerController.phoneError('9876543210'), isNull);
+      expect(SalesManagerController.phoneError('0012345678'), isNull); // leading zeros are valid and kept
+      expect(SalesManagerController.phoneError('5876543210'), isNull); // any first digit
+      for (final bad in ['+91 98765 43210', '919876543210', '09876543210', '098765-43210', '98765 43210', '12345', '98765abcde', ' 9876543210', '٩٨٧٦٥٤٣٢١٠', '９８７６５４３２１０']) {
+        expect(SalesManagerController.phoneError(bad), 'Phone number must be exactly 10 digits', reason: bad);
+      }
+    });
+
+    test('the phone formatter refuses anything but ASCII digits (typing, paste, autofill) and never cuts a value; deleting works', () {
+      var refused = 0;
+      final f = SalesPhoneFormatter(onRefused: () => refused++);
+      TextEditingValue v(String s) => TextEditingValue(text: s, selection: TextSelection.collapsed(offset: s.length));
+      expect(f.formatEditUpdate(v('98765'), v('987654')).text, '987654');
+      expect(f.formatEditUpdate(v(''), v('0012345678')).text, '0012345678');
+      for (final bad in ['+91 98765 43210', '9876543210 ', '98765-43210', '98765a', '٩٨٧', '９８７', '98765432101']) {
+        expect(f.formatEditUpdate(v('98'), v(bad)).text, '98', reason: bad); // refused as a whole: old value kept, nothing truncated
+      }
+      expect(refused, 7);
+      expect(f.formatEditUpdate(v('+91 98765'), v('+91 9876')).text, '+91 9876'); // an older stored value can be deleted
+      expect(f.formatEditUpdate(v('+91 98765'), v('91 98765')).text, '91 98765');
+      expect(f.formatEditUpdate(v('+91 98765'), v('+91 9876x')).text, '+91 98765');
     });
   });
 
@@ -286,7 +304,8 @@ void main() {
       final r = _rig();
       await t.pumpWidget(_host(r.services, const SalesManagerSection(shopId: 's1', enabled: true)));
       await _settle(t);
-      await t.enterText(find.byKey(const Key('sm_phone')), '98765 43210');
+      expect(t.widget<TextField>(find.byKey(const Key('sm_phone'))).keyboardType, TextInputType.phone);
+      await t.enterText(find.byKey(const Key('sm_phone')), '9876543210');
       await t.enterText(find.byKey(const Key('sm_email')), 'not-an-email');
       await _settle(t);
       expect(r.api.server['s1']!.phone, '9876543210');
@@ -296,6 +315,43 @@ void main() {
       await _settle(t);
       expect(find.text('Enter a valid email address'), findsNothing);
       expect(r.api.server['s1']!.phone, '9876543210'); // the cleared email never touched the phone
+    });
+
+    testWidgets('phone: a paste with +91 / spaces is refused with a message; a partial number is shown as an error and never saved; '
+        'leading zeros are kept; clearing saves an empty value', (t) async {
+      final r = _rig();
+      r.api.server['s1'] = _Rec()..phone = '9123456780';
+      await t.pumpWidget(_host(r.services, const SalesManagerSection(shopId: 's1', enabled: true)));
+      await _settle(t);
+      final phone = find.byKey(const Key('sm_phone'));
+      await t.enterText(phone, '+91 98765 43210');
+      await _settle(t);
+      expect(t.widget<TextField>(phone).controller!.text, '9123456780'); // refused as a whole
+      expect(find.text('Only digits 0-9 are allowed (no +91, spaces or symbols)'), findsOneWidget);
+      await t.enterText(phone, '98765');
+      await _settle(t);
+      expect(find.text('Phone number must be exactly 10 digits'), findsOneWidget);
+      expect(r.api.server['s1']!.phone, '9123456780'); // the saved value is untouched
+      await t.enterText(phone, '0012345678');
+      await _settle(t);
+      expect(find.text('Phone number must be exactly 10 digits'), findsNothing);
+      expect(r.api.server['s1']!.phone, '0012345678');
+      expect(r.api.sent.last['phone'], '0012345678');
+      await t.enterText(phone, '');
+      await _settle(t);
+      expect(r.api.server['s1']!.phone, '');
+    });
+
+    testWidgets('an older stored phone is shown unchanged and is not re-sent when another field is edited', (t) async {
+      final r = _rig();
+      r.api.server['s1'] = _Rec()..phone = '+91 98765 43210';
+      await t.pumpWidget(_host(r.services, const SalesManagerSection(shopId: 's1', enabled: true)));
+      await _settle(t);
+      expect(find.widgetWithText(TextField, '+91 98765 43210'), findsOneWidget);
+      await t.enterText(find.byKey(const Key('sm_name')), 'Arun');
+      await _settle(t);
+      expect(r.api.server['s1']!.phone, '+91 98765 43210');
+      expect(r.api.sent.every((m) => m['phone'] == null), isTrue);
     });
 
     testWidgets('a saved shop shows its details again after the screen is rebuilt (restart / refresh); another shop shows its own', (t) async {
@@ -312,7 +368,7 @@ void main() {
       expect(find.text('arun@example.com'), findsNothing);
     });
 
-    testWidgets('visiting card: add from the gallery, preview, replace, remove (other fields stay); cancel changes nothing', (t) async {
+    testWidgets('visiting card: camera only (no gallery), preview, replace, remove (other fields stay); cancel changes nothing', (t) async {
       final r = _rig();
       r.api.server['s1'] = _Rec()..name = 'Arun';
       var cancel = false;
@@ -329,14 +385,12 @@ void main() {
       cancel = true;
       await t.tap(find.byKey(const Key('sm_card_add')));
       await _settle(t);
-      await t.tap(find.byKey(const Key('sm_card_camera')));
-      await _settle(t);
+      expect(find.byKey(const Key('sm_card_gallery')), findsNothing); // no source sheet: the camera opens at once
+      expect(find.text('Gallery'), findsNothing);
       expect(picked, [ImageSource.camera]);
       expect(r.api.uploads, 0); // cancelled: nothing saved
       cancel = false;
       await t.tap(find.byKey(const Key('sm_card_add')));
-      await _settle(t);
-      await t.tap(find.byKey(const Key('sm_card_gallery')));
       await _settle(t);
       expect(r.api.uploads, 1);
       expect(r.api.server['s1']!.card, _png);
@@ -350,9 +404,8 @@ void main() {
       big = true; // larger than the server's limit: refused before upload
       await t.tap(find.byKey(const Key('sm_card_add')));
       await _settle(t);
-      await t.tap(find.byKey(const Key('sm_card_gallery')));
-      await _settle(t);
       expect(r.api.uploads, 1);
+      expect(picked.every((s) => s == ImageSource.camera), isTrue);
       expect(find.byKey(const Key('sm_pick_error')), findsOneWidget);
       await t.tap(find.byKey(const Key('sm_card_remove')));
       await _settle(t);
@@ -362,6 +415,73 @@ void main() {
       expect(r.api.server['s1']!.name, 'Arun');
       expect(find.text('Add Visiting Card Photo'), findsOneWidget);
     });
+
+    testWidgets('visiting card: refused permission, a missing camera and a failed upload keep the saved card; Retry stores the new one', (t) async {
+      final r = _rig();
+      r.api.server['s1'] = _Rec()..card = _png;
+      Object? fail = PlatformException(code: 'camera_access_denied');
+      Future<XFile?> picker(ImageSource s) async {
+        expect(s, ImageSource.camera);
+        if (fail != null) throw fail;
+        return XFile.fromData(Uint8List.fromList([..._png, 9]), name: 'c.jpg');
+      }
+
+      await t.pumpWidget(_host(r.services, SalesManagerSection(shopId: 's1', enabled: true, picker: picker)));
+      await _settle(t);
+      await t.tap(find.byKey(const Key('sm_card_add')));
+      await _settle(t);
+      expect(find.text('Camera permission is needed. Allow it in Settings and try again.'), findsOneWidget);
+      fail = PlatformException(code: 'no_available_camera');
+      await t.tap(find.byKey(const Key('sm_card_add')));
+      await _settle(t);
+      expect(find.text('The camera could not be opened. Try again.'), findsOneWidget);
+      expect(r.api.uploads, 0);
+      expect(r.api.server['s1']!.card, _png);
+      fail = null;
+      r.api.failUpload = true;
+      await t.tap(find.byKey(const Key('sm_card_add')));
+      await _settle(t);
+      expect(find.byKey(const Key('sm_card_error')), findsOneWidget);
+      expect(r.api.server['s1']!.card, _png); // the earlier card is unchanged
+      r.api.failUpload = false;
+      await t.tap(find.text('Retry').first);
+      await _settle(t);
+      expect(r.api.server['s1']!.card, [..._png, 9]);
+    });
+
+    for (final width in [320.0, 360.0, 400.0]) {
+      for (final ta in [false, true]) {
+        testWidgets('the Sales Person Name label is not clipped inside the editor stepper at $width dp (${ta ? 'Tamil' : 'English'}, text scale 1.3)', (t) async {
+          t.view.physicalSize = Size(width * 3, 2400 * 3);
+          t.view.devicePixelRatio = 3;
+          addTearDown(t.view.reset);
+          final r = _rig();
+          r.api.server['s1'] = _Rec()..name = 'Arunachalam Venkatasubramanian Krishnamoorthy'..phone = '9876543210';
+          await t.pumpWidget(Provider<LiveServices>.value(
+            value: r.services,
+            child: MaterialApp(
+              theme: AppTheme.light(),
+              locale: Locale(ta ? 'ta' : 'en'),
+              supportedLocales: const [Locale('en'), Locale('ta')],
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              builder: (ctx, child) => MediaQuery(data: MediaQuery.of(ctx).copyWith(textScaler: const TextScaler.linear(1.3)), child: child!),
+              home: Scaffold(
+                // The board editor's own stepper settings (contentPadding, no default Continue / Cancel row).
+                body: Stepper(clipBehavior: Clip.hardEdge, contentPadding: const EdgeInsets.fromLTRB(56, 4, 16, 16), controlsBuilder: (_, _) => const SizedBox.shrink(), steps: [
+                  Step(title: const Text('Sales Manager Details'), isActive: true, content: SalesManagerSection(key: const Key('sms'), shopId: 's1', enabled: true)),
+                ]),
+              ),
+            ),
+          ));
+          await _settle(t);
+          final label = find.text(ta ? TaUi.tr('Sales Person Name')! : 'Sales Person Name');
+          expect(label, findsOneWidget);
+          final top = t.getRect(find.byKey(const Key('sms'))).top;
+          expect(t.getRect(label).top, greaterThanOrEqualTo(top), reason: 'the floating label must sit inside the clipped step content');
+          expect(t.takeException(), isNull);
+        });
+      }
+    }
 
     testWidgets('without a live sign-in (offline demo) the section shows its note and no field accepts input', (t) async {
       await t.pumpWidget(MaterialApp(theme: AppTheme.light(), home: const Scaffold(body: SalesManagerSection(shopId: 's1', enabled: true))));
@@ -409,6 +529,9 @@ void main() {
         expect(TaUi.tr(k), isNotNull, reason: k);
       }
       expect(TaUi.tr('Sales Manager Details'), 'விற்பனை மேலாளர் விவரங்கள்');
+      for (final k in ['Phone number must be exactly 10 digits', 'Only digits 0-9 are allowed (no +91, spaces or symbols)', 'Camera permission is needed. Allow it in Settings and try again.', 'The camera could not be opened. Try again.', 'The picture is larger than 3 MB. Take it again.']) {
+        expect(TaUi.tr(k), isNotNull, reason: k);
+      }
       expect(TaUi.tr('Visiting Card Photo'), 'விசிட்டிங் கார்டு புகைப்படம்');
     });
   });

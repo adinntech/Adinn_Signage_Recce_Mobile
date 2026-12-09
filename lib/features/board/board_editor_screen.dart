@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/theme/app_theme.dart';
@@ -14,7 +15,7 @@ import '../../data/models/models.dart';
 import '../../data/models/photo_requirement.dart';
 import '../../data/models/installation_poles.dart';
 import '../../state/app_controller.dart';
-import '../live_recce/data/recce_models.dart' show CorrectionTarget;
+import '../live_recce/data/recce_models.dart' show CorrectionProgress, CorrectionTarget;
 import '../gsb/gsb_board.dart';
 import '../gsb/gsb_rules.dart';
 import '../gsb/gsb_type_sheet.dart';
@@ -220,9 +221,12 @@ class _BoardEditorScreenState extends State<BoardEditorScreen> {
   /// Physical boards of [b] that carry a photo the reviewers flagged (by the photo's stable id; a photo not linked to one board
   /// flags none of them, only the media group).
   Set<String> _flaggedUnits(AppController c, Board b) {
+    // Boards with an open server correction (photo and / or measurement), by their stable unit key; never by position.
+    final fix = {for (final t in c.correctionTargetsOf(widget.shopId)) if (t.mediaKey == b.id) t.unitKey};
     final flags = c.reworkFlagsOf(widget.shopId);
-    if (!flags.boardFlagged(b.id)) return const {};
+    if (!flags.boardFlagged(b.id)) return fix;
     return {
+      ...fix,
       for (final p in b.photos)
         if (flags.photo(p.id) != null) ...p.unitIds,
     };
@@ -910,30 +914,53 @@ class _BoardEditorScreenState extends State<BoardEditorScreen> {
         (_diffInstall ?? SignageCatalog.hasMixedInstallations(board));
     final legacyInstall = SignageCatalog.legacyInstallationOf(board);
 
+    // The server's open correction of the SELECTED physical board (its own unit key; nothing for another board of the group).
+    final fixOfUnit = !editable && unit != null ? c.correctionOf(widget.shopId, unit.id) : const <CorrectionTarget>[];
+    final measureFix = fixOfUnit.any((t) => t.isMeasurement);
+    final photoFix = fixOfUnit.any((t) => t.photos.isNotEmpty);
+
     // Board Details is the SECOND step (after Media Type).
     final detailsStep = Step(
       title: Text(context.t.stepBoardDetails),
-      subtitle: Text(
-        _detailsDone(board)
-            ? _detailsSummary(board)
-            : 'Board name, quantity and measurements',
-      ),
+      subtitle: measureFix
+          ? Text(context.ui('Rework Required — measurement'), key: const Key('details_rework_subtitle'), style: const TextStyle(color: AdinnColors.red, fontWeight: FontWeight.w700))
+          : Text(
+              _detailsDone(board)
+                  ? _detailsSummary(board)
+                  : 'Board name, quantity and measurements',
+            ),
       state: _state(
         _detailsDone(board),
         BoardEditorScreen.boardDetailsStep,
         editable,
-        error: _detailsInvalid(board),
+        error: _detailsInvalid(board) || measureFix,
       ),
       isActive: _step >= BoardEditorScreen.boardDetailsStep,
-      content: _BoardDetailsForm(
-        shopId: widget.shopId,
-        board: board,
-        name: _name,
-        w: _w,
-        h: _h,
-        enabled: editable,
-        onChanged: () => c.touchBoard(widget.shopId, board),
-        onSizeSynced: () => setState(() => _syncSize(board)),
+      // A measurement rework (2026-12-08) lives INSIDE Board Details, in this order: Rework Required + reviewer feedback, the board's
+      // existing details (read only), then Measurement Fix Only with only the fields the reviewer named. Nothing floats above.
+      content: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (measureFix) BoardReworkNotice(key: Key('board_rework_notice_measure_${unit!.id}'), shopId: widget.shopId, unitKey: unit.id, measurement: true),
+          _BoardDetailsForm(
+            shopId: widget.shopId,
+            board: board,
+            name: _name,
+            w: _w,
+            h: _h,
+            enabled: editable,
+            onChanged: () => c.touchBoard(widget.shopId, board),
+            onSizeSynced: () => setState(() => _syncSize(board)),
+          ),
+          if (measureFix)
+            BoardCorrectionBar(
+              key: ValueKey('corr_details_${unit!.id}'),
+              shopId: widget.shopId,
+              unitKey: unit.id,
+              place: CorrectionPlace.boardDetails,
+              boardTitle: board.unitTitle(unit),
+            ),
+        ],
       ),
     );
 
@@ -1332,7 +1359,8 @@ class _BoardEditorScreenState extends State<BoardEditorScreen> {
             final req = unit != null && board.activeUnits.length > 1
                 ? board.photoRequirementOf(unit)
                 : board.photoRequirement;
-            return context.uf('Photos: {0} / {1} • Boards Marked: {2} / {3}', [
+            return (photoFix ? '${context.ui('Rework Required')} • ' : '') +
+                context.uf('Photos: {0} / {1} • Boards Marked: {2} / {3}', [
                   req.photoCount,
                   PhotoRequirement.minPhotos,
                   req.markedCount,
@@ -1346,11 +1374,12 @@ class _BoardEditorScreenState extends State<BoardEditorScreen> {
                     : '');
           }(),
         ),
-        state: _state(board.photoRequirement.photoCount > 0, BoardEditorScreen.photosStep, editable),
+        state: _state(board.photoRequirement.photoCount > 0, BoardEditorScreen.photosStep, editable, error: photoFix),
         isActive: _step >= BoardEditorScreen.photosStep,
         content: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (photoFix) BoardReworkNotice(key: Key('board_rework_notice_photos_${unit!.id}'), shopId: widget.shopId, unitKey: unit.id, measurement: false),
             PhotoSection(
               unitId: unit?.id,
               shopId: widget.shopId,
@@ -1359,6 +1388,14 @@ class _BoardEditorScreenState extends State<BoardEditorScreen> {
               focusPhotoId: board.id == widget.boardId ? widget.initialPhotoId : null,
               onBoardSizeApplied: () => setState(() => _syncSize(board)),
             ),
+            if (photoFix)
+              BoardCorrectionBar(
+                key: ValueKey('corr_photos_${unit!.id}'),
+                shopId: widget.shopId,
+                unitKey: unit.id,
+                place: CorrectionPlace.sitePhotos,
+                boardTitle: board.unitTitle(unit),
+              ),
             if (board.previews.isNotEmpty) ...[
               const SizedBox(height: 12),
               Text(
@@ -1498,11 +1535,14 @@ class _BoardEditorScreenState extends State<BoardEditorScreen> {
             issues: issues,
             warnings: warnings,
             readOnly: !editable,
-            correction: !editable && c.reworkFlagsOf(widget.shopId).boardIds.contains(board.id) && c.inCorrection(widget.shopId),
+            // Derived from the server's correction scope of this media group (photo and / or measurement), never from the shop status.
+            correction: !editable && c.correctionBoardIdsOf(widget.shopId).contains(board.id),
+            correctionKinds: {
+              for (final t in c.correctionTargetsOf(widget.shopId))
+                if (t.mediaKey == board.id) ...[if (t.photos.isNotEmpty) 'photo', if (t.isMeasurement) 'measurement'],
+            },
             onRemoveMedia: editable ? () => _removeMedia(shop, board) : null,
           ),
-          if (!editable && _unit(board) != null)
-            BoardCorrectionBar(shopId: widget.shopId, unitKey: _unit(board)!.id),
           Expanded(
             // Clip scrolled steps to the stepper area: unclipped content
             // slid under the AppBar / unit bar and could not be tapped.
@@ -1811,6 +1851,7 @@ class _Header extends StatelessWidget {
     required this.warnings,
     required this.readOnly,
     this.correction = false,
+    this.correctionKinds = const {},
     this.details = const [],
     this.onIssueTap,
     this.onRemoveMedia,
@@ -1831,6 +1872,9 @@ class _Header extends StatelessWidget {
 
   /// The shop is locked under review, but a rejected photo of THIS board may be replaced now (the server decides what).
   final bool correction;
+
+  /// What the open correction of this media group asks for: 'photo' and / or 'measurement'.
+  final Set<String> correctionKinds;
 
   @override
   Widget build(BuildContext context) {
@@ -1919,7 +1963,11 @@ class _Header extends StatelessWidget {
                         Flexible(
                           child: Text(
                             correction
-                                ? context.ui('Rework required — replace the rejected photo')
+                                ? context.ui(correctionKinds.length > 1
+                                      ? 'Rework required — photo and measurement'
+                                      : correctionKinds.contains('measurement')
+                                      ? 'Rework required — correct the measurement'
+                                      : 'Rework required — replace the rejected photo')
                                 : ok
                                 ? (warnings.isEmpty
                                       ? context.t.boardReady
@@ -1942,7 +1990,16 @@ class _Header extends StatelessWidget {
               ),
               if (readOnly)
                 // Only the rejected photo can be replaced; every other field of this board stays locked.
-                TagChip(correction ? context.ui('Photo fix only') : 'Read only', icon: correction ? Icons.edit_outlined : Icons.lock_outline),
+                TagChip(
+                  correction
+                      ? context.ui(correctionKinds.length > 1
+                            ? 'Photo & measurement fix'
+                            : correctionKinds.contains('measurement')
+                            ? 'Measurement fix only'
+                            : 'Photo fix only')
+                      : 'Read only',
+                  icon: correction ? Icons.edit_outlined : Icons.lock_outline,
+                ),
               if (onRemoveMedia != null)
                 IconButton(
                   key: const Key('remove_media'),
@@ -2433,11 +2490,13 @@ class _GsbVariantSummary extends StatelessWidget {
               ],
             ),
           ),
-          TextButton(
-            key: const Key('gsb_variant_change'),
-            onPressed: enabled ? onChange : null,
-            child: Text(context.ui('Change')),
-          ),
+          // Read only (submitted / rework of photos or measurements): the saved subtype is shown, no Change control.
+          if (enabled)
+            TextButton(
+              key: const Key('gsb_variant_change'),
+              onPressed: onChange,
+              child: Text(context.ui('Change')),
+            ),
         ],
       ),
     );
@@ -2481,11 +2540,12 @@ class _NlbVariantSummary extends StatelessWidget {
             style: const TextStyle(fontWeight: FontWeight.w700),
           ),
         ),
-        TextButton(
-          key: const Key('nlb_variant_change'),
-          onPressed: enabled ? onChange : null,
-          child: Text(context.ui('Change')),
-        ),
+        if (enabled)
+          TextButton(
+            key: const Key('nlb_variant_change'),
+            onPressed: onChange,
+            child: Text(context.ui('Change')),
+          ),
       ],
     ),
   );
@@ -2515,6 +2575,10 @@ class _SidednessChoice extends StatelessWidget {
           style: TextStyle(fontWeight: FontWeight.w700),
         ),
         const SizedBox(height: 6),
+        // Read only: the saved choice alone, not the unused alternative.
+        if (!enabled)
+          Text(context.ui(doubleSided ? 'Double-sided' : 'Single-sided'), key: const Key('sides_saved'))
+        else
         SegmentedButton<bool>(
           segments: [
             ButtonSegment(
@@ -2552,12 +2616,75 @@ class _NoListenable implements Listenable {
 }
 
 
-/// Board-wise rework while the shop is under review: the measurement fields the reviewer named (only those) and "Submit Rework" for
-/// THIS physical board. Shows nothing when the server sent no correction for the board. The server checks every value again.
-class BoardCorrectionBar extends StatefulWidget {
-  const BoardCorrectionBar({super.key, required this.shopId, required this.unitKey});
+/// Where a board's rework controls sit in the board editor (2026-12-08): the measurement fix inside Board Details, the photo-only
+/// Submit Rework inside Site Photos. Exactly one Submit Rework per board: in Board Details when the board has a measurement item
+/// (also when photos were rejected too), otherwise in Site Photos.
+enum CorrectionPlace { boardDetails, sitePhotos }
+
+String _stageName(String stage) => switch (stage) {
+      'CS' => 'Client Servicing',
+      'OPS' => 'Recce Operations',
+      _ => stage,
+    };
+
+/// "Rework Required" with the reviewer's own words for ONE physical board (unit key): the measurement items ([measurement]) or the
+/// rejected photos. Read from the server's correction scope; nothing when the board has no such item. Stays until the board is sent
+/// (saving a correction never clears it).
+class BoardReworkNotice extends StatelessWidget {
+  const BoardReworkNotice({super.key, required this.shopId, required this.unitKey, required this.measurement});
   final String shopId;
   final String unitKey;
+  final bool measurement;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.watch<AppController>();
+    final targets = [
+      for (final t in c.correctionOf(shopId, unitKey))
+        if (measurement ? t.isMeasurement : t.photos.isNotEmpty) t,
+    ];
+    if (targets.isEmpty) return const SizedBox.shrink();
+    final lines = <String>[
+      for (final t in targets)
+        for (final r in measurement ? t.fieldReasons : [for (final p in t.photos) p.reason])
+          if (r.trim().isNotEmpty) '${context.ui(_stageName(t.stage))}: ${r.trim()}',
+    ];
+    return Container(
+      key: Key('rework_notice_${measurement ? 'measure' : 'photos'}_$unitKey'),
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(color: AdinnColors.red.withValues(alpha: 0.06), borderRadius: BorderRadius.circular(10), border: Border.all(color: AdinnColors.red.withValues(alpha: 0.5))),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          const Icon(Icons.flag, color: AdinnColors.red, size: 18),
+          const SizedBox(width: 6),
+          Expanded(child: Text(context.ui('Rework Required'), style: const TextStyle(fontWeight: FontWeight.w800, color: AdinnColors.red))),
+        ]),
+        const SizedBox(height: 4),
+        Text(context.ui('Reviewer feedback'), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5)),
+        if (lines.isEmpty)
+          Text(context.ui(measurement ? 'Correct the measurement the reviewer named.' : 'Replace the rejected photo.'), style: const TextStyle(fontSize: 12.5))
+        else
+          for (final l in lines) Text(l, style: const TextStyle(fontSize: 12.5)),
+      ]),
+    );
+  }
+}
+
+/// Board-wise rework while the shop is under review, for THIS physical board (unit key) only. [CorrectionPlace.boardDetails]: "Measurement
+/// Fix Only" with the board's identity, only the fields the reviewer named (the others read only) and ONE button: Save Correction while
+/// something is unsaved or another item of the board is still open, Submit Rework when every item is done. [CorrectionPlace.sitePhotos]:
+/// the photo-only board's progress and its Submit Rework (enabled when every rejected photo has its uploaded, marked replacement); a
+/// board that also has a measurement item only points to Board Details. Shows nothing when the server sent no matching correction.
+/// The server checks every value again (scope, fields, completeness, idempotency).
+class BoardCorrectionBar extends StatefulWidget {
+  const BoardCorrectionBar({super.key, required this.shopId, required this.unitKey, required this.place, this.boardTitle});
+  final String shopId;
+  final String unitKey;
+  final CorrectionPlace place;
+
+  /// The board's name as the editor shows it (eg "GSB Single Side 02"); the server's unit id is added to it.
+  final String? boardTitle;
 
   @override
   State<BoardCorrectionBar> createState() => _BoardCorrectionBarState();
@@ -2576,25 +2703,44 @@ class _BoardCorrectionBarState extends State<BoardCorrectionBar> {
     super.dispose();
   }
 
-  String _num(Object? v) => v is num ? (v == v.roundToDouble() ? v.toInt().toString() : v.toString()) : '';
+  static String _num(Object? v) => v is num ? (v == v.roundToDouble() ? v.toInt().toString() : v.toString()) : '';
 
-  Future<void> _save(AppController c, CorrectionTarget t) async {
+  static bool _allows(List<CorrectionTarget> ms, String field) => ms.any((t) => t.allows(field));
+
+  /// A typed value that differs from the saved correction (or nothing saved yet) still has to be saved before sending.
+  bool _dirty(List<CorrectionTarget> ms) {
+    final saved = ms.map((t) => t.draftMeasurement).nonNulls.firstOrNull;
+    if (saved == null) return true;
+    return (_allows(ms, 'width') && _w.text.trim() != _num(saved['width'])) || (_allows(ms, 'height') && _h.text.trim() != _num(saved['height']));
+  }
+
+  Future<void> _save(AppController c, List<CorrectionTarget> ms) async {
     if (_busy) return;
-    final w = t.allows('width') ? double.tryParse(_w.text.trim()) : null;
-    final h = t.allows('height') ? double.tryParse(_h.text.trim()) : null;
-    if ((t.allows('width') && (w == null || w <= 0)) || (t.allows('height') && (h == null || h <= 0))) {
-      showSnack(context, context.ui('Enter a valid measurement'), error: true);
+    // The board this save is for is fixed NOW: switching boards while it runs never moves the value to another board.
+    final shopId = widget.shopId;
+    final unitKey = widget.unitKey;
+    double? read(TextEditingController t) {
+      final v = double.tryParse(t.text.trim());
+      return v != null && v.isFinite && v > 0 && v <= 10000 ? v : null;
+    }
+
+    final w = _allows(ms, 'width') ? read(_w) : null;
+    final h = _allows(ms, 'height') ? read(_h) : null;
+    if ((_allows(ms, 'width') && w == null) || (_allows(ms, 'height') && h == null)) {
+      showSnack(context, context.ui('Enter a valid measurement (more than 0, up to 10000)'), error: true);
       return;
     }
     setState(() => _busy = true);
-    final err = await c.saveCorrectionMeasurement(widget.shopId, widget.unitKey, width: w, height: h);
+    final err = await c.saveCorrectionMeasurement(shopId, unitKey, width: w, height: h);
     if (!mounted) return;
     setState(() => _busy = false);
-    showSnack(context, err ?? context.ui('Measurement saved. Submit the rework when ready.'), error: err != null);
+    showSnack(context, err ?? context.ui('Correction saved. Rework is still required until you submit this board.'), error: err != null);
   }
 
   Future<void> _submit(AppController c) async {
     if (_busy) return;
+    final shopId = widget.shopId;
+    final unitKey = widget.unitKey;
     final ok = await confirmDialog(
       context,
       title: context.ui('Submit Rework'),
@@ -2603,49 +2749,131 @@ class _BoardCorrectionBarState extends State<BoardCorrectionBar> {
     );
     if (!ok || !mounted) return;
     setState(() => _busy = true);
-    final out = await c.submitCorrection(widget.shopId, unitKey: widget.unitKey);
+    final out = await c.submitCorrection(shopId, unitKey: unitKey);
     if (!mounted) return;
     setState(() => _busy = false);
     final err = out == null ? context.ui('This shop is not connected.') : (out.problems.isEmpty ? null : out.problems.join(' '));
     showSnack(context, err ?? context.ui('Rework submitted. Pending review.'), error: err != null);
   }
 
+  /// What is still open on this board, in words (shown under the button so nobody wonders why it says Save Correction).
+  List<String> _left(BuildContext context, CorrectionProgress p, {required bool measurementDirty}) => [
+        if (p.photosLeft > 0) context.uf('Replace {0} rejected photo(s) in Site Photos', [p.photosLeft]),
+        if (p.unmarked > 0) context.uf('Mark the signage again on {0} replacement photo(s)', [p.unmarked]),
+        if (p.measurementAsked && (!p.measurementSaved || measurementDirty)) context.ui('Save the corrected measurement'),
+      ];
+
   @override
   Widget build(BuildContext context) {
     final c = context.watch<AppController>();
     final targets = c.correctionOf(widget.shopId, widget.unitKey);
+    final ms = [for (final t in targets) if (t.isMeasurement) t];
+    final hasPhotos = targets.any((t) => t.photos.isNotEmpty);
     if (targets.isEmpty) return const SizedBox.shrink();
-    final m = targets.where((t) => t.isMeasurement).firstOrNull;
-    if (m != null && _seededFor != '${widget.unitKey}:${m.reworkId}') {
-      _seededFor = '${widget.unitKey}:${m.reworkId}';
-      final src = m.draftMeasurement ?? m.measurement ?? const {};
+    if (widget.place == CorrectionPlace.boardDetails && ms.isEmpty) return const SizedBox.shrink();
+    if (widget.place == CorrectionPlace.sitePhotos && !hasPhotos) return const SizedBox.shrink();
+    final p = c.correctionProgressOf(widget.shopId, widget.unitKey);
+    final unitId = targets.first.unitId;
+    final who = [if ((widget.boardTitle ?? '').trim().isNotEmpty) widget.boardTitle!.trim(), if (unitId.isNotEmpty) unitId].join(' · ');
+    final deco = BoxDecoration(color: AdinnColors.red.withValues(alpha: 0.05), borderRadius: BorderRadius.circular(10), border: Border.all(color: AdinnColors.red.withValues(alpha: 0.4)));
+
+    if (widget.place == CorrectionPlace.sitePhotos) {
+      // A board with a measurement item too sends from Board Details (one Submit Rework per board).
+      final sendHere = ms.isEmpty;
+      final left = _left(context, p, measurementDirty: false);
+      return Container(
+        key: Key('board_correction_photos_${widget.unitKey}'),
+        margin: const EdgeInsets.only(top: 10),
+        padding: const EdgeInsets.all(10),
+        decoration: deco,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text(context.uf('Rework Required — {0} of {1} rejected photo(s) replaced', [p.replaced, p.photos]), key: Key('corr_photo_progress_${widget.unitKey}'), style: const TextStyle(fontWeight: FontWeight.w700, color: AdinnColors.red)),
+          if (who.isNotEmpty) Text(who, style: const TextStyle(fontSize: 12, color: AdinnColors.muted)),
+          for (final l in left) Text('• $l', style: const TextStyle(fontSize: 12.5)),
+          const SizedBox(height: 6),
+          if (sendHere)
+            FilledButton.icon(
+              key: const Key('board_submit_rework'),
+              style: FilledButton.styleFrom(backgroundColor: AdinnColors.red),
+              onPressed: _busy || !p.complete ? null : () => _submit(c),
+              icon: const Icon(Icons.send_outlined),
+              label: Text(context.ui('Submit Rework')),
+            )
+          else
+            Text(context.ui('Submit Rework from Board Details when every item of this board is done.'), key: const Key('corr_submit_in_details'), style: const TextStyle(fontSize: 12.5, fontStyle: FontStyle.italic)),
+        ]),
+      );
+    }
+
+    // Board Details: Measurement Fix Only.
+    final seed = '${widget.unitKey}:${ms.map((t) => t.reworkId).join(',')}';
+    if (_seededFor != seed) {
+      _seededFor = seed;
+      final src = ms.map((t) => t.draftMeasurement).nonNulls.firstOrNull ?? ms.first.measurement ?? const {};
       _w.text = _num(src['width']);
       _h.text = _num(src['height']);
     }
+    final current = ms.first.measurement ?? const {};
+    final unitName = (current['unit'] ?? 'FT').toString().toLowerCase();
+    final dirty = _dirty(ms);
+    final needSave = !p.measurementSaved || dirty;
+    final canSend = !needSave && p.complete;
+    final left = _left(context, p, measurementDirty: dirty);
+    Widget field(String key, String label, TextEditingController ctl) => Expanded(
+          child: TextField(
+            key: Key(key),
+            controller: ctl,
+            enabled: !_busy,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))],
+            onChanged: (_) => setState(() {}),
+            decoration: InputDecoration(labelText: context.ui(label), suffixText: unitName),
+          ),
+        );
+    Widget locked(String label, Object? v) => Expanded(
+          child: InputDecorator(
+            decoration: InputDecoration(labelText: context.ui(label), enabled: false, suffixIcon: const Icon(Icons.lock_outline, size: 16)),
+            child: Text('${_num(v)} $unitName'),
+          ),
+        );
     return Container(
       key: Key('board_correction_${widget.unitKey}'),
-      margin: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+      margin: const EdgeInsets.only(top: 12),
       padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(color: AdinnColors.red.withValues(alpha: 0.05), borderRadius: BorderRadius.circular(10), border: Border.all(color: AdinnColors.red.withValues(alpha: 0.4))),
+      decoration: deco,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        if (m != null) ...[
-          Text(context.ui('Measurement fix only'), style: const TextStyle(fontWeight: FontWeight.w700, color: AdinnColors.red)),
-          Row(children: [
-            if (m.allows('width'))
-              Expanded(child: TextField(key: const Key('corr_width'), controller: _w, enabled: !_busy, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: InputDecoration(labelText: context.ui('Corrected width')))),
-            if (m.allows('width') && m.allows('height')) const SizedBox(width: 8),
-            if (m.allows('height'))
-              Expanded(child: TextField(key: const Key('corr_height'), controller: _h, enabled: !_busy, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: InputDecoration(labelText: context.ui('Corrected height')))),
-          ]),
-          Align(alignment: Alignment.centerRight, child: TextButton(key: const Key('corr_save_measure'), onPressed: _busy ? null : () => _save(c, m), child: Text(context.ui('Save measurement')))),
-        ],
-        FilledButton.icon(
-          key: const Key('board_submit_rework'),
-          style: FilledButton.styleFrom(backgroundColor: AdinnColors.red),
-          onPressed: _busy ? null : () => _submit(c),
-          icon: const Icon(Icons.send_outlined),
-          label: Text(context.ui('Submit Rework')),
-        ),
+        Text(context.ui('Measurement Fix Only'), style: const TextStyle(fontWeight: FontWeight.w800, color: AdinnColors.red)),
+        if (who.isNotEmpty) Text(who, key: Key('corr_board_${widget.unitKey}'), style: const TextStyle(fontSize: 12, color: AdinnColors.muted)),
+        const SizedBox(height: 8),
+        Row(children: [
+          if (_allows(ms, 'width')) field('corr_width', 'Corrected width', _w) else locked('Width', current['width']),
+          const SizedBox(width: 8),
+          if (_allows(ms, 'height')) field('corr_height', 'Corrected height', _h) else locked('Height', current['height']),
+        ]),
+        const SizedBox(height: 6),
+        if (p.measurementSaved && !dirty) Text(context.ui('Correction saved on the server. Rework is still required until you submit.'), key: const Key('corr_saved_note'), style: const TextStyle(fontSize: 12, color: AdinnColors.success)),
+        for (final l in left) Text('• $l', style: const TextStyle(fontSize: 12.5)),
+        const SizedBox(height: 6),
+        if (canSend)
+          FilledButton.icon(
+            key: const Key('board_submit_rework'),
+            style: FilledButton.styleFrom(backgroundColor: AdinnColors.red),
+            onPressed: _busy ? null : () => _submit(c),
+            icon: const Icon(Icons.send_outlined),
+            label: Text(context.ui('Submit Rework')),
+          )
+        else
+          FilledButton.icon(
+            key: const Key('corr_save_measure'),
+            onPressed: _busy || !needSave ? null : () => _save(c, ms),
+            icon: const Icon(Icons.save_outlined),
+            label: Text(context.ui('Save Correction')),
+          ),
+        if (hasPhotos && !canSend)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(context.ui('This board also has rejected photos: replace them in Site Photos, then Submit Rework here.'), style: const TextStyle(fontSize: 12, color: AdinnColors.muted)),
+          ),
       ]),
     );
   }

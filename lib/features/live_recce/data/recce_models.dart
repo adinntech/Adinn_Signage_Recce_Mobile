@@ -442,6 +442,7 @@ class ShopPhoto {
     this.signageUnits = const {},
     this.unlinkedSignage = false,
     this.hasVectorMarks = false,
+    this.annotationsJson = const [],
   });
 
   final String id;
@@ -454,6 +455,10 @@ class ShopPhoto {
   final Set<String> signageUnits;
   final bool unlinkedSignage;
   final bool hasVectorMarks;
+
+  /// The server's own copy of this photo's vector marks (the phone's Annotation JSON, see markedAnnotationsJson). Used only to restore
+  /// the marks of a correction replacement after a restart (its board details cannot be saved while the shop is locked).
+  final List<Json> annotationsJson;
   /// The id this phone gave the photo when it took it (the upload key). The screens keep using it so an open photo and its
   /// markings stay the same photo after the upload finishes and the server id replaces the local one.
   final String? clientId;
@@ -512,6 +517,7 @@ class ShopPhoto {
         signageUnits: _signageUnits(j['annotations']).$1,
         unlinkedSignage: _signageUnits(j['annotations']).$2,
         hasVectorMarks: j['annotations'] is List && (j['annotations'] as List).isNotEmpty,
+        annotationsJson: _ml(j['annotations']),
         clientId: (j['clientId'] ?? '').toString().isEmpty ? null : j['clientId'].toString(),
         category: (j['category'] ?? '').toString(),
         state: (j['state'] ?? 'DRAFT').toString(),
@@ -1371,7 +1377,7 @@ class ShopDetail {
 
 /// One board (unit) whose rejected photo(s) may be corrected now, with the reviewer's stage and reasons.
 class CorrectionTarget {
-  const CorrectionTarget({required this.reworkId, required this.mediaKey, required this.unitKey, required this.unitId, required this.stage, required this.version, required this.photos, this.fields = const [], this.measurement, this.draftMeasurement});
+  const CorrectionTarget({required this.reworkId, required this.mediaKey, required this.unitKey, required this.unitId, required this.stage, required this.version, required this.photos, this.fields = const [], this.fieldReasons = const [], this.measurement, this.draftMeasurement});
   final String reworkId;
   final String mediaKey;
   final String unitKey;
@@ -1382,6 +1388,9 @@ class CorrectionTarget {
 
   /// Measurement fields the reviewer sent back (width | height | both); empty for a photo-only rework.
   final List<String> fields;
+
+  /// The reviewer's words for the measurement items (same order as [fields]; empty strings dropped when shown).
+  final List<String> fieldReasons;
   final Map<String, dynamic>? measurement;
   /// The corrected measurement saved on the server, not sent yet.
   final Map<String, dynamic>? draftMeasurement;
@@ -1399,9 +1408,31 @@ class CorrectionTarget {
         version: _i(j['version']),
         photos: [for (final e in _ml(j['photos'])) CorrectionPhoto.fromJson(e)],
         fields: [for (final f in _ml(j['fields'])) (f['field'] ?? 'both').toString()],
+        fieldReasons: [for (final f in _ml(j['fields'])) (f['reason'] ?? '').toString()],
         measurement: j['measurement'] is Map ? _m(j['measurement']) : null,
         draftMeasurement: j['draftMeasurement'] is Map ? _m(j['draftMeasurement']) : null,
       );
+}
+
+/// What one board (unit key) still needs before Submit Rework, read from the server's own data (the same rule the server applies on
+/// send): every rejected photo has an uploaded replacement (still uploading = not yet), a replacement of a marked photo is marked again,
+/// and a requested measurement is saved.
+class CorrectionProgress {
+  const CorrectionProgress({this.photos = 0, this.replaced = 0, this.unmarked = 0, this.measurementAsked = false, this.measurementSaved = false});
+  static const none = CorrectionProgress();
+
+  final int photos;
+  final int replaced;
+  final int unmarked;
+  final bool measurementAsked;
+  final bool measurementSaved;
+
+  bool get any => photos > 0 || measurementAsked;
+  int get photosLeft => photos - replaced;
+  bool get complete => any && photosLeft == 0 && unmarked == 0 && (!measurementAsked || measurementSaved);
+
+  /// Items not done yet (one per rejected photo, one for the measurement): what the "Rework Required" lines count.
+  int get itemsLeft => photosLeft + unmarked + (measurementAsked && !measurementSaved ? 1 : 0);
 }
 
 class CorrectionPhoto {

@@ -111,9 +111,11 @@ void main() {
   group('the built-in catalog', () {
     final cat = CatalogData.builtIn();
 
-    test('is the same list the older editor uses: 13 media types offered, 5 legacy kept, 10 installation methods', () {
+    test('is the same list the older editor uses: the approved media offered (retired families kept, not offered), 5 legacy kept, 10 installation methods', () {
       expect(cat.isBuiltIn, isTrue);
-      expect(cat.offered, hasLength(13));
+      // 2026-12-08: Sandwich, ACP 2D / 2D DS, ACP 3D / 3D DS, MDF+GSB / MDF+GSB DS are retired (still known, never offered).
+      expect(cat.offered.map((m) => m.code), unorderedEquals(['GSB', 'NLB', 'FOAM_VINYL', 'ACRYLIC', 'OWV', 'PLAIN_VINYL', 'MDF', 'OTHER']));
+      expect(cat.media.where((m) => SignageCatalog.isRetiredMedia(m.code)), hasLength(7));
       expect(cat.media.where((m) => m.legacy), hasLength(5));
       expect(cat.installations, hasLength(10));
       expect(cat.offered.first.code, 'GSB'); // the catalog order
@@ -192,7 +194,7 @@ void main() {
       final c = CatalogController(api);
       expect(await c.refresh(), isFalse);
       expect(c.data.isBuiltIn, isTrue);
-      expect(c.data.offered, hasLength(13));
+      expect(c.data.offered, hasLength(8));
       expect(c.lastError, isNotNull);
     });
 
@@ -209,7 +211,7 @@ void main() {
       final r = await _rig([_gsb('b1', 1)], catalog: cc);
       var told = 0;
       r.c.addListener(() => told++);
-      expect(r.c.catalog.offered, hasLength(13));
+      expect(r.c.catalog.offered, hasLength(8));
       await cc.refresh();
       expect(r.c.catalog.offered.map((m) => m.code), ['NEW']);
       expect(told, greaterThan(0));

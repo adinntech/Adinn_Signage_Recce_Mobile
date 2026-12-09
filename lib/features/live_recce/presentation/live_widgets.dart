@@ -84,7 +84,8 @@ class ShopCard extends StatelessWidget {
                     child: Text(shop.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
                   ),
                   const SizedBox(width: 8),
-                  StatusPill(shop.status),
+                  // Display only: an open correction reads "Rework required" (the server status stays Under review).
+                  StatusPill(shop.correctionOpen ? 'REWORK_REQUIRED' : shop.status),
                 ],
               ),
               const SizedBox(height: 4),
@@ -266,7 +267,7 @@ class ReviewStatusHeader extends StatelessWidget {
                 child: Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
                   const Text('Review status', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
                   if (d.version > 0) TagChip('Version ${d.version}', icon: Icons.history),
-                  StatusPill(d.status),
+                  StatusPill(d.inCorrection ? 'REWORK_REQUIRED' : d.status),
                 ]),
               ),
             ]),

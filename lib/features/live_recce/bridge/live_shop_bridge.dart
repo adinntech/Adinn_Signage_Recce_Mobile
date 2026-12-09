@@ -245,7 +245,8 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink, LiveLinkPho
         if (was == null) continue;
         p.annotations = List.of(was.annotations);
         p.markup = was.markup;
-        p.unitIds = List.of(was.unitIds);
+        // A replacement's board comes from the server (see _photoFrom); an upload card that had none never clears it.
+        if (was.unitIds.isNotEmpty || p.unitIds.isEmpty) p.unitIds = List.of(was.unitIds);
         p.gsbView = was.gsbView;
       }
       // Phone-only extras of the line: voice notes, live previews / AR / exported marked photos, comparisons, the drawing, the GSB
@@ -421,17 +422,39 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink, LiveLinkPho
     return shown..sort((x, y) => rank(x) != rank(y) ? rank(x).compareTo(rank(y)) : order[x]!.compareTo(order[y]!));
   }
 
-  SitePhoto _photoFrom(ShopDetail d, ShopPhoto p) => SitePhoto(
-        id: p.clientId ?? p.id,
-        path: p.url!,
-        label: d.categoryLabel(p.category),
-        angleNo: p.angleNo,
-        capturedAt: p.capturedAt ?? p.uploadedAt ?? DateTime.now(),
-        width: p.width ?? 1200,
-        height: p.height ?? 900,
-        geo: _fix(p.lat, p.lng, p.gpsAccuracy, p.capturedAt),
-        rework: _reworkOf(d, p),
-      );
+  /// A REPLACEMENT photo (it `replaces` a rejected one) also takes its board (unit) and its marks from the server: while the shop is
+  /// locked for review its board details cannot be saved, so without this the replacement counted for no board ("Photos 0 / 1",
+  /// "Boards Marked 0 / 1") and its marks were gone after a restart. Board details, when saved, still win (applied afterwards);
+  /// marks made on this phone win too (see [_keepLocalAnswers]). Other photos are unchanged.
+  SitePhoto _photoFrom(ShopDetail d, ShopPhoto p) {
+    final replacement = p.replaces != null;
+    return SitePhoto(
+      id: p.clientId ?? p.id,
+      path: p.url!,
+      label: d.categoryLabel(p.category),
+      angleNo: p.angleNo,
+      capturedAt: p.capturedAt ?? p.uploadedAt ?? DateTime.now(),
+      width: p.width ?? 1200,
+      height: p.height ?? 900,
+      geo: _fix(p.lat, p.lng, p.gpsAccuracy, p.capturedAt),
+      rework: _reworkOf(d, p),
+      replacesId: p.replaces,
+      unitIds: replacement && p.unitKey != null ? [p.unitKey!] : null,
+      annotations: replacement ? _annotationsOf(p) : null,
+    );
+  }
+
+  static List<Annotation>? _annotationsOf(ShopPhoto p) {
+    final out = <Annotation>[];
+    for (final a in p.annotationsJson) {
+      try {
+        out.add(Annotation.fromJson(a));
+      } catch (_) {
+        // a mark this build cannot read is skipped (never guessed)
+      }
+    }
+    return out.isEmpty ? null : out;
+  }
 
   /// Open reviewer request that names exactly this photo (matched by the server photo id, never by angle or position).
   PhotoReworkFlag? _reworkOf(ShopDetail d, ShopPhoto p) {
@@ -1010,6 +1033,20 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink, LiveLinkPho
 
   @override
   List<CorrectionTarget> correctionOf(String unitKey) => ctrl.correctionOf(unitKey);
+
+  @override
+  List<CorrectionTarget> get correctionTargets => ctrl.inCorrection ? ctrl.detail!.correction : const [];
+
+  @override
+  CorrectionProgress correctionProgress(String unitKey) => ctrl.correctionProgress(unitKey);
+
+  @override
+  bool isCorrectionReplacement(String localPhotoId) {
+    final d = ctrl.detail;
+    if (d == null || !ctrl.inCorrection) return false;
+    final p = d.photos.where((x) => x.id == localPhotoId || x.clientId == localPhotoId).firstOrNull;
+    return p != null && p.isDraft && p.removedAt == null && p.replaces != null && d.correctionPhotoIds.contains(p.replaces);
+  }
 
   @override
   Future<String?> saveCorrectionMeasurement(String unitKey, {double? width, double? height, String? unit}) async {

@@ -228,6 +228,36 @@ class ShopDetailController extends ChangeNotifier {
   /// The open correction targets of one board (a board = one unit key).
   List<CorrectionTarget> correctionOf(String unitKey) => [for (final t in detail?.correction ?? const <CorrectionTarget>[]) if (t.unitKey == unitKey) t];
 
+  /// What [unitKey] still needs before Submit Rework (see [CorrectionProgress]). [CorrectionProgress.none] when it has no correction.
+  CorrectionProgress correctionProgress(String unitKey) {
+    final d = detail;
+    if (d == null || !inCorrection) return CorrectionProgress.none;
+    final targets = correctionOf(unitKey);
+    if (targets.isEmpty) return CorrectionProgress.none;
+    var photos = 0, replaced = 0, unmarked = 0;
+    final seen = <String>{};
+    for (final t in targets) {
+      for (final cp in t.photos) {
+        if (!seen.add(cp.photoId)) continue;
+        photos++;
+        final old = d.photos.where((x) => x.id == cp.photoId).firstOrNull;
+        final draft = old == null ? null : draftReplacementOf(old);
+        if (draft == null) continue;
+        replaced++;
+        // The server refuses an unmarked replacement of a marked photo: the marked copy must be stored with its marks.
+        if (old!.hasVectorMarks && !(draft.hasVectorMarks && draft.editedUrl != null)) unmarked++;
+      }
+    }
+    final measured = targets.where((t) => t.isMeasurement);
+    return CorrectionProgress(
+      photos: photos,
+      replaced: replaced,
+      unmarked: unmarked,
+      measurementAsked: measured.isNotEmpty,
+      measurementSaved: measured.isNotEmpty && measured.every((t) => t.measurementSaved),
+    );
+  }
+
   /// Saves the corrected measurement of [unitKey]. Returns an error text, or null.
   Future<String?> saveCorrectionMeasurement(String unitKey, {double? width, double? height, String? unit}) async {
     if (busy) return 'Wait for the current save to finish';

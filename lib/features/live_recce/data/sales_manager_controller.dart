@@ -41,18 +41,9 @@ class SalesManagerController extends ChangeNotifier {
   /// null = fine (empty is fine: every field is optional).
   static String? emailError(String v) => v.trim().isEmpty || _email.hasMatch(v.trim()) ? null : 'Enter a valid email address';
 
-  /// The same normalisation as the server: +91 / 91 / 0 prefixes and separators dropped.
-  static String normalizePhone(String raw) {
-    var d = raw.replaceAll(RegExp(r'[^\d+]'), '').replaceFirst(RegExp(r'^\+'), '');
-    if (d.length == 12 && d.startsWith('91')) {
-      d = d.substring(2);
-    } else if (d.length == 11 && d.startsWith('0')) {
-      d = d.substring(1);
-    }
-    return d;
-  }
-
-  static String? phoneError(String v) => v.trim().isEmpty || RegExp(r'^[6-9]\d{9}$').hasMatch(normalizePhone(v)) ? null : 'Enter a valid 10-digit mobile number';
+  /// The same rule as the server (2026-12-08): empty, or exactly ten ASCII digits 0-9 kept as typed (leading zeros stay; no +91,
+  /// spaces or symbols; nothing is rewritten or cut).
+  static String? phoneError(String v) => v.isEmpty || RegExp(r'^[0-9]{10}$').hasMatch(v) ? null : 'Phone number must be exactly 10 digits';
 
   /// What the field shows: the pending (typed, not yet confirmed) value, else the server's.
   String valueOf(String field) => _pending[field] ?? switch (field) {
@@ -104,7 +95,7 @@ class SalesManagerController extends ChangeNotifier {
   /// A text field changed to a valid value (or was cleared). Saved shortly after typing stops.
   void edit(String field, String value) {
     assert(const {'name', 'email', 'phone'}.contains(field));
-    final v = field == 'phone' ? (value.trim().isEmpty ? '' : normalizePhone(value)) : value.trim();
+    final v = field == 'phone' ? value : value.trim();
     final current = switch (field) { 'name' => saved.name, 'email' => saved.email, _ => saved.phone };
     if (v == current && !_pending.containsKey(field)) return;
     if (field == 'email') {

@@ -60,6 +60,29 @@ class BoardMediaGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Read only (submitted, or a rework of photos / measurements only): the media this board really uses and nothing else; no
+    // alternative card, no "+ Other". A saved deprecated or unknown code is shown as stored, never replaced by a current one.
+    if (!enabled) {
+      final saved = selected == null ? null : SignageCatalog.media(selected);
+      if (saved == null) {
+        return Text(selected ?? context.ui('No media type selected'), key: const Key('media_saved_text'), style: const TextStyle(fontWeight: FontWeight.w700));
+      }
+      return Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: FractionallySizedBox(
+          widthFactor: 0.5,
+          child: AspectRatio(
+            aspectRatio: 0.92,
+            child: MediaTypeCard(
+              media: saved,
+              selected: true,
+              subtitle: SignageCatalog.isOtherMedia(saved.code) ? context.t.otherMediaHint : SignageCatalog.cardSubtitle(saved),
+              title: SignageCatalog.isOtherMedia(saved.code) ? context.t.otherMedia : null,
+            ),
+          ),
+        ),
+      );
+    }
     final list = SignageCatalog.selectableMediaFor(doubleSided: doubleSided);
     return GridView.count(
       crossAxisCount: 2,

@@ -1,6 +1,6 @@
 import '../data/models/models.dart';
 import '../features/live_recce/data/recce_controllers.dart' show ShopDetailController;
-import '../features/live_recce/data/recce_models.dart' show CorrectionTarget, ShopPhoto;
+import '../features/live_recce/data/recce_models.dart' show CorrectionProgress, CorrectionTarget, ShopPhoto;
 
 /// What a shop that comes from the server (not from the device's own demo data) lets the usual screens do. The screens only know
 /// this small interface; the real work (saving the draft, uploading photos, submitting) is done by the live recce controllers.
@@ -41,6 +41,16 @@ abstract interface class LiveLinkCorrection {
 
   /// Saves the corrected measurement of one board; null on success, else the text to show.
   Future<String?> saveCorrectionMeasurement(String unitKey, {double? width, double? height, String? unit});
+
+  /// Every open correction target of the shop (photos and / or measurement fields), as the server derived it.
+  List<CorrectionTarget> get correctionTargets;
+
+  /// What one board still needs before Submit Rework.
+  CorrectionProgress correctionProgress(String unitKey);
+
+  /// Is the photo card [localPhotoId] an uploaded (draft) replacement of a rejected photo in the server's correction scope? Such a
+  /// photo may be opened in the photo editor to mark it again while the shop is otherwise locked.
+  bool isCorrectionReplacement(String localPhotoId);
 }
 
 class LiveSubmitResult {

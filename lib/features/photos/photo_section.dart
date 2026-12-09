@@ -257,7 +257,11 @@ class _PhotoSectionState extends State<PhotoSection> {
   bool get _inFix => context.read<AppController>().inCorrection(widget.shopId);
 
   /// A photo taken on this phone to replace a rejected one can be marked / opened; a submitted or approved photo never can.
-  bool _canTouch(SitePhoto p) => widget.editable || (_inFix && !p.path.startsWith('http'));
+  bool _canTouch(SitePhoto p) => widget.editable || (_inFix && (!p.path.startsWith('http') || _isFixReplacement(p)));
+
+  /// An uploaded replacement of a rejected photo inside the server's correction scope (2026-12-08): it may be opened in the photo
+  /// editor to mark it again (Original + Drawing stay one evidence item) although the shop is otherwise locked.
+  bool _isFixReplacement(SitePhoto p) => !widget.editable && context.read<AppController>().isCorrectionReplacement(widget.shopId, p.id);
 
   /// The rejected photo itself (submitted, named by the server's correction scope) while the shop is locked: it may be replaced.
   /// A reviewer-flagged photo was tapped: "Rework Photo" with View Photo / Retake Photo. Retake goes through the SAME handler as the
@@ -296,8 +300,6 @@ class _PhotoSectionState extends State<PhotoSection> {
     }
   }
 
-  /// Any reviewer-flagged photo on this board: replacement mode, so the Gallery is not offered (camera + GPS only).
-  bool get _reworkMode => _inFix || widget.board.photos.any((p) => p.rework != null);
 
   Future<void> _fixSheet(SitePhoto p) async {
     final flag = context.read<AppController>().reworkFlagsOf(widget.shopId).photo(p.id);
@@ -307,7 +309,8 @@ class _PhotoSectionState extends State<PhotoSection> {
 
   Future<void> _capture(ImageSource source, {SitePhoto? replacing}) async {
     if (_busy) return;
-    if (source != ImageSource.camera && (replacing != null || _reworkMode)) return; // never a gallery picture for a reviewer rework // one capture at a time (a double tap never opens two cameras)
+    // Site Photos & Annotation are camera-only (2026-12-08): live photo + GPS, never a gallery picture (new photo, retake or rework).
+    if (source != ImageSource.camera) return;
     final c = context.read<AppController>();
     // The target is fixed NOW: a slow camera / Retake never moves the photo to another shop or board.
     final shopId = widget.shopId;
@@ -360,11 +363,9 @@ class _PhotoSectionState extends State<PhotoSection> {
     }
     setState(() => _busy = true);
     try {
-      // Camera: our own screen that starts on the REAR lens (the phone's camera app ignores the rear hint on many devices);
-      // it falls back to the system camera when it cannot start. Gallery: the normal picker.
-      final picked = source == ImageSource.camera
-          ? await captureConfirmedSitePhoto(context, boardName: widget.board.name)
-          : await ImagePicker().pickImage(source: source, maxWidth: 2048, maxHeight: 2048, imageQuality: 85);
+      // Our own camera screen that starts on the REAR lens (the phone's camera app ignores the rear hint on many devices); it falls
+      // back to the system camera (still a camera, never the gallery) when it cannot start.
+      final picked = await captureConfirmedSitePhoto(context, boardName: widget.board.name);
       if (picked == null) return;
       // Geotag camera shots: read GPS while the photo is being saved.
       // A gallery image carries no location of its own. On a live shop it is tagged with where the person stands now (at the shop);
@@ -728,16 +729,7 @@ class _PhotoSectionState extends State<PhotoSection> {
                   label: Text(context.ui('Camera')),
                 ),
               ),
-              // Rework replacement is camera-only (live photo + GPS): no Gallery while a reviewer-flagged photo is open on this board.
-              if (!_reworkMode) const SizedBox(width: 8),
-              if (!_reworkMode) Expanded(
-                child: OutlinedButton.icon(
-                  key: const Key('capture_gallery'),
-                  onPressed: _busy ? null : () => _capture(ImageSource.gallery),
-                  icon: const Icon(Icons.photo_library_outlined),
-                  label: Text(context.ui('Gallery')),
-                ),
-              ),
+              // No Gallery (2026-12-08): site photos are camera-only, also outside a rework.
             ],
           ),
           if (_busy) const LinearProgressIndicator(),
@@ -761,7 +753,7 @@ class _PhotoSectionState extends State<PhotoSection> {
               const gap = 10.0;
               final cellW = (box.maxWidth - gap * (cols - 1)) / cols;
               // A rejected photo the server lets us replace gets a Replace Photo button under it: a little more room.
-              final ratio = photos.any((p) => p.rework != null) ? 0.66 : 0.78;
+              final ratio = photos.any((p) => p.rework != null || _isFixReplacement(p)) ? 0.66 : 0.78;
               // A photo with drawings shows its Original Photo and its Drawing Photo side by side, so its tile is two cells wide.
               return Wrap(
                 spacing: gap,
@@ -933,6 +925,19 @@ class _PhotoSectionState extends State<PhotoSection> {
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(fontSize: 10.5, color: p.geo == null ? AdinnColors.warning : AdinnColors.muted),
                           ),
+                          // The replacement of a rejected photo: one visible action that opens the existing photo editor.
+                          if (_isFixReplacement(p))
+                            Semantics(
+                              button: true,
+                              label: context.ui('Edit Marking'),
+                              child: TextButton.icon(
+                                key: Key('photo_edit_marking_${p.id}'),
+                                style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 4), minimumSize: const Size(0, 30), visualDensity: VisualDensity.compact),
+                                onPressed: () => _openWorkspace(p),
+                                icon: const Icon(Icons.edit_outlined, size: 16),
+                                label: Text(context.ui('Edit Marking'), maxLines: 1, overflow: TextOverflow.ellipsis),
+                              ),
+                            ),
                           if (p.rework != null &&
                               (p.rework!.comment.trim().isNotEmpty ||
                                   (p.rework!.reviewerRole ?? '').isNotEmpty))

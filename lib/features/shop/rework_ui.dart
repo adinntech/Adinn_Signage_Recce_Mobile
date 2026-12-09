@@ -454,7 +454,8 @@ class _CorrectionCardState extends State<CorrectionCard> {
 
   @override
   Widget build(BuildContext context) {
-    final n = context.watch<AppController>().reworkFlagsOf(widget.shopId).openCount;
+    // Counted from the server's correction scope: an uploaded replacement or a saved measurement still counts until it is sent.
+    final n = context.watch<AppController>().correctionTargetsOf(widget.shopId).fold<int>(0, (a, t) => a + t.photos.length + (t.isMeasurement ? 1 : 0));
     return Card(
       key: const Key('correction_card'),
       color: const Color(0xFFFFF1F1),
@@ -469,7 +470,7 @@ class _CorrectionCardState extends State<CorrectionCard> {
               Expanded(child: Text(context.uf('Rework Required — {0} item(s)', [n]), style: const TextStyle(fontWeight: FontWeight.w800, color: AdinnColors.red))),
             ]),
             const SizedBox(height: 6),
-            Text(context.ui('Replace the rejected photo and mark it again. Other boards stay locked and under review.')),
+            Text(context.ui('Correct only what the reviewer flagged (photo and / or measurement) and submit each board. Other boards stay locked and under review.')),
             const SizedBox(height: 10),
             Row(children: [
               Expanded(
