@@ -38,6 +38,10 @@ class LiveServices {
     salesManagers = SalesManagerHub(api);
     chat.onThreadRead ??= notifications.markSiteMessagesRead;
     notifications.onNewShops ??= () => shops.load(silent: true);
+    notifications.onReviewed ??= () {
+      shops.load(silent: true);
+      dashboard.load(silent: true);
+    };
   }
 
   factory LiveServices.create({SessionStore? store}) {

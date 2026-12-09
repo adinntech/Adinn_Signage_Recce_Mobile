@@ -665,14 +665,17 @@ class _PhotoSectionState extends State<PhotoSection> {
   }
 
   /// The photos shown for the selected physical board. A group of several boards shows each board its OWN photos (tagged with its id);
-  /// a photo with no board tag (taken before tagging) is shown to every board so nothing is ever hidden.
+  /// a photo with no board tag (taken while the group was one board, or before tagging) belongs to the FIRST board, plus any board it is
+  /// explicitly marked for (shared photos keep working); it is never inherited by a board added later.
   List<SitePhoto> get _shownPhotos {
     final all = widget.board.photos;
     final u = _unit;
-    if (u == null || widget.board.activeUnits.length <= 1) return all;
+    final active = widget.board.activeUnits;
+    if (u == null || active.length <= 1) return all;
+    final first = active.first.id == u.id;
     return [
       for (final p in all)
-        if (p.unitIds.isEmpty || p.unitIds.contains(u.id)) p,
+        if (p.unitIds.contains(u.id) || (p.unitIds.isEmpty && (first || p.annotations.any((a) => a.itemId == u.id) || p.markup.unitIds.contains(u.id)))) p,
     ];
   }
 

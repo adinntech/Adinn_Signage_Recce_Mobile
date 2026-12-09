@@ -887,6 +887,23 @@ void main() {
       expect(shopReads, 1);
       c.dispose();
     });
+
+    test('a new review decision (approved / rework) reads the shop list and dashboard again; the first read and repeats do not', () async {
+      final api = _M3Api()..noteUnread = 1..noteRows = [_note('n0', 'RECCE_MESSAGE')];
+      final c = NotificationsController(api);
+      var reads = 0;
+      c.onReviewed = () => reads++;
+      await c.load();
+      expect(reads, 0);
+      api
+        ..noteUnread = 2
+        ..noteRows = [_note('n1', 'RECCE_REVIEWED', siteId: 's1'), _note('n0', 'RECCE_MESSAGE')];
+      await c.load(silent: true);
+      expect(reads, 1);
+      await c.load(silent: true);
+      expect(reads, 1);
+      c.dispose();
+    });
   });
 
   /* ================================================================ composer rules */

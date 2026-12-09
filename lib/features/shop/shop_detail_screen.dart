@@ -894,12 +894,15 @@ class _BottomAction extends StatelessWidget {
     Widget? button;
     if (c.canEdit(shop)) {
       final next = shop.submissions.length + 1;
+      // Enabled only when EVERY board passes the existing board validation (the same rule the Submit screen and the server use);
+      // answering the call questions alone never enables it. Shop-level items (GPS, GST) are still checked on the Submit screen.
+      final boardsReady = shop.boards.isNotEmpty && shop.boards.every((b) => c.boardIssues(b).isEmpty);
       button = ElevatedButton.icon(
         key: const Key('open_submit'),
         style: ElevatedButton.styleFrom(
           padding: const EdgeInsets.symmetric(horizontal: 8),
         ),
-        onPressed: () => _openSubmit(context),
+        onPressed: boardsReady ? () => _openSubmit(context) : null,
         icon: const Icon(Icons.send_outlined),
         label: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 170),

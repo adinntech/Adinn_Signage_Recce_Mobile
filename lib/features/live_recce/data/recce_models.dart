@@ -38,7 +38,7 @@ const recceStatusLabels = <String, String>{
   'READY_TO_SUBMIT': 'Ready to submit',
   'SUBMITTED': 'Submitted',
   'UNDER_REVIEW': 'Under review',
-  'APPROVED': 'Approved',
+  'APPROVED': 'Completed', // display only: the server's fully approved shop (enum unchanged)
   'REWORK_REQUIRED': 'Rework required',
   'REJECTED': 'Rejected',
 };

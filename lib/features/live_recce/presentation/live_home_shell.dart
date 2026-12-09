@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../data/live_services.dart';
 import '../data/notifications_controller.dart';
 import '../data/recce_models.dart' show ShopFilter;
 import 'live_dashboard_screen.dart';
@@ -40,6 +41,10 @@ class _LiveHomeShellState extends State<LiveHomeShell> with WidgetsBindingObserv
       _notes
         ..load(silent: true)
         ..startPolling();
+      // A review decision may have come while the app was away: read the statuses again (no timer, once per return).
+      final live = context.read<LiveServices>();
+      live.shops.load(silent: true);
+      live.dashboard.load(silent: true);
     } else {
       _notes.stopPolling();
     }
