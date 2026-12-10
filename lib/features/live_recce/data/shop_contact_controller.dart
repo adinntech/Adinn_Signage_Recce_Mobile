@@ -39,7 +39,10 @@ class ShopContactController extends ChangeNotifier {
   bool _disposed = false;
 
   ShopContactState? get contact => view?.contact;
-  List<HoldReason> get reasons => view?.reasons ?? defaultHoldReasons;
+  List<HoldReason> get reasons => (view?.reasons ?? defaultHoldReasons).where((r) => !retiredHoldReasonCodes.contains(r.code)).toList();
+
+  /// The chosen reason, only while it is still offered (a draft may hold a retired one).
+  String? get activeReasonCode => reasons.any((r) => r.code == reasonCode) ? reasonCode : null;
   List<ContactAttempt> get history => view?.history ?? const [];
 
   /// The question is shown for a shop still to be verified, and for a held shop after "Retry Contact / Revisit Shop".
@@ -121,6 +124,7 @@ class ShopContactController extends ChangeNotifier {
     if (attended == null) return 'Choose Yes or No';
     if (attended == true) return null;
     if (reasonCode == null) return 'Choose the reason';
+    if (activeReasonCode == null) return 'This reason is no longer available. Choose another reason';
     if (reasonCode == 'OTHER' && remarks.trim().length < 3 && voice.isEmpty) return 'For "Other", explain the reason in the remarks or add a voice note';
     return null;
   }

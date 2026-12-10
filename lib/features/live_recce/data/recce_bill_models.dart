@@ -203,11 +203,20 @@ class BillDraftRow {
   final String key;
   final List<LocalBillFile> files = [];
   final List<LocalBillFile> voice = [];
+  /// The effective description that is sent (preset label, the typed custom text, or free text set directly). Never "Custom".
   String description = '';
+  /// Dropdown state of the Submit Bills screen: null (none), one of [billDescriptionPresets], or [billDescriptionCustom].
+  String? descChoice;
+  /// What was typed under "Custom"; kept while another choice is selected but never sent then.
+  String customText = '';
   String amount = '';
 
   bool get isBlank => files.isEmpty && voice.isEmpty && description.trim().isEmpty && amount.trim().isEmpty;
 }
+
+/// Preset descriptions of a bill; the stored value is the English label (Tamil is display only). Custom = what the person types.
+const billDescriptionPresets = <String>['Food', 'Travel', 'Accommodation', 'Refreshment'];
+const billDescriptionCustom = 'Custom';
 
 /// Bill picture / PDF extensions the server accepts; voice notes are recorded as .m4a.
 const billFileExtensions = {'jpg', 'jpeg', 'png', 'pdf'};

@@ -76,15 +76,16 @@ class HoldReason {
   bool get isOther => code == 'OTHER';
 }
 
+/// Reasons no longer offered for a new attempt (older servers may still list them); stored history keeps showing them.
+const retiredHoldReasonCodes = <String>{'BOARD_NOT_NEEDED', 'LATER_VISIT'};
+
 /// Shown when the server sends no list (never happens with a current server); same codes and order as the server.
 const defaultHoldReasons = <HoldReason>[
   HoldReason('NO_ANSWER', 'Shop owner did not attend the call'),
-  HoldReason('BOARD_NOT_NEEDED', 'Shop owner does not need the board'),
   HoldReason('OWNER_NOT_AVAILABLE', 'Shop owner not available'),
   HoldReason('SHOP_CLOSED', 'Shop temporarily closed'),
   HoldReason('UNREACHABLE', 'Phone switched off / unreachable'),
   HoldReason('WRONG_NUMBER', 'Wrong contact number'),
-  HoldReason('LATER_VISIT', 'Shop owner requested a later visit'),
   HoldReason('OTHER', 'Other'),
 ];
 

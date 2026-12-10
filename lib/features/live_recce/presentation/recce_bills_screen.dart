@@ -196,12 +196,12 @@ class _BillRowCard extends StatefulWidget {
 }
 
 class _BillRowCardState extends State<_BillRowCard> {
-  late final _desc = TextEditingController(text: widget.row.description);
+  late final _custom = TextEditingController(text: widget.row.customText);
   late final _amount = TextEditingController(text: widget.row.amount);
 
   @override
   void dispose() {
-    _desc.dispose();
+    _custom.dispose();
     _amount.dispose();
     super.dispose();
   }
@@ -263,16 +263,47 @@ class _BillRowCardState extends State<_BillRowCard> {
             child: Text(context.ui('Attach at least one bill picture or PDF'), key: ValueKey('bill-file-error-${r.key}'), style: const TextStyle(color: AdinnColors.redDark, fontSize: 12)),
           ),
         const SizedBox(height: 12),
-        TextField(
-          key: ValueKey('bill-desc-${r.key}'),
-          controller: _desc,
-          enabled: !c.submitting,
-          minLines: 1,
-          maxLines: 4,
-          maxLength: 1000,
-          onChanged: (v) => c.setDescription(r.key, v),
-          decoration: InputDecoration(labelText: context.ui('Description (optional)'), counterText: ''),
+        DropdownButtonFormField<String>(
+          key: ValueKey('bill-desc-${r.key}-${r.descChoice}'),
+          initialValue: r.descChoice,
+          isExpanded: true,
+          decoration: InputDecoration(
+            labelText: context.ui('Description (optional)'),
+            suffixIcon: r.descChoice == null
+                ? null
+                : IconButton(
+                    key: ValueKey('bill-desc-clear-${r.key}'),
+                    tooltip: context.ui('Clear'),
+                    icon: const Icon(Icons.close, size: 18),
+                    onPressed: c.submitting ? null : () => c.setDescriptionChoice(r.key, null),
+                  ),
+          ),
+          hint: Text(context.ui('Select description')),
+          items: [
+            for (final d in [...billDescriptionPresets, billDescriptionCustom]) DropdownMenuItem(value: d, child: Text(context.ui(d))),
+          ],
+          onChanged: c.submitting ? null : (v) => c.setDescriptionChoice(r.key, v),
         ),
+        if (r.descChoice == billDescriptionCustom) ...[
+          const SizedBox(height: 8),
+          TextField(
+            key: ValueKey('bill-custom-${r.key}'),
+            controller: _custom,
+            enabled: !c.submitting,
+            minLines: 1,
+            maxLines: 4,
+            maxLength: 1000,
+            onChanged: (v) {
+              c.setCustomDescription(r.key, v);
+              setState(() {});
+            },
+            decoration: InputDecoration(
+              labelText: context.ui('Enter custom description'),
+              counterText: '',
+              errorText: tried && r.customText.trim().isEmpty ? context.ui('Enter the custom description') : null,
+            ),
+          ),
+        ],
         const SizedBox(height: 6),
         VoiceNotesEditor(
           files: r.voice,
@@ -295,7 +326,7 @@ class _BillRowCardState extends State<_BillRowCard> {
           },
           decoration: InputDecoration(labelText: '${context.ui('Amount (₹)')} *', prefixText: '₹ ', errorText: amountError == null ? null : context.ui(amountError)),
         ),
-        for (final e in widget.errors.where((e) => e != 'Attach at least one bill picture or PDF' && e != parseBillAmount(r.amount).error))
+        for (final e in widget.errors.where((e) => e != 'Attach at least one bill picture or PDF' && e != 'Enter the custom description' && e != parseBillAmount(r.amount).error))
           Text('• ${context.ui(e)}', style: const TextStyle(color: AdinnColors.redDark, fontSize: 12.5, fontWeight: FontWeight.w600)),
       ]),
     );

@@ -468,7 +468,7 @@ void main() {
       final k = c.rows.first.key;
       expect(find.text('Attachments *'), findsWidgets);
       expect(find.text('Amount (₹) *'), findsWidgets);
-      await t.enterText(find.byKey(ValueKey('bill-desc-$k')), 'Auto');
+      c.setDescription(k, 'Auto');
       await t.tap(find.byKey(const ValueKey('bill-submit')));
       await t.pumpAndSettle();
       expect(find.byKey(ValueKey('bill-file-error-$k')), findsOneWidget);
@@ -491,6 +491,73 @@ void main() {
       expect(find.text('பில் 1'), findsOneWidget);
       expect(find.text('இணைப்புகள் *'), findsWidgets);
       expect(t.takeException(), isNull);
+      c.dispose();
+    });
+  });
+
+  group('bill description dropdown', () {
+    test('none selected = empty description; presets send their label; Custom sends the typed text only', () {
+      final c = RecceBillsController(_Api(), _project);
+      final k = c.rows[0].key;
+      expect(c.rows[0].descChoice, isNull);
+      expect(c.rows[0].description, '');
+      c.setDescriptionChoice(k, 'Food');
+      expect(c.rows[0].description, 'Food');
+      c.setDescriptionChoice(k, billDescriptionCustom);
+      expect(c.rows[0].description, '', reason: 'never the literal word Custom');
+      c.setCustomDescription(k, 'Parking சார்ஜ்');
+      expect(c.rows[0].description, 'Parking சார்ஜ்');
+      c.setDescriptionChoice(k, 'Travel');
+      expect(c.rows[0].description, 'Travel', reason: 'hidden custom text is not sent');
+      c.setDescriptionChoice(k, billDescriptionCustom);
+      expect(c.rows[0].description, 'Parking சார்ஜ்', reason: 'custom text kept while editing');
+      c.setDescriptionChoice(k, null);
+      expect(c.rows[0].description, '');
+    });
+
+    test('Custom needs real text; whitespace is refused; other rows stay independent', () {
+      final c = RecceBillsController(_Api(), _project);
+      final k0 = c.rows[0].key, k1 = c.rows[1].key;
+      c.addFiles(k0, [_jpg]);
+      c.setAmount(k0, '50');
+      c.setDescriptionChoice(k0, billDescriptionCustom);
+      c.setCustomDescription(k0, '   ');
+      expect(c.validate()[k0], contains('Enter the custom description'));
+      c.setCustomDescription(k0, 'Parking');
+      expect(c.validate(), isEmpty);
+      c.setDescriptionChoice(k1, 'Food');
+      expect(c.rows[0].description, 'Parking');
+      expect(c.rows[1].description, 'Food');
+      c.removeRow(k0);
+      expect(c.rows.firstWhere((r) => r.key == k1).description, 'Food');
+    });
+
+    testWidgets('dropdown lists the five options; Custom shows the text field; choosing Food hides it; Tamil labels', (t) async {
+      t.view.physicalSize = const Size(1080, 2600);
+      t.view.devicePixelRatio = 2.5;
+      addTearDown(t.view.reset);
+      final c = RecceBillsController(_Api(), _project);
+      await t.pumpWidget(_wrap(RecceBillsScreen(controller: c, projectName: 'P-001')));
+      await t.pumpAndSettle();
+      final k = c.rows.first.key;
+      expect(find.byKey(ValueKey('bill-custom-$k')), findsNothing);
+      await t.tap(find.byKey(ValueKey('bill-desc-$k-null')));
+      await t.pumpAndSettle();
+      for (final o in ['Food', 'Travel', 'Accommodation', 'Refreshment', 'Custom']) {
+        expect(find.text(o), findsWidgets);
+      }
+      await t.tap(find.text('Custom').last);
+      await t.pumpAndSettle();
+      expect(find.byKey(ValueKey('bill-custom-$k')), findsOneWidget);
+      await t.enterText(find.byKey(ValueKey('bill-custom-$k')), 'Parking charges');
+      await t.pump();
+      expect(c.rows.first.description, 'Parking charges');
+      await t.tap(find.byKey(ValueKey('bill-desc-$k-Custom')));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Food').last);
+      await t.pumpAndSettle();
+      expect(find.byKey(ValueKey('bill-custom-$k')), findsNothing);
+      expect(c.rows.first.description, 'Food');
       c.dispose();
     });
   });

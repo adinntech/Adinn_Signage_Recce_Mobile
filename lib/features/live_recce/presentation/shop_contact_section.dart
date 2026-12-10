@@ -228,7 +228,7 @@ class _ShopContactVerificationCardState extends State<ShopContactVerificationCar
         const SizedBox(height: 12),
         DropdownButtonFormField<String>(
           key: const ValueKey('contact-reason'),
-          initialValue: c.reasonCode,
+          initialValue: c.activeReasonCode,
           isExpanded: true,
           decoration: InputDecoration(labelText: '${context.ui('Reason')} *'),
           hint: Text(context.ui('Choose the reason')),

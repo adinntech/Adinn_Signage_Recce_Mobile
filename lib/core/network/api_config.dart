@@ -16,7 +16,7 @@ class ApiConfig {
     //   return 'http://192.168.1.46:4000/api/v1';
     // }
     // Chrome / desktop run on the same PC as the backend, so localhost never goes stale when the Wi-Fi address changes.
-    return 'http://192.168.1.33:4000/api/v1';
+    return 'http://192.168.1.36:4000/api/v1';
 
   }/**/
 

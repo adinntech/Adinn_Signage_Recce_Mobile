@@ -152,6 +152,31 @@ class RecceBillsController extends ChangeNotifier {
     _changed();
   }
 
+  /// Dropdown choice of one bill (null clears it). Only this row changes; hidden custom text is never sent.
+  void setDescriptionChoice(String key, String? choice) {
+    final r = row(key);
+    if (r == null || r.descChoice == choice) return;
+    r.descChoice = choice;
+    _syncDescription(r);
+    _changed();
+  }
+
+  void setCustomDescription(String key, String text) {
+    final r = row(key);
+    if (r == null || r.customText == text) return;
+    r.customText = text;
+    _syncDescription(r);
+    _changed();
+  }
+
+  void _syncDescription(BillDraftRow r) {
+    r.description = switch (r.descChoice) {
+      null => '',
+      billDescriptionCustom => r.customText,
+      final preset => preset,
+    };
+  }
+
   void setAmount(String key, String text) {
     final r = row(key);
     if (r == null || r.amount == text) return;
@@ -173,6 +198,7 @@ class RecceBillsController extends ChangeNotifier {
       if (r.files.isEmpty) p.add('Attach at least one bill picture or PDF');
       final a = parseBillAmount(r.amount);
       if (a.error != null) p.add(a.error!);
+      if (r.descChoice == billDescriptionCustom && r.customText.trim().isEmpty) p.add('Enter the custom description');
       if (r.description.trim().length > 1000) p.add('Description is too long');
       if (p.isNotEmpty) out[r.key] = p;
     }

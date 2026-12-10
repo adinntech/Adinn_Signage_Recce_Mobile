@@ -153,6 +153,28 @@ void main() {
   });
 
   group('contact controller', () {
+    test('retired reasons are never offered (older server list too); a draft holding one is refused with a message', () async {
+      final api = _Api();
+      final c = ShopContactController(api, 's1');
+      c.view = ShopContactView.fromJson({
+        ..._view(_contact('CONTACT_PENDING')),
+        'reasons': [
+          {'code': 'NO_ANSWER', 'label': 'Shop owner did not attend the call'},
+          {'code': 'BOARD_NOT_NEEDED', 'label': 'Shop owner does not need the board'},
+          {'code': 'LATER_VISIT', 'label': 'Shop owner requested a later visit'},
+          {'code': 'OTHER', 'label': 'Other'},
+        ],
+      });
+      expect(c.reasons.map((r) => r.code), ['NO_ANSWER', 'OTHER']);
+      expect(defaultHoldReasons.map((r) => r.code), ['NO_ANSWER', 'OWNER_NOT_AVAILABLE', 'SHOP_CLOSED', 'UNREACHABLE', 'WRONG_NUMBER', 'OTHER']);
+      c.setAttended(false);
+      c.setReason('LATER_VISIT');
+      expect(c.activeReasonCode, isNull);
+      expect(c.validate(), 'This reason is no longer available. Choose another reason');
+      c.setReason('NO_ANSWER');
+      expect(c.validate(), isNull);
+    });
+
     test('answer rules: Yes/No first, reason for No, text or voice for Other', () async {
       final api = _Api();
       final c = ShopContactController(api, 's1');
