@@ -131,7 +131,7 @@ class _ExcessDetailsScreenState extends State<ExcessDetailsScreen> {
   Widget build(BuildContext context) {
     final d = _data;
     return Scaffold(
-      appBar: AppBar(title: Text(context.ui('Excess Amount'))),
+      appBar: AppBar(title: Text(context.ui('Overflow Amount'))),
       body: RefreshIndicator(
         onRefresh: _reload,
         color: AdinnColors.red,
@@ -157,7 +157,7 @@ class _ExcessDetailsScreenState extends State<ExcessDetailsScreen> {
                 padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(color: AdinnColors.redLight, borderRadius: BorderRadius.circular(14)),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(context.ui('Total Excess Amount'), style: const TextStyle(fontWeight: FontWeight.w700, color: AdinnColors.redDark)),
+                  Text(context.ui('Total Overflow Amount'), style: const TextStyle(fontWeight: FontWeight.w700, color: AdinnColors.redDark)),
                   Text(formatInr(d.excess) ?? context.ui('Not available'), style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800)),
                   Text(context.uf('{0} project(s) with excess expense', [d.projects.length]), style: const TextStyle(fontSize: 12, color: AdinnColors.muted)),
                 ]),
@@ -207,12 +207,12 @@ class _ExcessProjectCard extends StatelessWidget {
           ]),
           const Divider(height: 16),
           _Line('Issued Amount', p.issued),
-          _Line('Outstanding Suspense', p.outstanding),
+          _Line('Excess ', p.outstanding),
           _Line('Settled Amount', p.settled),
           _Line('Submitted Bills & Amount', p.submittedBills, sub: p.billCount == null ? null : context.uf('{0} bill(s)', [p.billCount])),
           _Line('Returned Amount', p.returned),
           _Line('Total recognised expense', p.recognized, bold: true),
-          _Line('Excess Amount', p.excess, bold: true, color: AdinnColors.redDark),
+          _Line('Overflow Amount', p.excess, bold: true, color: AdinnColors.redDark),
           if (statuses.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text(statuses, style: const TextStyle(fontSize: 12, color: AdinnColors.muted))),
           if (p.lastUpdatedAt != null)
             Text('${context.ui('Last updated')} ${fmtDateTime(p.lastUpdatedAt!)}', style: const TextStyle(fontSize: 12, color: AdinnColors.muted)),
@@ -262,7 +262,7 @@ class _ProjectExcessScreenState extends State<ProjectExcessScreen> {
       child: Scaffold(
         appBar: AppBar(
           title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(context.ui('Excess Amount')),
+            Text(context.ui('Overflow Amount')),
             Text(widget.projectName, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: AdinnColors.muted)),
           ]),
         ),
@@ -289,7 +289,7 @@ class _ProjectExcessScreenState extends State<ProjectExcessScreen> {
                       _Line('Outstanding Suspense', t.outstanding),
                       const Divider(height: 14),
                       _Line('Total recognised expense', s.recognizedPaise, bold: true),
-                      _Line('Excess Amount', s.excessPaise, bold: true, color: (s.excessPaise ?? 0) > 0 ? AdinnColors.redDark : null),
+                      _Line('Overflow Amount', s.excessPaise, bold: true, color: (s.excessPaise ?? 0) > 0 ? AdinnColors.redDark : null),
                     ]),
                   ),
                   const SizedBox(height: 6),

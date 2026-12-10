@@ -11,7 +11,7 @@ import '../data/recce_models.dart';
 const suspenseTiles = <(SuspenseMetric, String, IconData, Color)>[
   (SuspenseMetric.issued, 'Issued Amount', Icons.payments_outlined, AdinnColors.info),
   (SuspenseMetric.settled, 'Settled Amount', Icons.check_circle_outline, AdinnColors.success),
-  (SuspenseMetric.pendingIssue, 'Pending Issue', Icons.schedule, AdinnColors.warning),
+  (SuspenseMetric.pendingIssue, 'Pending Amount', Icons.schedule, AdinnColors.warning),
   (SuspenseMetric.returned, 'Returned Amount', Icons.keyboard_return, AdinnColors.purple),
 ];
 
@@ -22,13 +22,13 @@ const _allocationLines = <(SuspenseMetric, String)>[
   (SuspenseMetric.issued, 'Issued'),
   (SuspenseMetric.settled, 'Settled'),
   (SuspenseMetric.returned, 'Returned'),
-  (SuspenseMetric.pendingIssue, 'Pending Issue'),
+  (SuspenseMetric.pendingIssue, 'Pending Amount'),
   (SuspenseMetric.outstanding, 'Outstanding'),
 ];
 
 /// Backend allocation status -> label (an unknown status is shown as sent).
 String suspenseStatusLabel(String s) => switch (s) {
-  'PENDING_ISSUE' => 'Pending Issue',
+  'PENDING_ISSUE' => 'Pending Amount',
   'ISSUED' => 'Issued',
   'SETTLED' => 'Settled',
   'CANCELLED' => 'Cancelled',
@@ -42,7 +42,7 @@ class SuspenseSection extends StatelessWidget {
   const SuspenseSection({
     super.key,
     required this.title,
-    this.mainLabel = 'Outstanding Suspense',
+    this.mainLabel = 'Outstanding ',
     this.subtitle,
     this.totals,
     this.loading = false,
@@ -291,7 +291,7 @@ class SuspenseTileGrid extends StatelessWidget {
         if (showExcess)
           SuspenseTile(
             key: const ValueKey('suspense-excess'),
-            label: 'Excess Amount',
+            label: 'Overflow Amount',
             icon: Icons.account_balance_wallet_outlined,
             color: AdinnColors.redDark,
             paise: excess,

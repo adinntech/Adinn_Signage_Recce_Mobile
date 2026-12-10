@@ -816,7 +816,7 @@ void main() {
   const supportLabels = [
     'Issued Amount',
     'Settled Amount',
-    'Pending Issue',
+    'Pending Amount',
     'Returned Amount',
   ];
 
@@ -837,11 +837,11 @@ void main() {
     }
 
     testWidgets(
-      'in-house: Outstanding is the main figure, six supporting tiles, Pending Shops kept, no Pending Amount',
+      'in-house: Outstanding is the main figure, six supporting tiles, Pending Shops kept, the Pending Issue tile is labelled Pending Amount',
       (tester) async {
         await pump(tester, _inhouse());
         expect(find.text('Suspense Summary'), findsOneWidget);
-        expect(find.text('Outstanding Suspense'), findsOneWidget);
+        expect(find.text('Outstanding '), findsOneWidget);
         expect(_tile(tester, SuspenseMetric.outstanding), '₹1,078.20');
         expect(
           find.textContaining('All Projects · 1 project(s) · 6 shop(s)'),
@@ -873,7 +873,7 @@ void main() {
           ),
         );
         expect(main.style!.fontSize! > est.style!.fontSize!, isTrue);
-        expect(find.text('Pending Amount'), findsNothing);
+        expect(find.text('Pending Amount'), findsOneWidget);
         expect(find.text('₹6.00'), findsNothing);
         for (final l in [
           'Assigned Shops',
@@ -1000,7 +1000,7 @@ void main() {
         'நிலுவையிலுள்ள முன்பணம்',
         'வழங்கப்பட்ட தொகை',
         'கணக்கு முடிக்கப்பட்ட தொகை',
-        'வழங்கப்பட வேண்டிய தொகை',
+        'நிலுவையில் உள்ள தொகை',
         'திருப்பி வழங்கிய தொகை',
         'பகுதி வாரியான ஒதுக்கீட்டு விவரங்கள்',
       ]) {
@@ -1087,7 +1087,7 @@ void main() {
         await pump(tester, _inhouse(), _pA, api: api);
         expect(api.projectCalls, [_pA]);
         expect(find.text('Project Suspense'), findsOneWidget);
-        expect(find.text('Project Outstanding Suspense'), findsOneWidget);
+        expect(find.text('Excess Suspense'), findsOneWidget);
         expect(_tile(tester, SuspenseMetric.outstanding), '₹1,250.00');
         expect(find.byKey(const ValueKey('suspense-estimated')), findsNothing);
         expect(find.byKey(const ValueKey('suspense-allocated')), findsNothing);
@@ -1124,7 +1124,7 @@ void main() {
           'Issued',
           'Settled',
           'Returned',
-          'Pending Issue',
+          'Pending Amount',
           'Outstanding',
           'Allocated on',
           'Issued on',
