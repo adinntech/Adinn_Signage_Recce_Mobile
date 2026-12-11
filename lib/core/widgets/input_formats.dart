@@ -10,6 +10,47 @@ final List<TextInputFormatter> phoneFormat = [
   LengthLimitingTextInputFormatter(10),
 ];
 
+/// The 10 national digits of whatever was typed or pasted: spaces, "+91", a leading 0 or any other symbol are dropped.
+String digitsOnlyPhone(String text) => text.replaceAll(RegExp(r'\D'), '');
+
+/// Shows a mobile number as two groups of five ("98754 98745"). The space is display only and never counts toward the
+/// 10-digit limit; use [digitsOnlyPhone] to read the value. A pasted "+91 ..." / "91..." / "0..." keeps only the 10 digits.
+class PhoneGroupFormatter extends TextInputFormatter {
+  @override
+  TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
+    var digits = digitsOnlyPhone(newValue.text);
+    final oldDigits = digitsOnlyPhone(oldValue.text);
+    var cursorDigits = digitsOnlyPhone(newValue.text.substring(0, newValue.selection.baseOffset.clamp(0, newValue.text.length))).length;
+
+    if (digits.length > oldDigits.length + 1) {
+      // A paste (more than one digit arrived at once): drop a country code / trunk prefix.
+      var cut = 0;
+      if (digits.length == 12 && digits.startsWith('91')) cut = 2;
+      if (digits.length == 11 && digits.startsWith('0')) cut = 1;
+      if (cut > 0) {
+        digits = digits.substring(cut);
+        cursorDigits = (cursorDigits - cut).clamp(0, digits.length);
+      }
+    } else if (digits == oldDigits && newValue.text.length < oldValue.text.length && oldDigits.length > 5) {
+      // Backspace landed on the display space: remove the digit before it instead of doing nothing.
+      final at = oldValue.text.indexOf(' ');
+      if (at > 0 && digits.length > at - 1) {
+        digits = digits.substring(0, at - 1) + digits.substring(at);
+        cursorDigits = at - 1;
+      }
+    }
+
+    if (digits.length > 10) digits = digits.substring(0, 10);
+    cursorDigits = cursorDigits.clamp(0, digits.length);
+    final text = digits.length > 5 ? '${digits.substring(0, 5)} ${digits.substring(5)}' : digits;
+    final offset = cursorDigits > 5 ? cursorDigits + 1 : cursorDigits;
+    return TextEditingValue(text: text, selection: TextSelection.collapsed(offset: offset.clamp(0, text.length)));
+  }
+}
+
+/// Registration mobile box: digits only, grouped "98754 98745", at most 10 digits.
+final List<TextInputFormatter> groupedPhoneFormat = [PhoneGroupFormatter()];
+
 /// Whole number, optionally limited in length (a quantity, a code).
 List<TextInputFormatter> digitsFormat([int? max]) => [
       FilteringTextInputFormatter.digitsOnly,
@@ -60,8 +101,10 @@ class PhonePrefix extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.only(right: 10),
+      // A fixed width: a Container with `alignment` grows to fill the whole prefix slot, which left the
+      // typing area with no room (the number could not be entered).
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14),
+        width: 56,
         alignment: Alignment.center,
         decoration: BoxDecoration(
           color: scheme.onSurface.withValues(alpha: 0.06),

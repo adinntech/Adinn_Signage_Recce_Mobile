@@ -22,7 +22,8 @@ class _LiveRegisterScreenState extends State<LiveRegisterScreen> {
   final _phone = TextEditingController();
   final _employeeId = TextEditingController();
   final _credential = CredentialInputs(create: true);
-  LiveRole _role = LiveRole.recceExecutive;
+  // This screen only creates Recce Field Execution accounts; the server enforces it again.
+  static const LiveRole _role = LiveRole.recceExecutive;
   final _errors = <String, String?>{};
 
   @override
@@ -47,7 +48,7 @@ class _LiveRegisterScreenState extends State<LiveRegisterScreen> {
     setState(() {
       _errors['name'] = AuthRules.name(_name.text);
       _errors['email'] = AuthRules.email(_email.text);
-      _errors['phone'] = AuthRules.phone(_phone.text);
+      _errors['phone'] = AuthRules.phone(digitsOnlyPhone(_phone.text));
       _errors['employeeId'] = AuthRules.employeeId(_employeeId.text);
     });
     final credOk = _credential.validate();
@@ -56,7 +57,7 @@ class _LiveRegisterScreenState extends State<LiveRegisterScreen> {
     final ok = await auth.register(RegisterRequest(
       name: _name.text,
       email: _email.text,
-      phone: _phone.text.trim(),
+      phone: digitsOnlyPhone(_phone.text),
       employeeId: _employeeId.text,
       role: _role,
       credential: _credential.credential,
@@ -76,15 +77,6 @@ class _LiveRegisterScreenState extends State<LiveRegisterScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (auth.error != null) AuthBanner(message: friendlyAuthMessage(auth.error!)),
-          SegmentedButton<LiveRole>(
-            segments: const [
-              ButtonSegment(value: LiveRole.recceExecutive, label: Text('Recce'), icon: Icon(Icons.travel_explore)),
-              ButtonSegment(value: LiveRole.vendor, label: Text('Vendor'), icon: Icon(Icons.storefront_outlined)),
-            ],
-            selected: {_role},
-            onSelectionChanged: busy ? null : (s) => setState(() => _role = s.first),
-          ),
-          const SizedBox(height: 16),
           TextField(
             controller: _name,
             enabled: !busy,
@@ -111,10 +103,10 @@ class _LiveRegisterScreenState extends State<LiveRegisterScreen> {
             enabled: !busy,
             keyboardType: TextInputType.phone,
             textInputAction: TextInputAction.next,
-            inputFormatters: phoneFormat,
+            inputFormatters: groupedPhoneFormat,
             decoration: InputDecoration(
               labelText: 'Phone number *',
-              hintText: '10 digits',
+              hintText: '98754 98745',
               errorText: _errors['phone'],
               prefixIcon: const PhonePrefix(),
             ),
