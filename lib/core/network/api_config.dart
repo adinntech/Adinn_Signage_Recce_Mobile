@@ -5,7 +5,6 @@ import 'package:flutter/foundation.dart';
 /// LAN address of the PC, e.g. http://192.168.1.74:4000/api/v1).
 class ApiConfig {
   const ApiConfig._();
-
   static const String _override = String.fromEnvironment('API_BASE_URL');
 
   /// Browser/desktop reach the backend on localhost; the Android emulator reaches
@@ -16,7 +15,7 @@ class ApiConfig {
     //   return 'http://192.168.1.46:4000/api/v1';
     // }
     // Chrome / desktop run on the same PC as the backend, so localhost never goes stale when the Wi-Fi address changes.
-    return 'http://192.168.1.46:4000/api/v1';
+    return 'http://192.168.1.51:4000/api/v1';
 
   }/**/
 
