@@ -5,6 +5,9 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <!-- Voice notes -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Finds the phone's own recording of a shop call (only audio made during that call; asked when the person allows it) -->
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <!-- Shop GPS location and photo geotags (foreground only) -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />

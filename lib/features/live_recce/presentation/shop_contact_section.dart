@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -8,14 +9,16 @@ import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/common_widgets.dart';
 import '../../../l10n/l10n.dart';
 import '../data/recce_models.dart';
+import '../data/call_session_controller.dart';
 import '../data/shop_contact_controller.dart';
+import 'call_flow.dart';
 import 'recce_bills_screen.dart' show StoredAudioTile, VoiceNotesEditor;
 
 /// Shown INSTEAD of the shop's recce screens while the server says the contact of this shop is not confirmed yet ([ShopDetail.contactLocked]).
 /// Only the basic shop details, the call button, the contact verification and the contact history are reachable; every recce panel
 /// stays out of the tree (and the server refuses any recce write too).
 class ShopContactGateScreen extends StatelessWidget {
-  const ShopContactGateScreen({super.key, required this.detail, required this.contact, required this.onConfirmed, this.onHeld});
+  const ShopContactGateScreen({super.key, required this.detail, required this.contact, required this.onConfirmed, this.onHeld, this.calls});
   final ShopDetail detail;
   final ShopContactController contact;
 
@@ -24,6 +27,9 @@ class ShopContactGateScreen extends StatelessWidget {
 
   /// Called after the server recorded "No" (shop on hold): the caller refreshes the shop list / dashboard.
   final VoidCallback? onHeld;
+
+  /// Call sessions of the Call button (null in screens that do not offer it: the Call button then only opens the dialer, as before).
+  final CallSessionController? calls;
 
   @override
   Widget build(BuildContext context) {
@@ -53,7 +59,7 @@ class ShopContactGateScreen extends StatelessWidget {
                 ]),
               ),
               const SizedBox(height: 12),
-              ShopContactVerificationCard(phone: d.mobile, contact: contact, onConfirmed: onConfirmed, onHeld: onHeld),
+              ShopContactVerificationCard(phone: d.mobile, contact: contact, onConfirmed: onConfirmed, onHeld: onHeld, calls: calls),
               const SizedBox(height: 12),
               ContactHistoryCard(contact: contact),
             ],
@@ -108,30 +114,134 @@ class ContactStatusBanner extends StatelessWidget {
 
 /// Call button, "Did the shop owner attend the call?" (nothing preselected), reason / remarks / voice for No, and the send button.
 class ShopContactVerificationCard extends StatefulWidget {
-  const ShopContactVerificationCard({super.key, required this.phone, required this.contact, required this.onConfirmed, this.onHeld});
+  const ShopContactVerificationCard({super.key, required this.phone, required this.contact, required this.onConfirmed, this.onHeld, this.calls});
   final String? phone;
   final ShopContactController contact;
   final Future<void> Function() onConfirmed;
   final VoidCallback? onHeld;
 
+  /// Call sessions; when given, the Call button first shows the call notice, creates a session and, after the call, asks for the outcome.
+  final CallSessionController? calls;
+
   @override
   State<ShopContactVerificationCard> createState() => _ShopContactVerificationCardState();
 }
 
-class _ShopContactVerificationCardState extends State<ShopContactVerificationCard> {
+class _ShopContactVerificationCardState extends State<ShopContactVerificationCard> with WidgetsBindingObserver {
   final _remarks = TextEditingController();
   bool _finishing = false;
+  bool _calling = false;
+  bool _awaitingReturn = false;
+  bool _sheetOpen = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _remarks.text = widget.contact.remarks;
+    final calls = widget.calls;
+    if (calls != null) {
+      unawaited(calls.loadConfig());
+      widget.contact.callSessionId = calls.activeFor(widget.contact.siteId)?.id;
+      // The app was closed (or the phone freed its memory) during the call: ask for the unfinished call's details again.
+      if (calls.activeFor(widget.contact.siteId) != null) {
+        _awaitingReturn = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _awaitingReturn) {
+            _awaitingReturn = false;
+            unawaited(_postCall());
+          }
+        });
+      }
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _remarks.dispose();
     super.dispose();
+  }
+
+  /// Back from the dialer: ask for the outcome. Coming back is NOT proof that the call connected, so nothing is assumed.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _awaitingReturn) {
+      _awaitingReturn = false;
+      unawaited(_postCall());
+    }
+  }
+
+  Future<void> _postCall() async {
+    final calls = widget.calls;
+    final session = calls?.activeFor(widget.contact.siteId);
+    if (calls == null || session == null || _sheetOpen || !mounted) return;
+    _sheetOpen = true;
+    try {
+      final saved = await showPostCallSheet(context, calls, session);
+      if (saved && mounted) await _native(calls);
+    } finally {
+      _sheetOpen = false;
+    }
+  }
+
+  /// Native call-recording detection after the answer was saved (only when the server switch is on).
+  Future<void> _native(CallSessionController calls) async {
+    final last = calls.lastAnswer;
+    if (!calls.nativeEnabled || last == null) return;
+    if (!await calls.hasNativeAuto() && !await calls.hasNativeFolder()) {
+      if (!mounted) return;
+      // 1 = allow the automatic search, 2 = choose a folder instead, 0 = not now.
+      final go = await showDialog<int>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: Text(c.ui('Find the call recording')),
+          content: Text(c.ui("To attach this call's recording, the app can look for the recording the phone just made (only audio created during this call, in a call-recording folder). Turn on call recording in the phone's dialer settings first.")),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, 0), child: Text(c.ui('Not now'))),
+            TextButton(key: const ValueKey('native-pick-folder'), onPressed: () => Navigator.pop(c, 2), child: Text(c.ui('Choose folder'))),
+            FilledButton(key: const ValueKey('native-allow-auto'), onPressed: () => Navigator.pop(c, 1), child: Text(c.ui('Allow'))),
+          ],
+        ),
+      );
+      if (!mounted || go == null || go == 0) return;
+      final granted = go == 1 ? await calls.requestNativeAuto() : false;
+      if (!granted && !await calls.pickNativeFolder()) return;
+    }
+    if (!mounted) return;
+    showSnack(context, context.ui('Looking for the call recording...'));
+    final r = await calls.detectNative(last.$1, last.$2, phoneDigits: widget.phone);
+    if (!mounted) return;
+    showSnack(
+      context,
+      switch (r) {
+        NativeDetectResult.uploaded => context.ui('Call recording detected. Upload will continue automatically.'),
+        NativeDetectResult.failedRetryLater => context.ui('Could not upload the call recording now. Check the network.'),
+        _ => context.ui('Call recording is unavailable on this device. Please record a short voice summary of the conversation.'),
+      },
+      error: r != NativeDetectResult.uploaded,
+    );
+  }
+
+  Future<void> _call(String phone) async {
+    final calls = widget.calls;
+    if (calls == null) return dialNumber(context, phone);
+    if (_calling) return;
+    setState(() => _calling = true);
+    try {
+      await calls.loadConfig();
+      if (!mounted) return;
+      if (calls.activeFor(widget.contact.siteId) == null) {
+        if (!await confirmCallNotice(context, calls.config) || !mounted) return;
+      }
+      final session = await calls.beginCall(widget.contact.siteId); // null: no network / feature off -> the call is still made
+      widget.contact.callSessionId = session?.id;
+      if (!mounted) return;
+      _awaitingReturn = session != null;
+      await dialNumber(context, phone);
+    } finally {
+      if (mounted) setState(() => _calling = false);
+    }
   }
 
   Future<void> _send() async {
@@ -187,10 +297,11 @@ class _ShopContactVerificationCardState extends State<ShopContactVerificationCar
         OutlinedButton.icon(
           key: const ValueKey('contact-call'),
           // Opening the dialer records nothing: the person confirms the outcome below.
-          onPressed: phone.isEmpty ? null : () => dialNumber(context, phone),
+          onPressed: phone.isEmpty || _calling ? null : () => _call(phone),
           icon: const Icon(Icons.call),
           label: Text(phone.isEmpty ? context.ui('No phone number for this shop') : context.ui('Call Shop Owner')),
         ),
+        if (widget.calls != null) CallStatusLine(calls: widget.calls!, siteId: c.siteId, onAddDetails: _postCall),
         const SizedBox(height: 12),
         if (state != null && state.onHold && !c.retryOpen)
           FilledButton.icon(

@@ -17,6 +17,7 @@ import 'dashboard_controller.dart';
 import 'notifications_controller.dart';
 import 'recce_api.dart';
 import 'recce_controllers.dart';
+import 'call_session_controller.dart';
 import 'sales_manager_controller.dart';
 import 'upload_queue.dart';
 
@@ -36,6 +37,7 @@ class LiveServices {
   }) {
     // The thread read in a shop also reads that shop's message notifications; new "shops added" news reads the shop list again.
     salesManagers = SalesManagerHub(api);
+    calls = CallSessionController(api, userId: () => auth.user?.id);
     chat.onThreadRead ??= notifications.markSiteMessagesRead;
     notifications.onNewShops ??= () => shops.load(silent: true);
     notifications.onReviewed ??= () {
@@ -89,6 +91,9 @@ class LiveServices {
   /// The optional sales manager details of the shops opened in this session (one controller per shop).
   late final SalesManagerHub salesManagers;
 
+  /// Call sessions of the shop Call button and the post-call answers / voice summaries waiting to be sent.
+  late final CallSessionController calls;
+
   /// Open shop threads and their unread counts.
   final ChatHub chat;
   final FieldDashboardController dashboard;
@@ -111,6 +116,7 @@ class LiveServices {
     await auth.restore();
     await queue.load();
     await marked.load();
+    await calls.load();
     await catalog.init();
   }
 
@@ -150,6 +156,7 @@ class LiveServices {
     chat.reset();
     dashboard.reset();
     notifications.reset();
+    calls.forgetActive();
   }
 
   /// Explicit sign out: the queue is emptied (the screen asks first when photos are still waiting).

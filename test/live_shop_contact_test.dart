@@ -88,6 +88,7 @@ class _Api extends RecceApi {
     String? reasonCode,
     String remarks = '',
     List<LocalBillFile> voice = const [],
+    String? callSessionId,
     void Function(double)? onProgress,
   }) async {
     sent.add({'key': idempotencyKey, 'attended': attended, 'expected': expectedAttemptCount, 'reason': reasonCode, 'remarks': remarks, 'voice': voice.length});

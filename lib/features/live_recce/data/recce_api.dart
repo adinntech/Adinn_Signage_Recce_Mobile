@@ -12,6 +12,7 @@ import '../../../core/network/api_exception.dart';
 import '../../../core/utils/gst.dart';
 import '../../../data/storage/web_media.dart';
 import 'photo_shrink.dart';
+import 'call_session_models.dart';
 import 'catalog_data.dart';
 import 'recce_bill_models.dart';
 import 'recce_return_models.dart' show RecceReturn, RecceReturnList;
@@ -458,6 +459,38 @@ class RecceApi {
 
   /* ---- shop contact verification (vendor and in-house logins, own shops only) ---- */
 
+  /// Consent wording, limits and the native-detection switch of the call feature.
+  Future<CallConfig> callConfig() => _run(() async => CallConfig.fromJson(_data(await _dio.get<dynamic>('/recce/call-sessions/config'))));
+
+  /// Creates (or returns the open) call session of this shop BEFORE the dialer opens. The server takes the number, user, role and
+  /// project itself; the phone only says which shop and that the notice was acknowledged.
+  Future<CallSessionInfo> createCallSession(String siteId, {required String idempotencyKey, required String consentVersion}) => _run(() async {
+        final d = _data(await _dio.post<dynamic>('/recce/call-sessions', data: {'siteId': siteId, 'idempotencyKey': idempotencyKey, 'consent': {'acknowledged': true, 'version': consentVersion}}));
+        return CallSessionInfo.fromJson(Map<String, dynamic>.from(d['session'] as Map));
+      });
+
+  /// Saves the post-call answer. Safe to repeat.
+  Future<void> saveCallOutcome(String sessionId, Json body) => _run(() async {
+        await _dio.patch<dynamic>('/recce/call-sessions/$sessionId/outcome', data: body);
+      });
+
+  /// Uploads the voice summary of a call (type `voice_summary`). The same [idempotencyKey] and bytes never create a second one.
+  Future<void> uploadCallVoiceSummary(String sessionId, {required String path, required String name, required String idempotencyKey, required int seconds, required String sha256, void Function(double)? onProgress}) => _run(() async {
+        final form = FormData();
+        form.fields.add(MapEntry('meta', jsonEncode({'idempotencyKey': idempotencyKey, 'recordingType': 'voice_summary', 'durationSeconds': seconds, 'sha256': sha256})));
+        form.files.add(MapEntry('file', await MultipartFile.fromFile(path, filename: name)));
+        await _dio.post<dynamic>('/recce/call-sessions/$sessionId/recordings', data: form, onSendProgress: (s, t) => onProgress?.call(t <= 0 ? 0 : s / t));
+      });
+
+  /// Uploads the phone's own call recording (type `native_call_recording`) found in the folder the person chose. The server refuses it
+  /// while native detection is off or when fewer than three match signals are given.
+  Future<void> uploadCallNativeRecording(String sessionId, {required String path, required String name, required String idempotencyKey, required int seconds, required String sha256, required List<String> signals}) => _run(() async {
+        final form = FormData();
+        form.fields.add(MapEntry('meta', jsonEncode({'idempotencyKey': idempotencyKey, 'recordingType': 'native_call_recording', 'durationSeconds': seconds, 'sha256': sha256, 'matchSignals': signals})));
+        form.files.add(MapEntry('file', await MultipartFile.fromFile(path, filename: name)));
+        await _dio.post<dynamic>('/recce/call-sessions/$sessionId/recordings', data: form);
+      });
+
   /// The shop's contact state, the hold reasons and the full attempt history.
   Future<ShopContactView> shopContact(String siteId) => _run(() async => ShopContactView.fromJson(_data(await _dio.get<dynamic>('/recce/shops/$siteId/contact'))));
 
@@ -471,6 +504,7 @@ class RecceApi {
     String? reasonCode,
     String remarks = '',
     List<LocalBillFile> voice = const [],
+    String? callSessionId,
     void Function(double)? onProgress,
   }) =>
       _run(() async {
@@ -481,6 +515,7 @@ class RecceApi {
           'expectedAttemptCount': expectedAttemptCount,
           'reasonCode': ?reasonCode,
           'remarks': remarks.trim(),
+          'callSessionId': ?callSessionId,
         })));
         for (final v in voice) {
           form.files.add(MapEntry('voice', await MultipartFile.fromFile(v.path, filename: v.name)));

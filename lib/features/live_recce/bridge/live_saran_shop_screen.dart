@@ -153,7 +153,7 @@ class _LiveSaranShopScreenState extends State<LiveSaranShopScreen> with WidgetsB
         final detail = _ctrl.detail;
         // Contact not confirmed yet (server): only the contact verification screen; no recce panel is ever built for this shop.
         if (detail != null && detail.contactLocked) {
-          return ShopContactGateScreen(detail: detail, contact: _contact, onConfirmed: _afterConfirmed, onHeld: _refreshLists);
+          return ShopContactGateScreen(detail: detail, contact: _contact, onConfirmed: _afterConfirmed, onHeld: _refreshLists, calls: _services.calls);
         }
         final loaded = _ctrl.detail != null && _app.shop(widget.siteId) != null;
         if (!loaded) {

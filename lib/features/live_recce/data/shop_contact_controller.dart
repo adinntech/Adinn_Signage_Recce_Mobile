@@ -22,6 +22,9 @@ class ShopContactController extends ChangeNotifier {
   bool loading = false;
   String? loadError;
   bool submitting = false;
+
+  /// The call session of the call this answer belongs to (set by the Call button; null when the call had no session).
+  String? callSessionId;
   double progress = 0;
   String? submitError;
 
@@ -158,6 +161,7 @@ class ShopContactController extends ChangeNotifier {
         reasonCode: yes ? null : reasonCode,
         remarks: yes ? '' : remarks,
         voice: yes ? const [] : List.of(voice),
+        callSessionId: callSessionId,
         onProgress: (p) {
           progress = p;
           _notify();
