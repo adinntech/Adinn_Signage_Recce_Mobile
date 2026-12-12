@@ -82,11 +82,27 @@ class _LiveSaranShopScreenState extends State<LiveSaranShopScreen> with WidgetsB
       if (note != null && mounted) _messenger?.showSnackBar(SnackBar(content: Text(note)));
     }));
     WidgetsBinding.instance.addObserver(this);
+    _interaction(open: true);
+  }
+
+  /// Shop interaction time for the project's live tracking: the screen open (and the app in front) = interaction. Recorded only
+  /// while the shop's project has an active session; it never claims the person was physically at the shop.
+  void _interaction({required bool open, bool background = false, bool resumed = false}) {
+    final t = _services.tracking;
+    if (t == null) return;
+    if (!open) return t.shopClosed(widget.siteId, background: background);
+    String? projectId;
+    for (final x in _services.shops.shops) {
+      if (x.siteId == widget.siteId) projectId = x.projectId;
+    }
+    if (projectId != null && projectId.isNotEmpty) t.shopOpened(widget.siteId, projectId, resumed: resumed);
   }
 
   /// Signed photo links run out after a few minutes: read the shop again when the app comes back.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) _interaction(open: false, background: true);
+    if (state == AppLifecycleState.resumed) _interaction(open: true, resumed: true);
     if (state == AppLifecycleState.resumed && !_bridge.hasPending) {
       unawaited(_ctrl.refreshIfStale().then((_) => _bridge.hydrate()));
     }
@@ -97,6 +113,7 @@ class _LiveSaranShopScreenState extends State<LiveSaranShopScreen> with WidgetsB
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _interaction(open: false);
     final bridge = _bridge;
     final ctrl = _ctrl;
     final contact = _contact;

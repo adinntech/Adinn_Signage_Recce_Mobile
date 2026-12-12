@@ -466,12 +466,26 @@ class RecceApi {
         return [for (final e in (d is List ? d : const [])) if (e is Map) ProjectLifecycle.fromJson(Map<String, dynamic>.from(e))];
       });
   Future<ProjectLifecycle> projectLifecycle(String projectId) => _run(() async => ProjectLifecycle.fromJson(_data(await _dio.get<dynamic>('/recce/projects/$projectId/lifecycle'))));
-  Future<ProjectLifecycle> startProject(String projectId, {required String idempotencyKey, required double lat, required double lng, required double accuracy, DateTime? deviceTime}) => _run(() async => ProjectLifecycle.fromJson(_data(await _dio.post<dynamic>(
+  Future<ProjectLifecycle> startProject(String projectId, {required String idempotencyKey, required double lat, required double lng, required double accuracy, DateTime? deviceTime, String? deviceId}) => _run(() async => ProjectLifecycle.fromJson(_data(await _dio.post<dynamic>(
         '/recce/projects/$projectId/lifecycle/start',
-        data: {'idempotencyKey': idempotencyKey, 'gps': {'lat': lat, 'lng': lng, 'accuracy': accuracy, if (deviceTime != null) 'deviceTime': deviceTime.toUtc().toIso8601String()}},
+        data: {'idempotencyKey': idempotencyKey, 'gps': {'lat': lat, 'lng': lng, 'accuracy': accuracy, if (deviceTime != null) 'deviceTime': deviceTime.toUtc().toIso8601String()}, 'deviceId': ?deviceId},
       ))));
-  Future<ProjectLifecycle> endProject(String projectId, {required String idempotencyKey}) => _run(() async => ProjectLifecycle.fromJson(_data(await _dio.post<dynamic>('/recce/projects/$projectId/lifecycle/end', data: {'idempotencyKey': idempotencyKey}))));
-  Future<ProjectLifecycle> completeProject(String projectId, {required String idempotencyKey}) => _run(() async => ProjectLifecycle.fromJson(_data(await _dio.post<dynamic>('/recce/projects/$projectId/lifecycle/complete-end', data: {'idempotencyKey': idempotencyKey}))));
+  /// End / Complete & End. [gps] is a FRESH reading taken for this End; without one the reason it could not be read is sent instead
+  /// ([locationUnavailable]), never the Start location.
+  Map<String, dynamic> _endBody(String key, Map<String, dynamic>? gps, Map<String, dynamic>? unavailable, String? deviceId) => {
+        'idempotencyKey': key,
+        'gps': ?gps,
+        'locationUnavailable': ?unavailable,
+        'deviceId': ?deviceId,
+      };
+  Future<ProjectLifecycle> endProject(String projectId, {required String idempotencyKey, Map<String, dynamic>? gps, Map<String, dynamic>? locationUnavailable, String? deviceId}) =>
+      _run(() async => ProjectLifecycle.fromJson(_data(await _dio.post<dynamic>('/recce/projects/$projectId/lifecycle/end', data: _endBody(idempotencyKey, gps, locationUnavailable, deviceId)))));
+  Future<ProjectLifecycle> completeProject(String projectId, {required String idempotencyKey, Map<String, dynamic>? gps, Map<String, dynamic>? locationUnavailable, String? deviceId}) =>
+      _run(() async => ProjectLifecycle.fromJson(_data(await _dio.post<dynamic>('/recce/projects/$projectId/lifecycle/complete-end', data: _endBody(idempotencyKey, gps, locationUnavailable, deviceId)))));
+
+  /// One batch of periodic GPS fixes (and tracking faults) saved on the phone. The answer names what the server took and which sessions are
+  /// still active, so the phone can stop tracking a session Recce Operations ended.
+  Future<Map<String, dynamic>> postTrackingFixes(Map<String, dynamic> body) => _run(() async => _data(await _dio.post<dynamic>('/recce/tracking/fixes', data: body)));
 
   /// Asks the server for permission to upload these photos later, after End (they were captured while the session was active).
   Future<void> createUploadIntents(String siteId, List<String> clientIds) => _run(() async {

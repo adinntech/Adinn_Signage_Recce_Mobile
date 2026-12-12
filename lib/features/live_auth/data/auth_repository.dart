@@ -126,6 +126,9 @@ class AuthRepository {
     if (refresh != null) {
       try {
         await _post('/auth/logout', {'refreshToken': refresh}, authed: true);
+      } on AuthFailure catch (e) {
+        // A running project session blocks a normal sign out: nothing is cleared and the token stays valid.
+        if (e.code == 'ACTIVE_SESSIONS') rethrow;
       } catch (_) {
         // best effort
       }

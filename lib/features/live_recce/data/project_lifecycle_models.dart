@@ -25,6 +25,9 @@ class ProjectLifecycle {
     this.counts = const LifecycleCounts(),
     this.startedAt,
     this.completedAt,
+    this.activeSessionId,
+    this.projectCode = '',
+    this.lastFixAt,
   });
 
   final String projectId;
@@ -43,6 +46,11 @@ class ProjectLifecycle {
   final LifecycleCounts counts;
   final DateTime? startedAt, completedAt;
 
+  /// The running work session (server id), its project code and the newest GPS time the server has for it.
+  final String? activeSessionId;
+  final String projectCode;
+  final DateTime? lastFixAt;
+
   bool get started => sessionState == 'IN_PROGRESS';
   bool get completed => lifecycle == 'COMPLETED';
   bool get rework => lifecycle == 'REWORK_REQUIRED';
@@ -60,5 +68,10 @@ class ProjectLifecycle {
         counts: LifecycleCounts.fromJson(j['counts']),
         startedAt: DateTime.tryParse((j['startedAt'] ?? '').toString())?.toLocal(),
         completedAt: DateTime.tryParse((j['completedAt'] ?? '').toString())?.toLocal(),
+        activeSessionId: j['activeSession'] is Map ? (j['activeSession']['id'])?.toString() : null,
+        projectCode: j['activeSession'] is Map ? (j['activeSession']['projectCode'] ?? '').toString() : '',
+        lastFixAt: j['activeSession'] is Map && j['activeSession']['tracking'] is Map
+            ? DateTime.tryParse((j['activeSession']['tracking']['lastFixAt'] ?? '').toString())?.toLocal()
+            : null,
       );
 }

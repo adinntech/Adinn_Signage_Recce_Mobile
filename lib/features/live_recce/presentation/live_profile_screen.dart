@@ -6,6 +6,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/common_widgets.dart';
 import '../../../core/widgets/input_formats.dart';
 import '../../live_auth/presentation/live_auth_controller.dart';
+import '../../../l10n/l10n.dart';
 import '../data/live_services.dart';
 import '../data/upload_queue.dart';
 import 'notifications_screen.dart';
@@ -16,6 +17,10 @@ class LiveProfileScreen extends StatelessWidget {
 
   Future<void> _signOut(BuildContext context) async {
     final services = context.read<LiveServices>();
+    if (services.lifecycle.hasActive) {
+      await _blocked(context, services.lifecycle.activeProjects.map((p) => p.projectCode.isEmpty ? p.projectId : p.projectCode).toList());
+      return;
+    }
     final pending = services.queue.totalPending;
     final ok = await confirmDialog(
       context,
@@ -26,8 +31,25 @@ class LiveProfileScreen extends StatelessWidget {
       confirmText: 'Sign out',
       destructive: pending > 0,
     );
-    if (ok) await services.signOut();
+    if (!ok) return;
+    try {
+      await services.signOut();
+    } on ActiveSessionsBlock catch (e) {
+      if (context.mounted) await _blocked(context, e.codes);
+    }
   }
+
+  /// A running project session blocks a normal sign out: nothing is cleared and the person is told which projects to End.
+  Future<void> _blocked(BuildContext context, List<String> codes) => showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(ctx.ui('Cannot Logout')),
+          content: Text(codes.isEmpty
+              ? ctx.ui('You have active project sessions. End them before logging out.')
+              : '${ctx.ui('You have active project sessions. End them before logging out.')}\n\n${codes.join('\n')}'),
+          actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: Text(ctx.ui('OK')))],
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {

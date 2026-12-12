@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -11,6 +12,8 @@ import '../data/chat_controller.dart';
 import '../data/dashboard_controller.dart';
 import '../data/notifications_controller.dart';
 import '../data/project_lifecycle_controller.dart';
+import '../data/tracking_controller.dart';
+import 'tracking_status_screen.dart';
 import '../data/project_lifecycle_models.dart';
 import '../data/upload_queue.dart';
 import '../../../data/services/location_service.dart';
@@ -215,12 +218,12 @@ class _LiveShopsScreenState extends State<LiveShopsScreen> {
       complete
           ? context.ui('All your shops are submitted. This closes the project for you; it cannot be started again.')
           : waiting > 0
-              ? context.uf('End this work session? Your shops become read only until you press Start again. {0} photo(s) are still waiting to upload; they stay on this phone and upload later.', [waiting])
-              : context.ui('End this work session? Your shops become read only until you press Start again. Nothing is deleted.'),
+              ? context.uf('End this project session? Live tracking for this project will stop and your shops become read only until you press Start again. {0} photo(s) are still waiting to upload; they stay on this phone and upload later.', [waiting])
+              : context.ui('End this project session? Live tracking for this project will stop and your shops become read only until you press Start again. Nothing is deleted.'),
       context.ui(complete ? 'Complete & End' : 'End'),
     );
     if (!ok || !mounted) return;
-    final done = complete ? await lc.completeAndEnd(widget.projectId!) : await lc.end(widget.projectId!);
+    final done = complete ? await lc.completeAndEnd(widget.projectId!, location: context.read<LocationService>()) : await lc.end(widget.projectId!, location: context.read<LocationService>());
     if (!mounted || done) return;
     final msg = lc.error(widget.projectId!);
     if (msg != null) _say(msg);
@@ -267,6 +270,7 @@ class _LiveShopsScreenState extends State<LiveShopsScreen> {
             style: style,
           ),
         ),
+        if (p.started) _TrackingStatus(startedAt: p.startedAt, lastFixAt: p.lastFixAt),
         if (p.counts.assigned == 0 && p.counts.unclaimed > 0)
           Padding(padding: const EdgeInsets.only(top: 2), child: Text(context.ui('No shop is assigned to you individually yet. Working on a shop assigns it to you.'), textAlign: TextAlign.center, style: style)),
       ]),
@@ -385,4 +389,65 @@ class _LiveShopsScreenState extends State<LiveShopsScreen> {
                 onTap: () => openShop(context, shown[i].siteId),
                 onReworkTap: () => openShop(context, shown[i].siteId, rework: true),
               );
+}
+
+
+/// Running time, Live Tracking ON / Interrupted, the last GPS time and what is still waiting to reach the server. The time ticks here
+/// only (a one-second timer); the server stores the real start time.
+class _TrackingStatus extends StatefulWidget {
+  const _TrackingStatus({required this.startedAt, this.lastFixAt});
+  final DateTime? startedAt, lastFixAt;
+
+  @override
+  State<_TrackingStatus> createState() => _TrackingStatusState();
+}
+
+class _TrackingStatusState extends State<_TrackingStatus> {
+  Timer? _tick;
+
+  @override
+  void initState() {
+    super.initState();
+    _tick = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _tick?.cancel();
+    super.dispose();
+  }
+
+  static String _hms(Duration d) => '${d.inHours.toString().padLeft(2, '0')}:${(d.inMinutes % 60).toString().padLeft(2, '0')}:${(d.inSeconds % 60).toString().padLeft(2, '0')}';
+  static String _time(DateTime t) => '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.watch<TrackingController?>();
+    final style = Theme.of(context).textTheme.bodySmall?.copyWith(color: AdinnColors.muted);
+    final s = widget.startedAt;
+    final off = t != null && t.interrupted;
+    final last = t?.lastFixAt ?? widget.lastFixAt;
+    final pending = t?.pending ?? 0;
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Column(key: const ValueKey('tracking-status'), children: [
+        if (s != null) Text('${context.ui('Started at')} ${_time(s)}  •  ${_hms(DateTime.now().difference(s))}', textAlign: TextAlign.center, style: style),
+        if (t != null)
+          InkWell(
+            // Opens the same status screen as the "Location Not Updated" notification (cause + what to do).
+            onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const TrackingStatusScreen())),
+            child: Text(
+              off ? context.ui('Live Tracking Interrupted. Check GPS, internet and the app.') : context.ui('Live Tracking ON'),
+              key: const ValueKey('tracking-state'),
+              textAlign: TextAlign.center,
+              style: style?.copyWith(color: off ? Theme.of(context).colorScheme.error : null, fontWeight: FontWeight.w600),
+            ),
+          ),
+        if (last != null) Text('${context.ui('Last GPS')} ${_time(last)}', textAlign: TextAlign.center, style: style),
+        if (pending > 0) Text(context.uf('{0} location point(s) waiting to sync', [pending]), key: const ValueKey('tracking-pending'), textAlign: TextAlign.center, style: style),
+      ]),
+    );
+  }
 }

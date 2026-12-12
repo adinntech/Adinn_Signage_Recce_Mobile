@@ -9,6 +9,7 @@ import '../data/recce_controllers.dart';
 import '../data/recce_models.dart';
 import '../bridge/live_saran_shop_screen.dart';
 import 'live_shop_screen.dart';
+import 'tracking_status_screen.dart';
 import 'live_widgets.dart';
 
 /// The bell in the top bar of the home screens: the unread count, and a tap opens the notifications.
@@ -36,6 +37,7 @@ Color notificationColor(NotificationType t) => switch (t) {
       NotificationType.recceReviewed => AdinnColors.purple,
       NotificationType.recceMessage => AdinnColors.red,
       NotificationType.shopsAdded => AdinnColors.success,
+      NotificationType.trackingAlert => AdinnColors.red,
       NotificationType.other => AdinnColors.muted,
     };
 
@@ -53,6 +55,10 @@ class NotificationsScreen extends StatelessWidget {
     final navigator = Navigator.of(context);
     final messenger = ScaffoldMessenger.of(context);
     notes.markRead(n.id); // the badge drops at once; the call goes on in the background
+    if (n.isTrackingAlert) {
+      navigator.push(MaterialPageRoute<void>(builder: (_) => const TrackingStatusScreen()));
+      return;
+    }
     final siteId = n.siteId;
     if (siteId == null) return;
     var known = shops.shops.any((s) => s.siteId == siteId);

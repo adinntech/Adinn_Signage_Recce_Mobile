@@ -6,15 +6,19 @@ import '../../../core/network/api_exception.dart';
 import '../../../data/services/location_service.dart';
 import 'project_lifecycle_models.dart';
 import 'recce_api.dart';
+import 'tracking_controller.dart';
 import 'upload_queue.dart';
 
 /// Start / End / Complete & End of the signed-in person's projects. Every answer comes from the server; a failed call never changes
 /// what the screen shows (no optimistic state), a repeated tap while a call runs is ignored, and a retry of the SAME action after a
 /// lost answer re-sends the same key so the server answers with the first result.
 class ProjectLifecycleController extends ChangeNotifier {
-  ProjectLifecycleController(this._api, {UploadQueue? queue}) : _queue = queue;
+  ProjectLifecycleController(this._api, {UploadQueue? queue, TrackingController? tracking}) : _queue = queue, _tracking = tracking {
+    _tracking?.onSessionsEnded = (_) => unawaited(loadAll()); // Operations ended it (or another phone did): the server answer is the truth
+  }
 
   final RecceApi _api;
+  final TrackingController? _tracking;
   final UploadQueue? _queue;
   final _byProject = <String, ProjectLifecycle>{};
   final _busy = <String>{};
@@ -28,6 +32,16 @@ class ProjectLifecycleController extends ChangeNotifier {
   ProjectLifecycle? of(String? projectId) => projectId == null ? null : _byProject[projectId];
   bool busy(String projectId) => _busy.contains(projectId);
   String? error(String projectId) => _errors[projectId];
+
+  /// The projects this login has started right now (session id + code): used for the tracking service and the sign out block.
+  List<ProjectLifecycle> get activeProjects => _byProject.values.where((p) => p.started).toList();
+  bool get hasActive => _byProject.values.any((p) => p.started);
+
+  void _syncTracking() {
+    final t = _tracking;
+    if (t == null) return;
+    unawaited(t.sync({for (final p in activeProjects) if (p.activeSessionId != null) p.activeSessionId!: p.projectId}));
+  }
 
   void reset() {
     _generation++;
@@ -50,6 +64,7 @@ class ProjectLifecycleController extends ChangeNotifier {
       }
       _loaded = true;
       notifyListeners();
+      _syncTracking();
     } on ApiException {
       // offline / server trouble: the last answer stays (read only until the server says Started)
     }
@@ -63,6 +78,7 @@ class ProjectLifecycleController extends ChangeNotifier {
       _byProject[projectId] = p;
       _errors.remove(projectId);
       notifyListeners();
+      _syncTracking();
     } on ApiException catch (e) {
       if (gen == _generation) {
         _errors[projectId] = e.message;
@@ -76,12 +92,38 @@ class ProjectLifecycleController extends ChangeNotifier {
   /// Start: the device location is read FIRST; without a fix nothing is sent.
   Future<bool> start(String projectId, LocationService location) => _act(projectId, 'start', () async {
         final fix = await freshFixOf(location);
-        return _api.startProject(projectId, idempotencyKey: _key(projectId, 'start'), lat: fix.latitude, lng: fix.longitude, accuracy: fix.accuracyM, deviceTime: fix.capturedAt);
+        return _api.startProject(projectId, idempotencyKey: _key(projectId, 'start'), lat: fix.latitude, lng: fix.longitude, accuracy: fix.accuracyM, deviceTime: fix.capturedAt, deviceId: _tracking?.deviceId);
       }, afterOk: () => _queue?.retryWaitingForStart());
 
-  Future<bool> end(String projectId) => _act(projectId, 'end', () => _api.endProject(projectId, idempotencyKey: _key(projectId, 'end')));
+  /// A fresh GPS reading for End, or why there is none. Never the Start location; End is allowed either way.
+  Future<({Map<String, dynamic>? gps, Map<String, dynamic>? unavailable})> _endLocation(LocationService? location) async {
+    if (location == null) return (gps: null, unavailable: null);
+    final attempted = DateTime.now();
+    try {
+      final f = await freshFixOf(location, timeout: const Duration(seconds: 10));
+      return (gps: {'lat': f.latitude, 'lng': f.longitude, 'accuracy': f.accuracyM, 'deviceTime': f.capturedAt.toUtc().toIso8601String()}, unavailable: null);
+    } on LocationException catch (e) {
+      final reason = switch (e.issue) {
+        LocationIssue.serviceDisabled => 'GPS_DISABLED',
+        LocationIssue.permissionDenied || LocationIssue.permissionDeniedForever => 'PERMISSION_DENIED',
+        LocationIssue.timeout => 'TIMEOUT',
+        LocationIssue.unavailable => 'UNKNOWN',
+      };
+      return (gps: null, unavailable: {'reason': reason, 'attemptedAt': attempted.toUtc().toIso8601String()});
+    } catch (_) {
+      return (gps: null, unavailable: {'reason': 'UNKNOWN', 'attemptedAt': attempted.toUtc().toIso8601String()});
+    }
+  }
 
-  Future<bool> completeAndEnd(String projectId) => _act(projectId, 'complete-end', () => _api.completeProject(projectId, idempotencyKey: _key(projectId, 'complete-end')));
+  Future<bool> end(String projectId, {LocationService? location}) => _act(projectId, 'end', () async {
+        final l = await _endLocation(location);
+        return _api.endProject(projectId, idempotencyKey: _key(projectId, 'end'), gps: l.gps, locationUnavailable: l.unavailable, deviceId: _tracking?.deviceId);
+      });
+
+  Future<bool> completeAndEnd(String projectId, {LocationService? location}) => _act(projectId, 'complete-end', () async {
+        final l = await _endLocation(location);
+        return _api.completeProject(projectId, idempotencyKey: _key(projectId, 'complete-end'), gps: l.gps, locationUnavailable: l.unavailable, deviceId: _tracking?.deviceId);
+      });
 
   Future<bool> _act(String projectId, String action, Future<ProjectLifecycle> Function() call, {VoidCallback? afterOk}) async {
     if (_busy.contains(projectId)) return false; // duplicate tap
@@ -96,6 +138,7 @@ class ProjectLifecycleController extends ChangeNotifier {
       _byProject[projectId] = p;
       _keys.remove('$projectId:$action');
       ok = true;
+      _syncTracking();
       afterOk?.call();
     } on LocationException catch (e) {
       _errors[projectId] = e.message; // nothing was sent

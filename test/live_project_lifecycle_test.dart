@@ -57,7 +57,7 @@ class _Api extends RecceApi {
   Future<ProjectLifecycle> projectLifecycle(String projectId) async => ProjectLifecycle.fromJson(state[projectId]!);
 
   @override
-  Future<ProjectLifecycle> startProject(String projectId, {required String idempotencyKey, required double lat, required double lng, required double accuracy, DateTime? deviceTime}) async {
+  Future<ProjectLifecycle> startProject(String projectId, {required String idempotencyKey, required double lat, required double lng, required double accuracy, DateTime? deviceTime, String? deviceId}) async {
     calls.add('start:$projectId:$idempotencyKey');
     sentLat = lat;
     sentAccuracy = accuracy;
@@ -68,14 +68,14 @@ class _Api extends RecceApi {
   }
 
   @override
-  Future<ProjectLifecycle> endProject(String projectId, {required String idempotencyKey}) async {
+  Future<ProjectLifecycle> endProject(String projectId, {required String idempotencyKey, Map<String, dynamic>? gps, Map<String, dynamic>? locationUnavailable, String? deviceId}) async {
     calls.add('end:$projectId');
     state[projectId] = afterEnd ?? _lc(projectId, session: 'ENDED');
     return ProjectLifecycle.fromJson(state[projectId]!);
   }
 
   @override
-  Future<ProjectLifecycle> completeProject(String projectId, {required String idempotencyKey}) async {
+  Future<ProjectLifecycle> completeProject(String projectId, {required String idempotencyKey, Map<String, dynamic>? gps, Map<String, dynamic>? locationUnavailable, String? deviceId}) async {
     calls.add('complete:$projectId');
     state[projectId] = _lc(projectId, lifecycle: 'COMPLETED', session: 'ENDED', canStart: false, submitted: 2);
     return ProjectLifecycle.fromJson(state[projectId]!);
