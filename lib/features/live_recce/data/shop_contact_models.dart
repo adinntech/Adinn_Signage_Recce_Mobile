@@ -29,6 +29,9 @@ class ShopContactState {
     this.holdReasonCode,
     this.holdReasonLabel,
     this.confirmedAt,
+    this.reopened = false,
+    this.reopenedAt,
+    this.reopenReason,
   });
 
   final String status;
@@ -43,6 +46,11 @@ class ShopContactState {
   final String? holdReasonCode;
   final String? holdReasonLabel;
   final DateTime? confirmedAt;
+
+  /// The shop was reopened after a reverted shop refusal: a fresh contact verification is required (the server enforces it).
+  final bool reopened;
+  final DateTime? reopenedAt;
+  final String? reopenReason;
 
   bool get onHold => status == ContactStatus.onHold;
   bool get confirmed => status == ContactStatus.confirmed;
@@ -65,6 +73,9 @@ class ShopContactState {
       holdReasonCode: _s(reason['code']),
       holdReasonLabel: _s(reason['label']),
       confirmedAt: _dt(j['confirmedAt']),
+      reopened: j['reopened'] == true,
+      reopenedAt: _dt(j['reopenedAt']),
+      reopenReason: _s(j['reopenReason']),
     );
   }
 }

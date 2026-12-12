@@ -13,6 +13,7 @@ part 'dashboard_models.dart';
 part 'suspense_models.dart';
 part 'notification_models.dart';
 part 'shop_contact_models.dart';
+part 'shop_refusal_models.dart';
 
 typedef Json = Map<String, dynamic>;
 
@@ -120,6 +121,7 @@ class ShopSummary {
     this.correctionItems = 0,
     this.version = 0,
     this.contact,
+    this.refusal,
   });
 
   final String siteId;
@@ -150,6 +152,9 @@ class ShopSummary {
   final ShopContactState? contact;
   bool get onHold => contact?.onHold == true && contact?.required == true;
 
+  /// Latest shop refusal of this shop (server; null = never refused / older server).
+  final RefusalRowInfo? refusal;
+
   String get title => shopName ?? siteCode;
 
   factory ShopSummary.fromJson(Json j) => ShopSummary(
@@ -173,6 +178,7 @@ class ShopSummary {
         correctionItems: _i(j['correction'] is Map ? (j['correction'] as Map)['items'] : 0),
         version: _i(j['version']),
         contact: ShopContactState.fromJson(j['contact']),
+        refusal: RefusalRowInfo.fromJson(j['refusal']),
       );
 }
 
@@ -1126,7 +1132,13 @@ class ShopDetail {
     this.correction = const [],
     this.contact,
     this.sessionLock,
+    this.refusal,
   });
+
+  /// Shop refusal with visit proof (server). [refusalActive] = a refusal is pending review or approved: no normal recce.
+  final ShopRefusalState? refusal;
+  bool get refusalActive => refusal?.active == true;
+  bool get canRefuse => refusal?.canRefuse == true;
 
   /// Set by the server while the project work session is not active (`PROJECT_NOT_STARTED` / `PROJECT_COMPLETED`): read only.
   final String? sessionLock;
@@ -1385,6 +1397,7 @@ class ShopDetail {
       correction: j['correction'] is Map && !(j['session'] is Map && (j['session'] as Map)['active'] == false) ? [for (final e in _ml((j['correction'] as Map)['targets'])) CorrectionTarget.fromJson(e)] : const [],
       sessionLock: j['session'] is Map && (j['session'] as Map)['active'] == false ? (j['session'] as Map)['reason']?.toString() : null,
       contact: ShopContactState.fromJson(j['contact']),
+      refusal: ShopRefusalState.fromJson(j['refusal']),
     );
   }
 }

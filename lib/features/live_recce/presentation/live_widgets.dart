@@ -120,10 +120,29 @@ class ShopCard extends StatelessWidget {
                       child: Text(
                         shop.onHold
                             ? [context.ui('On Hold'), if (shop.contact?.holdReasonLabel != null) context.ui(shop.contact!.holdReasonLabel!)].join(' — ')
-                            : context.ui('Call the owner to start'),
+                            : shop.contact?.reopened == true
+                                ? context.ui('Reopened — Contact Verification Required')
+                                : context.ui('Call the owner to start'),
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(color: shop.onHold ? AdinnColors.warning : AdinnColors.info, fontWeight: FontWeight.w700, fontSize: 13),
+                      ),
+                    ),
+                  ]),
+                ),
+              // Shop refusal (server): pending review / approved / not accepted. A reverted refusal shows the reopened contact line above.
+              if (shop.refusal != null && shop.refusal!.status != RefusalStatus.reverted)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Row(key: ValueKey('shop-refusal-${shop.siteId}'), children: [
+                    Icon(Icons.block, size: 16, color: shop.refusal!.active ? AdinnColors.redDark : AdinnColors.muted),
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Text(
+                        context.ui(shop.refusal!.label),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: shop.refusal!.active ? AdinnColors.redDark : AdinnColors.muted, fontWeight: FontWeight.w700, fontSize: 13),
                       ),
                     ),
                   ]),

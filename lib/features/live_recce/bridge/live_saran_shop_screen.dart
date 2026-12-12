@@ -13,9 +13,11 @@ import '../data/live_draft_cache.dart';
 import '../data/live_services.dart';
 import '../data/recce_controllers.dart';
 import '../data/shop_contact_controller.dart';
+import '../data/shop_refusal_controller.dart';
 import '../presentation/live_shop_screen.dart';
 import '../presentation/live_widgets.dart';
 import '../presentation/shop_contact_section.dart';
+import '../presentation/shop_refusal_section.dart';
 import 'live_shop_bridge.dart';
 
 /// A shop of the server shown with the shop detail / media type / board editor screens (the same ones the offline prototype uses),
@@ -37,6 +39,7 @@ class _LiveSaranShopScreenState extends State<LiveSaranShopScreen> with WidgetsB
   late final ShopDetailController _ctrl;
   late final LiveShopBridge _bridge;
   late final ShopContactController _contact;
+  late final ShopRefusalController _refusal;
   late final LiveServices _services;
   late final AppController _app;
   bool _reworkHandled = false;
@@ -57,6 +60,7 @@ class _LiveSaranShopScreenState extends State<LiveSaranShopScreen> with WidgetsB
     _services = s;
     final user = context.read<LiveAuthController>().user;
     _contact = ShopContactController(s.api, widget.siteId);
+    _refusal = ShopRefusalController(s.api, widget.siteId);
     unawaited(_contact.load());
     _app = context.read<AppController>();
     _ctrl = ShopDetailController(s.api, s.queue, widget.siteId, catalog: s.catalog, marked: s.marked);
@@ -117,6 +121,7 @@ class _LiveSaranShopScreenState extends State<LiveSaranShopScreen> with WidgetsB
     final bridge = _bridge;
     final ctrl = _ctrl;
     final contact = _contact;
+    final refusal = _refusal;
     final messenger = _messenger;
     // What was typed last still goes to the server before the screen lets go of the shop. A failed last save is never dropped
     // silently: leaving is not blocked, but the person is told that the latest changes did not reach the server.
@@ -130,6 +135,7 @@ class _LiveSaranShopScreenState extends State<LiveSaranShopScreen> with WidgetsB
       bridge.dispose();
       ctrl.dispose();
       contact.dispose();
+      refusal.dispose();
       if (error != null) showLeaveSaveFailed(messenger, error);
     }());
     super.dispose();
@@ -156,6 +162,25 @@ class _LiveSaranShopScreenState extends State<LiveSaranShopScreen> with WidgetsB
   void _refreshLists() {
     unawaited(_services.shops.load(silent: true));
     unawaited(_services.dashboard.load(silent: true));
+  }
+
+  /// Shop Refused: the visit-proof screen. After the server recorded it the shop is read again (read only while it is reviewed).
+  Future<void> _openRefusal(BuildContext context) async {
+    final detail = _ctrl.detail;
+    if (detail == null || !detail.canRefuse) return;
+    unawaited(_refusal.load(silent: true));
+    await Navigator.of(context).push<bool>(MaterialPageRoute(
+      builder: (_) => ShopRefusalScreen(
+        detail: detail,
+        controller: _refusal,
+        onSubmitted: () async {
+          await _ctrl.load();
+          if (!mounted) return;
+          _bridge.hydrate();
+          _refreshLists();
+        },
+      ),
+    ));
   }
 
   void _openClassic(BuildContext context) {
@@ -192,7 +217,11 @@ class _LiveSaranShopScreenState extends State<LiveSaranShopScreen> with WidgetsB
           children: [
             ShopDetailScreen(
               shopId: widget.siteId,
-              afterDetails: [if (_contact.history.isNotEmpty) ContactHistoryCard(contact: _contact)],
+              afterDetails: [
+                if (detail?.refusal?.status != null) RefusalStatusCard(state: detail!.refusal),
+                if (_contact.history.isNotEmpty) ContactHistoryCard(contact: _contact),
+              ],
+              bottomExtra: detail != null && detail.canRefuse ? ShopRefusedButton(onPressed: () => unawaited(_openRefusal(context))) : null,
             ),
             if (err != null)
               Positioned(

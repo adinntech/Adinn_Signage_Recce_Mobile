@@ -77,8 +77,16 @@ class ContactStatusBanner extends StatelessWidget {
         ? (AdinnColors.warning, Icons.pause_circle_outline, context.ui('On Hold'))
         : s.confirmed
             ? (AdinnColors.success, Icons.verified_outlined, context.ui('Contact Confirmed'))
-            : (AdinnColors.info, Icons.phone_in_talk_outlined, context.ui('Contact verification required'));
-    final sub = s.onHold
+            : s.reopened
+                ? (AdinnColors.info, Icons.restart_alt, context.ui('Reopened — Contact Verification Required'))
+                : (AdinnColors.info, Icons.phone_in_talk_outlined, context.ui('Contact verification required'));
+    final reopened = s.reopened && !s.onHold && !s.confirmed;
+    final sub = reopened
+        ? [
+            context.ui('The previous shop refusal has been reverted. Complete contact verification and proceed with normal Recce.'),
+            if ((s.reopenReason ?? '').isNotEmpty) '${context.ui('Revert reason')}: ${s.reopenReason}',
+          ].join('\n')
+        : s.onHold
         ? [
             if (s.holdReasonLabel != null) context.ui(s.holdReasonLabel!),
             if (s.heldAt != null) context.uf('Held on {0}', [fmtDateTime(s.heldAt!)]),

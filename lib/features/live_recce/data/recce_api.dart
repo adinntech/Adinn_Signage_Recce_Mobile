@@ -549,6 +549,60 @@ class RecceApi {
         return Uint8List.fromList(r.data ?? const []);
       });
 
+  /* ---- shop refusal with visit proof (own shops; the server checks contact, session, GPS and photo again) ---- */
+
+  /// The refusal action state, the reasons and every refusal of the shop (no money).
+  Future<ShopRefusalView> shopRefusal(String siteId) => _run(() async => ShopRefusalView.fromJson(_data(await _dio.get<dynamic>('/recce/shops/$siteId/refusal'))));
+
+  /// Sends one refusal: the camera photo (`photo`), its own fresh GPS fix and times, the reason and optional voice notes. The same
+  /// [idempotencyKey] on a retry returns the first result instead of creating a second refusal.
+  Future<ShopRefusalView> submitRefusal(
+    String siteId, {
+    required String idempotencyKey,
+    required String reasonCode,
+    String remarks = '',
+    required String photoPath,
+    required double lat,
+    required double lng,
+    required double accuracy,
+    required DateTime gpsAt,
+    required DateTime capturedAt,
+    List<LocalBillFile> voice = const [],
+    void Function(double)? onProgress,
+  }) =>
+      _run(() async {
+        final form = FormData();
+        form.fields.add(MapEntry('meta', jsonEncode({
+          'idempotencyKey': idempotencyKey,
+          'reasonCode': reasonCode,
+          'remarks': remarks.trim(),
+          'photo': {
+            'lat': lat,
+            'lng': lng,
+            'accuracy': accuracy,
+            'gpsAt': gpsAt.toUtc().toIso8601String(),
+            'capturedAt': capturedAt.toUtc().toIso8601String(),
+            'source': 'CAMERA',
+          },
+        })));
+        final ext = photoPath.toLowerCase().endsWith('.png') ? 'png' : 'jpg';
+        form.files.add(MapEntry('photo', await MultipartFile.fromFile(photoPath, filename: 'refusal.$ext', contentType: DioMediaType('image', ext == 'png' ? 'png' : 'jpeg'))));
+        for (final v in voice) {
+          form.files.add(MapEntry('voice', await MultipartFile.fromFile(v.path, filename: v.name)));
+        }
+        return ShopRefusalView.fromJson(_data(await _dio.post<dynamic>(
+          '/recce/shops/$siteId/refusal',
+          data: form,
+          onSendProgress: (s, t) => onProgress?.call(t <= 0 ? 0 : s / t),
+        )));
+      });
+
+  /// One file (photo / voice note) of an own refusal (authorised download, never a public link).
+  Future<Uint8List> refusalFile(String siteId, String refusalId, String fileId) => _run(() async {
+        final r = await _dio.get<List<int>>('/recce/shops/$siteId/refusal/$refusalId/files/$fileId', options: Options(responseType: ResponseType.bytes));
+        return Uint8List.fromList(r.data ?? const []);
+      });
+
   /* ---- in-house daily bills (RECCE_EXECUTIVE only; the server refuses any other login) ---- */
   String _bills(String projectId) => '/recce/inhouse/projects/${Uri.encodeComponent(projectId)}/bills';
 

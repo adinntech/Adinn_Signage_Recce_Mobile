@@ -77,12 +77,15 @@ String _unitNameL(BuildContext context, Board b, SignageUnit u) {
 }
 
 class ShopDetailScreen extends StatelessWidget {
-  const ShopDetailScreen({super.key, required this.shopId, this.afterDetails = const []});
+  const ShopDetailScreen({super.key, required this.shopId, this.afterDetails = const [], this.bottomExtra});
 
   final String shopId;
 
   /// Extra cards shown right below the shop details (live shops: the contact history). Empty for the offline demo.
   final List<Widget> afterDetails;
+
+  /// An extra action in the bottom bar next to Review & Submit (live shops: "Shop Refused" when the server allows it). Null = none.
+  final Widget? bottomExtra;
 
   void _openBoard(BuildContext context, String boardId, {BoardIssue? issue}) {
     Navigator.of(context).push(
@@ -202,7 +205,7 @@ class ShopDetailScreen extends StatelessWidget {
           ),
         ],
       ),
-      bottomNavigationBar: _BottomAction(shop: shop),
+      bottomNavigationBar: _BottomAction(shop: shop, extra: bottomExtra),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
         children: [
@@ -835,9 +838,10 @@ class _BoardCard extends StatelessWidget {
 }
 
 class _BottomAction extends StatelessWidget {
-  const _BottomAction({required this.shop});
+  const _BottomAction({required this.shop, this.extra});
 
   final Shop shop;
+  final Widget? extra;
 
   /// Review & Submit needs a captured shop GPS. Without one the vendor is asked to capture it first; the submission
   /// screen is NOT opened automatically after the capture.
@@ -939,7 +943,8 @@ class _BottomAction extends StatelessWidget {
         ),
       );
     }
-    if (button == null) return const SizedBox.shrink();
+    final extra = this.extra;
+    if (button == null && extra == null) return const SizedBox.shrink();
     return SafeArea(
       child: Container(
         padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
@@ -947,7 +952,11 @@ class _BottomAction extends StatelessWidget {
           color: Colors.white,
           border: Border(top: BorderSide(color: AdinnColors.line)),
         ),
-        child: button,
+        child: extra == null
+            ? button
+            : button == null
+                ? extra
+                : Row(children: [Expanded(child: extra), const SizedBox(width: 10), Expanded(child: button)]),
       ),
     );
   }
