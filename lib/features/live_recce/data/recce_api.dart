@@ -487,6 +487,23 @@ class RecceApi {
   /// still active, so the phone can stop tracking a session Recce Operations ended.
   Future<Map<String, dynamic>> postTrackingFixes(Map<String, dynamic> body) => _run(() async => _data(await _dio.post<dynamic>('/recce/tracking/fixes', data: body)));
 
+  /// A scoped permission for the Android background service to upload THIS person's GPS points from this phone (not a login token;
+  /// revoked on sign out). Null when the server does not offer it.
+  Future<String?> trackingGrant(String deviceId) => _run(() async {
+        final d = _data(await _dio.post<dynamic>('/recce/tracking/grant', data: {'deviceId': deviceId}));
+        final t = d['token'];
+        return t is String && t.startsWith('trk_') ? t : null;
+      });
+
+  /// Saves this phone's push token for the signed-in person (the server keeps one owner per token).
+  Future<void> registerDeviceToken(String token, {required String deviceId, String appVersion = ''}) => _run(() async {
+        await _dio.post<dynamic>('/notifications/device-token', data: {'token': token, if (deviceId.isNotEmpty) 'deviceId': deviceId, if (appVersion.isNotEmpty) 'appVersion': appVersion});
+      });
+
+  Future<void> removeDeviceToken(String token) => _run(() async {
+        await _dio.post<dynamic>('/notifications/device-token/remove', data: {'token': token});
+      });
+
   /// Asks the server for permission to upload these photos later, after End (they were captured while the session was active).
   Future<void> createUploadIntents(String siteId, List<String> clientIds) => _run(() async {
         await _dio.post<dynamic>('/recce/shops/$siteId/upload-intents', data: {'clientIds': clientIds});

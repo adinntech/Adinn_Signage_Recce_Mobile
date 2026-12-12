@@ -2,12 +2,15 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleState, WidgetsBinding, WidgetsBindingObserver;
 import 'package:geolocator/geolocator.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../core/network/api_config.dart';
 import '../../../core/network/api_exception.dart';
 import '../../../data/models/models.dart' show GeoFix;
+import 'native_tracking.dart';
 import 'recce_api.dart';
 import 'tracking_store.dart';
 
@@ -62,14 +65,23 @@ enum TrackingCause { none, gpsDisabled, permissionDenied, offline, syncPending, 
 
 /// Live GPS tracking of every ACTIVE project session of this login: one device service, one saved queue per person,
 /// server-validated sessions. Lives in [LiveServices] (not in a widget), so moving between screens never stops it.
-class TrackingController extends ChangeNotifier {
-  TrackingController(this._api, {PositionSource? source, TrackingStore? store, this.captureInterval = const Duration(minutes: 10), this.alertAfter = const Duration(minutes: 15), DateTime Function()? clock, this.batchSize = 100})
+class TrackingController extends ChangeNotifier with WidgetsBindingObserver {
+  TrackingController(this._api, {PositionSource? source, NativeTracking? native, TrackingStore? store, this.captureInterval = const Duration(minutes: 10), this.alertAfter = const Duration(minutes: 15), DateTime Function()? clock, this.batchSize = 100})
       : _source = source ?? GeolocatorPositionSource(),
+        // The Android service is used only with the real source (an injected fake source means a test or another platform).
+        _native = native ?? (source == null && MethodChannelNativeTracking.supported ? MethodChannelNativeTracking() : null),
         _store = store ?? TrackingStore(),
         _now = clock ?? DateTime.now;
 
   final RecceApi _api;
   final PositionSource _source;
+  final NativeTracking? _native;
+  var _nativeOn = false;
+  Timer? _drainTimer;
+  /// True while the service uploads by itself with a grant; Flutter then never drains its queue (one owner at a time).
+  var _nativeUploads = false;
+  String _grant = '';
+  int _nativePending = 0;
   final TrackingStore _store;
   final DateTime Function() _now;
   final Duration captureInterval, alertAfter;
@@ -98,7 +110,10 @@ class TrackingController extends ChangeNotifier {
   String deviceId = '';
 
   bool get tracking => _tracking;
-  int get pending => _store.length;
+  int get pending => _store.length + _nativePending;
+
+  /// The Android service sends the points itself (works with the app screen closed).
+  bool get backgroundUpload => _nativeUploads;
   DateTime? get lastFixAt => _lastFixAt;
   DateTime? get lastSyncAt => _lastSyncAt;
   Set<String> get activeSessionIds => _sessions.keys.toSet();
@@ -153,6 +168,12 @@ class TrackingController extends ChangeNotifier {
     await _ensureDeviceId();
     _user = userId;
     await _store.bind(userId);
+    // Points the service saved for this person earlier and could not send: taken over by this queue when the service is not running.
+    final native = _native;
+    if (native != null) {
+      final st = await native.status(userId);
+      if (st['active'] != true) await drainNative(force: true);
+    }
     notifyListeners();
     if (!_store.isEmpty) unawaited(flush()); // points of this person from an earlier sign in
   }
@@ -166,6 +187,9 @@ class TrackingController extends ChangeNotifier {
     if (open != null && gone.containsValue(open.projectId) && !active.containsValue(open.projectId)) {
       await _shopEvent(open.siteId, open.projectId, 'CLOSE', 'SESSION_ENDED', sessions: gone.entries.where((e) => e.value == open.projectId).map((e) => e.key).toList());
     }
+    final changed = !(_sessions.length == active.length && _sessions.keys.every(active.containsKey));
+    // Points the service took under the OLD session set keep that set: they are drained before the new set is handed over.
+    if (changed && _nativeOn && !_nativeUploads) await drainNative();
     _sessions
       ..clear()
       ..addAll(active);
@@ -173,6 +197,9 @@ class TrackingController extends ChangeNotifier {
       _startSource();
     } else if (_sessions.isEmpty && _tracking) {
       await _stopService();
+    } else if (changed && _nativeOn) {
+      // The service stamps every later point with the NEW set; earlier points keep theirs (already in the queue).
+      await _native!.start(userId: _user, deviceId: deviceId, interval: captureInterval, sessionIds: _sessions.keys.toList(), baseUrl: ApiConfig.baseUrl, grant: _grant);
     }
     notifyListeners();
     if (!_store.isEmpty) unawaited(flush());
@@ -182,13 +209,133 @@ class TrackingController extends ChangeNotifier {
     _tracking = true;
     _fault = null;
     _since = _now();
+    final native = _native;
+    if (native != null && _user.isNotEmpty) {
+      unawaited(_startNative(native));
+      return;
+    }
     _source.start(interval: captureInterval, onFix: _onFix, onFault: _onFault);
   }
+
+  /// The Android service is the ONLY collector while it runs; the in-app stream is the fallback when it cannot start.
+  Future<void> _startNative(NativeTracking native) async {
+    final gen = _generation;
+    _grant = await _fetchGrant();
+    if (gen != _generation || !_tracking) return;
+    final ok = await native.start(userId: _user, deviceId: deviceId, interval: captureInterval, sessionIds: _sessions.keys.toList(), baseUrl: ApiConfig.baseUrl, grant: _grant);
+    if (gen != _generation || !_tracking) {
+      if (ok && !_tracking) await native.stop();
+      return;
+    }
+    if (!ok) {
+      _source.start(interval: captureInterval, onFix: _onFix, onFault: _onFault);
+      return;
+    }
+    _nativeOn = true;
+    _nativeUploads = _grant.isNotEmpty;
+    try {
+      WidgetsBinding.instance.addObserver(this);
+    } catch (_) {}
+    _drainTimer?.cancel();
+    _drainTimer = Timer.periodic(const Duration(seconds: 30), (_) => unawaited(pollNative()));
+    await pollNative();
+  }
+
+  /// A new background-upload permission for this phone ('' when the server refuses or is unreachable: Flutter then uploads).
+  Future<String> _fetchGrant() async {
+    if (_user.isEmpty) return '';
+    await _ensureDeviceId();
+    try {
+      return (await _api.trackingGrant(deviceId)) ?? '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  /// Reads the service state for the screen. In upload mode the service owns its queue; when its permission ran out the app asks for
+  /// a new one, and if that fails it takes the queue over (hand-over drain), so the points are never stuck and never sent twice.
+  Future<void> pollNative() async {
+    final native = _native;
+    if (native == null || !_nativeOn || _disposed || _user.isEmpty) return;
+    if (!_nativeUploads) return drainNative();
+    final user = _user;
+    final st = await native.status(user);
+    if (user != _user || st.isEmpty) return;
+    if (st['needsGrant'] == true || st['uploading'] == false) {
+      final g = await _fetchGrant();
+      if (user != _user) return;
+      if (g.isNotEmpty) {
+        _grant = g;
+        await native.start(userId: user, deviceId: deviceId, interval: captureInterval, sessionIds: _sessions.keys.toList(), baseUrl: ApiConfig.baseUrl, grant: g);
+      } else {
+        _nativeUploads = false;
+        _grant = '';
+        return drainNative();
+      }
+    }
+    DateTime? at(Object? v) => v is int && v > 0 ? DateTime.fromMillisecondsSinceEpoch(v) : null;
+    _lastFixAt = at(st['lastFixAt']) ?? _lastFixAt;
+    _lastSyncAt = at(st['lastSyncAt']) ?? _lastSyncAt;
+    _offline = st['uploadError'] == 'NETWORK';
+    final f = st['fault'];
+    _fault = f is String && f.isNotEmpty ? f : null;
+    _nativePending = st['pending'] is int ? st['pending'] as int : 0;
+    notifyListeners();
+  }
+
+  /// Takes what the service saved (also while the app was closed) into this person's queue, then uploads it.
+  Future<void> drainNative({bool force = false}) async {
+    final native = _native;
+    if (native == null || _disposed || _user.isEmpty || _store.user != _user) return;
+    if (_nativeUploads && !force) return; // the service sends them itself
+    final user = _user;
+    final entries = await native.drain(user);
+    if (entries.isEmpty) return;
+    if (user != _user || _store.user != user) return; // another person signed in meanwhile: nothing is mixed
+    DateTime? newestFix;
+    String? lastFault;
+    for (final e in entries) {
+      if (e['kind'] == 'fault') {
+        lastFault = e['reason']?.toString();
+        await _store.add({'kind': 'fault', 'eventId': e['eventId'], 'at': e['at'], 'reason': e['reason'], 'sessionIds': e['sessionIds'] ?? []});
+      } else {
+        final at = DateTime.tryParse(e['capturedAt']?.toString() ?? '');
+        if (at == null) continue;
+        if (newestFix == null || at.isAfter(newestFix)) newestFix = at;
+        lastFault = null;
+        await _store.add({'eventId': e['eventId'], 'capturedAt': e['capturedAt'], 'lat': e['lat'], 'lng': e['lng'], 'accuracy': e['accuracy'], 'source': 'PERIODIC', 'sessionIds': e['sessionIds'] ?? []});
+      }
+    }
+    await native.ack(user); // only after they are saved in the Flutter queue
+    if (newestFix != null) _lastFixAt = newestFix.toLocal();
+    _fault = lastFault;
+    notifyListeners();
+    unawaited(flush());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _nativeOn) unawaited(pollNative());
+  }
+
+  /// Route of the notification that opened the app ("tracking_status"), once.
+  Future<String?> takeLaunchRoute() async => _native?.takeLaunchRoute() ?? Future<String?>.value(null);
+  void onNotificationRoute(void Function(String route) l) => _native?.onRoute(l);
 
   /// "Try again" after the person turned GPS on / allowed the permission: the same stream is opened again. No session is created.
   Future<void> restart() async {
     if (_sessions.isEmpty) return;
-    if (_tracking) await _source.stop();
+    if (_tracking) {
+      if (_nativeOn) {
+        await drainNative();
+        _nativeOn = false;
+        try {
+          WidgetsBinding.instance.removeObserver(this);
+        } catch (_) {}
+      } else {
+        await _source.stop();
+      }
+    }
     _startSource();
     notifyListeners();
     unawaited(flush());
@@ -200,7 +347,20 @@ class TrackingController extends ChangeNotifier {
     _lastFixAt = null;
     _since = null;
     _fault = null;
-    if (was) await _source.stop();
+    _drainTimer?.cancel();
+    if (_nativeOn) {
+      _nativeOn = false;
+      try {
+        WidgetsBinding.instance.removeObserver(this);
+      } catch (_) {}
+      await _native?.stop();
+      _nativeUploads = false;
+      _grant = '';
+      _nativePending = 0;
+      await drainNative(force: true); // points the service could not send yet move to this queue, nothing is lost
+    } else if (was) {
+      await _source.stop();
+    }
   }
 
   /// Sign out, token revoked or another account: the service stops at once. The queue file stays for that same person.
@@ -340,6 +500,12 @@ class TrackingController extends ChangeNotifier {
     _disposed = true;
     _generation++;
     _retry?.cancel();
+    _drainTimer?.cancel();
+    if (_nativeOn) {
+      try {
+        WidgetsBinding.instance.removeObserver(this);
+      } catch (_) {}
+    }
     _source.stop();
     super.dispose();
   }

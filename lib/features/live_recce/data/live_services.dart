@@ -19,6 +19,7 @@ import 'recce_api.dart';
 import 'recce_controllers.dart';
 import 'project_lifecycle_controller.dart';
 import 'sales_manager_controller.dart';
+import 'push_registrar.dart';
 import 'tracking_controller.dart';
 import 'upload_queue.dart';
 
@@ -43,6 +44,7 @@ class LiveServices {
     required this.marked,
     required this.lifecycle,
     this.tracking,
+    this.push,
   }) {
     // The thread read in a shop also reads that shop's message notifications; new "shops added" news reads the shop list again.
     salesManagers = SalesManagerHub(api);
@@ -68,6 +70,7 @@ class LiveServices {
       shops: ShopListController(api, queue),
       marked: MarkedCopyOutbox(api),
       tracking: tracking,
+      push: PushRegistrar(api),
       lifecycle: ProjectLifecycleController(api, queue: queue, tracking: tracking),
     );
   }
@@ -87,6 +90,7 @@ class LiveServices {
     MarkedCopyOutbox? marked,
     ProjectLifecycleController? lifecycle,
     TrackingController? tracking,
+    PushRegistrar? push,
   }) : this._(
           auth: auth,
           api: api,
@@ -98,6 +102,7 @@ class LiveServices {
           catalog: catalog ?? CatalogController(api),
           marked: marked ?? MarkedCopyOutbox(api, autoRetry: false),
           tracking: tracking,
+          push: push,
           lifecycle: lifecycle ?? ProjectLifecycleController(api, queue: queue, tracking: tracking),
         );
 
@@ -114,6 +119,9 @@ class LiveServices {
 
   /// The single device-level GPS tracking of every active project session (null in tests that do not need it).
   final TrackingController? tracking;
+
+  /// Registers this phone for push alerts (null in tests).
+  final PushRegistrar? push;
 
   /// The optional sales manager details of the shops opened in this session (one controller per shop).
   late final SalesManagerHub salesManagers;
@@ -170,6 +178,7 @@ class LiveServices {
     // The administrator has no shops (the phone shows only the Media catalog for that login), so nothing is read for them.
     if (_activeUser == id && auth.user?.isAdmin != true) {
       await tracking?.bind(id);
+      unawaited(push?.register(tracking?.deviceId ?? ''));
       shops.load();
       lifecycle.loadAll();
     } // skipped when the person signed out while the queue was being cleared
@@ -202,6 +211,7 @@ class LiveServices {
       }
       rethrow;
     }
+    await push?.unregister(); // while the token still works; the server removes only this person's own token
     clearLive();
     await queue.clearAll();
     await marked.clearAll();
