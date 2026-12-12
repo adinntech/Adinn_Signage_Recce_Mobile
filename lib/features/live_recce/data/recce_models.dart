@@ -1125,7 +1125,11 @@ class ShopDetail {
     this.reworks = const [],
     this.correction = const [],
     this.contact,
+    this.sessionLock,
   });
+
+  /// Set by the server while the project work session is not active (`PROJECT_NOT_STARTED` / `PROJECT_COMPLETED`): read only.
+  final String? sessionLock;
 
   /// Shop contact verification (server). [contactLocked] = the recce may not start yet (call the owner and confirm first).
   final ShopContactState? contact;
@@ -1377,7 +1381,9 @@ class ShopDetail {
       versions: [for (final e in _ml(j['versions'])) VersionEntry.fromJson(e)],
       reviews: [for (final e in _ml(j['reviews'])) ReviewEntry.fromJson(e)],
       reworks: [for (final e in _ml(j['reworks'])) ReworkEntry.fromJson(e)],
-      correction: j['correction'] is Map ? [for (final e in _ml((j['correction'] as Map)['targets'])) CorrectionTarget.fromJson(e)] : const [],
+      // A project that is not started (or completed) allows no correction either: the server refuses it, so the phone shows none.
+      correction: j['correction'] is Map && !(j['session'] is Map && (j['session'] as Map)['active'] == false) ? [for (final e in _ml((j['correction'] as Map)['targets'])) CorrectionTarget.fromJson(e)] : const [],
+      sessionLock: j['session'] is Map && (j['session'] as Map)['active'] == false ? (j['session'] as Map)['reason']?.toString() : null,
       contact: ShopContactState.fromJson(j['contact']),
     );
   }

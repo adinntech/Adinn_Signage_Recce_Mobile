@@ -17,6 +17,7 @@ import 'dashboard_controller.dart';
 import 'notifications_controller.dart';
 import 'recce_api.dart';
 import 'recce_controllers.dart';
+import 'project_lifecycle_controller.dart';
 import 'sales_manager_controller.dart';
 import 'upload_queue.dart';
 
@@ -33,6 +34,7 @@ class LiveServices {
     required this.notifications,
     required this.catalog,
     required this.marked,
+    required this.lifecycle,
   }) {
     // The thread read in a shop also reads that shop's message notifications; new "shops added" news reads the shop list again.
     salesManagers = SalesManagerHub(api);
@@ -66,6 +68,7 @@ class LiveServices {
     NotificationsController? notifications,
     CatalogController? catalog,
     MarkedCopyOutbox? marked,
+    ProjectLifecycleController? lifecycle,
   }) : this._(
           auth: auth,
           api: api,
@@ -76,6 +79,7 @@ class LiveServices {
           notifications: notifications ?? NotificationsController(api),
           catalog: catalog ?? CatalogController(api),
           marked: marked ?? MarkedCopyOutbox(api, autoRetry: false),
+          lifecycle: lifecycle ?? ProjectLifecycleController(api, queue: queue),
         );
 
   final LiveAuthController auth;
@@ -85,6 +89,9 @@ class LiveServices {
   /// The marked (burned-in) copies of photos on their way to the server (retry, saved on the phone).
   final MarkedCopyOutbox marked;
   final ShopListController shops;
+
+  /// Start / End / Complete & End of each project of this login (server state).
+  final ProjectLifecycleController lifecycle;
 
   /// The optional sales manager details of the shops opened in this session (one controller per shop).
   late final SalesManagerHub salesManagers;
@@ -139,13 +146,17 @@ class LiveServices {
     _lastUser = id;
     unawaited(catalog.refresh()); // the admin may have changed it since the last sign in
     // The administrator has no shops (the phone shows only the Media catalog for that login), so nothing is read for them.
-    if (_activeUser == id && auth.user?.isAdmin != true) shops.load(); // skipped when the person signed out while the queue was being cleared
+    if (_activeUser == id && auth.user?.isAdmin != true) {
+      shops.load();
+      lifecycle.loadAll();
+    } // skipped when the person signed out while the queue was being cleared
   }
 
   /// Everything of the signed-in person is dropped: shops, open chats (their timers stop), unread counts, dashboard numbers and
   /// notifications (the poll stops). Safe to call twice.
   void clearLive() {
     shops.reset();
+    lifecycle.reset();
     salesManagers.reset();
     chat.reset();
     dashboard.reset();

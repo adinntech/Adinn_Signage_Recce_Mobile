@@ -10,6 +10,10 @@ import '../../live_auth/presentation/live_auth_controller.dart';
 import '../data/chat_controller.dart';
 import '../data/dashboard_controller.dart';
 import '../data/notifications_controller.dart';
+import '../data/project_lifecycle_controller.dart';
+import '../data/project_lifecycle_models.dart';
+import '../data/upload_queue.dart';
+import '../../../data/services/location_service.dart';
 import '../data/recce_controllers.dart';
 import '../data/recce_models.dart';
 import '../bridge/live_saran_shop_screen.dart';
@@ -47,14 +51,28 @@ class _LiveShopsScreenState extends State<LiveShopsScreen> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _loadSuspense());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _loadSuspense();
+      _loadLifecycle();
+    });
   }
 
   @override
   void didUpdateWidget(LiveShopsScreen old) {
     super.didUpdateWidget(old);
     // After the frame: the read notifies listeners, which must not happen while this widget is being built.
-    if (old.projectId != widget.projectId) WidgetsBinding.instance.addPostFrameCallback((_) => _loadSuspense());
+    if (old.projectId != widget.projectId) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _loadSuspense();
+        _loadLifecycle();
+      });
+    }
+  }
+
+  Future<void> _loadLifecycle() async {
+    final id = widget.projectId;
+    if (!mounted || id == null || id.isEmpty) return;
+    await context.read<ProjectLifecycleController?>()?.load(id);
   }
 
   /// In-house login on one project: its suspense is read when the screen opens and on pull-to-refresh (never on a rebuild).
@@ -71,7 +89,7 @@ class _LiveShopsScreenState extends State<LiveShopsScreen> {
     await context.read<FieldDashboardController>().loadProject(widget.projectId!);
   }
 
-  Future<void> _refresh(ShopListController list) => Future.wait([list.load(), _loadSuspense()]);
+  Future<void> _refresh(ShopListController list) => Future.wait([list.load(), _loadSuspense(), _loadLifecycle()]);
 
   /// Project Suspense: the six figures of THIS project only (never the overall amount, never another project's).
   Widget? _suspenseHeader(BuildContext context) {
@@ -145,6 +163,138 @@ class _LiveShopsScreenState extends State<LiveShopsScreen> {
     );
   }
 
+
+  /// The controller only exists on the live path and only for a screen opened on one project.
+  ProjectLifecycleController? _lc(BuildContext context, {bool watch = false}) {
+    if (widget.projectId == null || widget.projectId!.isEmpty) return null;
+    return watch ? context.watch<ProjectLifecycleController?>() : context.read<ProjectLifecycleController?>();
+  }
+
+  void _say(String text, {SnackBarAction? action}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text), action: action));
+  }
+
+  Future<void> _start() async {
+    final lc = _lc(context);
+    if (lc == null) return;
+    final ok = await lc.start(widget.projectId!, context.read<LocationService>());
+    if (!mounted || ok) return;
+    final msg = lc.error(widget.projectId!);
+    if (msg != null) _say(msg, action: SnackBarAction(label: context.ui('Retry'), onPressed: _start));
+  }
+
+  Future<bool> _confirm(String title, String body, String yes) async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(title),
+          content: Text(body),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(context.ui('Cancel'))),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(yes)),
+          ],
+        ),
+      ) ??
+      false;
+
+  Future<void> _bottomAction(ProjectLifecycle p) async {
+    final lc = _lc(context);
+    if (lc == null) return;
+    final waiting = context.read<UploadQueue?>()?.totalPending ?? 0;
+    final complete = p.bottomAction == 'COMPLETE_END';
+    if (complete && waiting > 0) {
+      // Never complete with photos still on the phone: they must reach the server first.
+      _say(context.uf('{0} photo(s) are still uploading. Wait until they finish, then complete.', [waiting]));
+      return;
+    }
+    final ok = await _confirm(
+      context.ui(complete ? 'Complete & End' : 'End'),
+      complete
+          ? context.ui('All your shops are submitted. This closes the project for you; it cannot be started again.')
+          : waiting > 0
+              ? context.uf('End this work session? Your shops become read only until you press Start again. {0} photo(s) are still waiting to upload; they stay on this phone and upload later.', [waiting])
+              : context.ui('End this work session? Your shops become read only until you press Start again. Nothing is deleted.'),
+      context.ui(complete ? 'Complete & End' : 'End'),
+    );
+    if (!ok || !mounted) return;
+    final done = complete ? await lc.completeAndEnd(widget.projectId!) : await lc.end(widget.projectId!);
+    if (!mounted || done) return;
+    final msg = lc.error(widget.projectId!);
+    if (msg != null) _say(msg);
+  }
+
+  /// Top of the shop list: the project state of this login and the Start button (filled while it can be started, an outlined
+  /// "Started" once the session is active).
+  Widget? _startBar(BuildContext context) {
+    final lc = _lc(context, watch: true);
+    final id = widget.projectId;
+    if (lc == null || id == null) return null;
+    final p = lc.of(id);
+    if (p == null) return null; // not known yet (or an older server): the screen stays as it was
+    final busy = lc.busy(id);
+    final label = p.completed ? 'Completed' : p.started ? 'Started' : 'Start';
+    final style = Theme.of(context).textTheme.bodySmall?.copyWith(color: AdinnColors.muted);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (p.canStart || busy)
+          FilledButton.icon(
+            key: const ValueKey('project-start'),
+            onPressed: busy || !p.canStart ? null : _start,
+            icon: busy ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.play_arrow),
+            label: Text(context.ui('Start')),
+          )
+        else
+          OutlinedButton.icon(
+            key: const ValueKey('project-started'),
+            onPressed: null,
+            icon: Icon(p.completed ? Icons.verified_outlined : Icons.check_circle_outline),
+            label: Text(context.ui(label)),
+          ),
+        Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Text(
+            p.completed
+                ? context.ui('Completed. Shops are read only.')
+                : p.started
+                    ? context.ui(p.rework ? 'Started. Only the items sent back for rework can be corrected.' : 'Started. You can work on your shops.')
+                    : context.ui(p.rework ? 'Rework required. Press Start to correct the items sent back.' : 'Press Start to begin. Shops are read only until you start.'),
+            key: const ValueKey('project-start-note'),
+            textAlign: TextAlign.center,
+            style: style,
+          ),
+        ),
+        if (p.counts.assigned == 0 && p.counts.unclaimed > 0)
+          Padding(padding: const EdgeInsets.only(top: 2), child: Text(context.ui('No shop is assigned to you individually yet. Working on a shop assigns it to you.'), textAlign: TextAlign.center, style: style)),
+      ]),
+    );
+  }
+
+  /// Bottom action: disabled before Start; End while any shop is not finished; Complete & End when the SERVER says every assigned shop is.
+  Widget? _bottomBar(BuildContext context) {
+    final lc = _lc(context, watch: true);
+    final id = widget.projectId;
+    if (lc == null || id == null) return null;
+    final p = lc.of(id);
+    if (p == null) return null;
+    final busy = lc.busy(id);
+    final complete = p.bottomAction == 'COMPLETE_END';
+    final text = p.completed ? 'Completed' : complete ? 'Complete & End' : 'End';
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+        child: FilledButton(
+          key: const ValueKey('project-end'),
+          onPressed: busy || p.bottomAction == null ? null : () => _bottomAction(p),
+          child: busy ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)) : Text(context.ui(text)),
+        ),
+      ),
+    );
+  }
+
   @override
   void dispose() {
     _search.dispose();
@@ -160,6 +310,7 @@ class _LiveShopsScreenState extends State<LiveShopsScreen> {
     final shown = list.filtered(query: _search.text, filter: _filter, projectId: widget.projectId);
     return Scaffold(
       appBar: AppBar(title: Text(widget.title)),
+      bottomNavigationBar: _bottomBar(context),
       body: Column(
         children: [
           Padding(
@@ -204,7 +355,10 @@ class _LiveShopsScreenState extends State<LiveShopsScreen> {
   Widget _body(ShopListController list, List<ShopSummary> shown) {
     if (!list.loaded && list.loading) return const Center(child: CircularProgressIndicator());
     if (!list.loaded && list.error != null) return ErrorRetry(message: list.error!, onRetry: list.load);
-    final header = _suspenseHeader(context);
+    final suspense = _suspenseHeader(context);
+    final start = _startBar(context);
+    final tops = <Widget>[?start, ?suspense];
+    final header = tops.isEmpty ? null : (tops.length == 1 ? tops.first : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: tops));
     final skip = header == null ? 0 : 1;
     return RefreshIndicator(
       onRefresh: () => _refresh(list),

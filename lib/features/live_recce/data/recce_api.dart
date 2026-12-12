@@ -15,6 +15,7 @@ import 'photo_shrink.dart';
 import 'catalog_data.dart';
 import 'recce_bill_models.dart';
 import 'recce_return_models.dart' show RecceReturn, RecceReturnList;
+import 'project_lifecycle_models.dart';
 import 'recce_models.dart';
 
 String newClientId() => 'c${DateTime.now().microsecondsSinceEpoch}${Random().nextInt(1 << 31)}';
@@ -457,6 +458,25 @@ class RecceApi {
   Future<ExcessSummary> myExcess() => _run(() async => ExcessSummary.fromJson(_data(await _dio.get<dynamic>('/recce/inhouse/suspense/excess'))));
 
   /* ---- shop contact verification (vendor and in-house logins, own shops only) ---- */
+
+  /// Project Start / End / Complete & End (the person's own state on each project; the server decides everything).
+  Future<List<ProjectLifecycle>> projectLifecycles() => _run(() async {
+        final r = await _dio.get<dynamic>('/recce/projects/lifecycle');
+        final d = (r.data as Map)['data'];
+        return [for (final e in (d is List ? d : const [])) if (e is Map) ProjectLifecycle.fromJson(Map<String, dynamic>.from(e))];
+      });
+  Future<ProjectLifecycle> projectLifecycle(String projectId) => _run(() async => ProjectLifecycle.fromJson(_data(await _dio.get<dynamic>('/recce/projects/$projectId/lifecycle'))));
+  Future<ProjectLifecycle> startProject(String projectId, {required String idempotencyKey, required double lat, required double lng, required double accuracy, DateTime? deviceTime}) => _run(() async => ProjectLifecycle.fromJson(_data(await _dio.post<dynamic>(
+        '/recce/projects/$projectId/lifecycle/start',
+        data: {'idempotencyKey': idempotencyKey, 'gps': {'lat': lat, 'lng': lng, 'accuracy': accuracy, if (deviceTime != null) 'deviceTime': deviceTime.toUtc().toIso8601String()}},
+      ))));
+  Future<ProjectLifecycle> endProject(String projectId, {required String idempotencyKey}) => _run(() async => ProjectLifecycle.fromJson(_data(await _dio.post<dynamic>('/recce/projects/$projectId/lifecycle/end', data: {'idempotencyKey': idempotencyKey}))));
+  Future<ProjectLifecycle> completeProject(String projectId, {required String idempotencyKey}) => _run(() async => ProjectLifecycle.fromJson(_data(await _dio.post<dynamic>('/recce/projects/$projectId/lifecycle/complete-end', data: {'idempotencyKey': idempotencyKey}))));
+
+  /// Asks the server for permission to upload these photos later, after End (they were captured while the session was active).
+  Future<void> createUploadIntents(String siteId, List<String> clientIds) => _run(() async {
+        await _dio.post<dynamic>('/recce/shops/$siteId/upload-intents', data: {'clientIds': clientIds});
+      });
 
   /// The shop's contact state, the hold reasons and the full attempt history.
   Future<ShopContactView> shopContact(String siteId) => _run(() async => ShopContactView.fromJson(_data(await _dio.get<dynamic>('/recce/shops/$siteId/contact'))));
