@@ -20,20 +20,23 @@ import '../data/recce_models.dart';
 
 /// A photo taken with the camera together with the GPS fix read just before the shutter.
 class CapturedPhoto {
-  const CapturedPhoto({required this.path, required this.lat, required this.lng, required this.accuracy, required this.capturedAt, this.width, this.height, this.alsoFor = const []});
+  const CapturedPhoto({required this.path, required this.lat, required this.lng, required this.accuracy, required this.capturedAt, this.width, this.height, this.alsoFor = const [], this.gpsAt});
 
   final String path;
   final double lat;
   final double lng;
   final double accuracy;
   final DateTime capturedAt;
+
+  /// When the GPS fix was read (null = not known: older callers). The shop refusal sends it as the proof's GPS time.
+  final DateTime? gpsAt;
   final int? width;
   final int? height;
 
   /// Photo categories (of the same board) the person chose to use this same picture for as well. Empty = this angle only.
   final List<String> alsoFor;
 
-  CapturedPhoto withAlsoFor(List<String> categories) => CapturedPhoto(path: path, lat: lat, lng: lng, accuracy: accuracy, capturedAt: capturedAt, width: width, height: height, alsoFor: categories);
+  CapturedPhoto withAlsoFor(List<String> categories) => CapturedPhoto(path: path, lat: lat, lng: lng, accuracy: accuracy, capturedAt: capturedAt, width: width, height: height, alsoFor: categories, gpsAt: gpsAt);
 
   /// Accuracy worse than 50 m: shown as "location unverified" (still uploaded; the server flags it too).
   bool get unverified => accuracy > gpsAccuracyLimitM;
@@ -88,6 +91,7 @@ Future<CapturedPhoto?> captureGeoPhoto(BuildContext context, {required String la
       capturedAt: takenAt,
       width: size?.$1,
       height: size?.$2,
+      gpsAt: fix.capturedAt.toUtc(),
     );
     if (!context.mounted) return null;
     final pick = await Navigator.of(context).push<_PreviewPick>(

@@ -1,0 +1,103 @@
+package com.example.signage_recce.tracking
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Sends the native queue to the server from the service itself, so the web gets new points while the app screen is closed.
+ * Authenticated with the scoped tracking permission (never the login tokens). One upload at a time; the queue keeps everything until
+ * the server answered. The result is reported back through [Listener].
+ */
+class TrackingUploader(private val ctx: Context, private val listener: Listener) {
+    interface Listener {
+        /** Server answer: session ids it reports as no longer active. */
+        fun onUploaded(ended: Set<String>)
+        /** kind: NETWORK | SERVER | AUTH_EXPIRED | AUTH_REVOKED | ACCOUNT_INACTIVE | REFUSED */
+        fun onFailed(kind: String)
+    }
+
+    private val exec = Executors.newSingleThreadExecutor()
+    private val running = AtomicBoolean(false)
+
+    fun flush(user: String, baseUrl: String, grant: String, deviceId: String) {
+        if (user.isEmpty() || baseUrl.isEmpty() || grant.isEmpty()) return
+        if (!running.compareAndSet(false, true)) return
+        exec.execute {
+            try {
+                while (true) {
+                    val lines = TrackingInbox.take(ctx, user, BATCH)
+                    if (lines.isEmpty()) break
+                    val fixes = JSONArray()
+                    val faults = JSONArray()
+                    for (l in lines) {
+                        val o = try { JSONObject(l) } catch (_: Exception) { null } ?: continue
+                        if (o.optString("kind") == "fault") {
+                            faults.put(JSONObject().put("eventId", o.getString("eventId")).put("at", o.getString("at")).put("reason", o.getString("reason")).put("sessionIds", o.getJSONArray("sessionIds")))
+                        } else {
+                            val f = JSONObject().put("eventId", o.getString("eventId")).put("capturedAt", o.getString("capturedAt"))
+                                .put("lat", o.getDouble("lat")).put("lng", o.getDouble("lng")).put("accuracy", o.getDouble("accuracy"))
+                                .put("source", "PERIODIC").put("sessionIds", o.getJSONArray("sessionIds"))
+                            for (k in listOf("provider", "captureReason")) if (o.has(k)) f.put(k, o.getString(k))
+                            for (k in listOf("speed", "bearing")) if (o.has(k)) f.put(k, o.getDouble(k))
+                            if (o.has("fixAgeMs")) f.put("fixAgeMs", o.getLong("fixAgeMs"))
+                            if (o.has("mock")) f.put("mock", o.getBoolean("mock"))
+                            fixes.put(f)
+                        }
+                    }
+                    val body = JSONObject().put("fixes", fixes).put("faults", faults).put("deviceId", deviceId)
+                    val (code, text) = post("${baseUrl.trimEnd('/')}/recce/tracking/device-fixes", grant, body.toString())
+                    when {
+                        code in 200..299 -> {
+                            // Everything in a 200 answer is final for the server (taken, repeated, or refused one by one).
+                            TrackingInbox.remove(ctx, user, lines.mapNotNull { try { JSONObject(it).optString("eventId") } catch (_: Exception) { null } }.toSet())
+                            val ended = mutableSetOf<String>()
+                            try {
+                                val list = JSONObject(text).getJSONObject("data").optJSONArray("sessions") ?: JSONArray()
+                                for (i in 0 until list.length()) { val s = list.getJSONObject(i); if (!s.optBoolean("active", true)) ended.add(s.optString("id")) }
+                            } catch (_: Exception) {}
+                            listener.onUploaded(ended)
+                        }
+                        code == 400 || code == 422 -> { TrackingInbox.hold(ctx, user, lines, "REFUSED_$code"); listener.onFailed("REFUSED") }
+                        code == 401 -> { listener.onFailed(if (text.contains("GRANT_EXPIRED")) "AUTH_EXPIRED" else "AUTH_REVOKED"); break }
+                        code == 403 -> { listener.onFailed("ACCOUNT_INACTIVE"); break }
+                        else -> { listener.onFailed("SERVER"); break }
+                    }
+                }
+            } catch (_: IOException) {
+                listener.onFailed("NETWORK")
+            } catch (_: Exception) {
+                listener.onFailed("SERVER")
+            } finally {
+                running.set(false)
+            }
+        }
+    }
+
+    private fun post(url: String, grant: String, body: String): Pair<Int, String> {
+        val c = URL(url).openConnection() as HttpURLConnection
+        try {
+            c.requestMethod = "POST"
+            c.connectTimeout = 20_000
+            c.readTimeout = 30_000
+            c.doOutput = true
+            c.setRequestProperty("Content-Type", "application/json")
+            c.setRequestProperty("Authorization", "Bearer $grant")
+            c.outputStream.use { it.write(body.toByteArray()) }
+            val code = c.responseCode
+            val text = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+            return code to text
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    fun shutdown() = exec.shutdown()
+
+    companion object { const val BATCH = 100 }
+}

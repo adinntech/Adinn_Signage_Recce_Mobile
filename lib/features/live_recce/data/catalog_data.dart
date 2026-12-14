@@ -94,8 +94,8 @@ class CatalogMedia {
   final bool active;
   final int order;
 
-  /// Offered for a new board.
-  bool get offered => active && !legacy;
+  /// Offered for a new board: active, not legacy and not a retired family (2026-12-08; see [SignageCatalog.retiredMediaCodes]).
+  bool get offered => active && !legacy && !SignageCatalog.isRetiredMedia(code);
 
   factory CatalogMedia.fromJson(Map<String, dynamic> j) => CatalogMedia(
         code: _s(j['code']),

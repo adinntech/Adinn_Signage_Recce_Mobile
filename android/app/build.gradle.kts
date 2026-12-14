@@ -44,6 +44,12 @@ flutter {
     source = "../.."
 }
 
+// Firebase (push) is configured only when the project's google-services.json is present. Without it the app builds and runs
+// normally; push is simply unavailable (the app guards Firebase.initializeApp).
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
+}
+
 dependencies {
     // ARCore SDK for Camera AR (AR Optional: devices without ARCore still run
     // the app; availability is checked at runtime). 1.54.0: minSdk 23,

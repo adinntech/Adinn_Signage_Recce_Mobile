@@ -13,6 +13,9 @@ import '../../../core/utils/gst.dart';
 import '../../../data/storage/web_media.dart';
 import 'photo_shrink.dart';
 import 'catalog_data.dart';
+import 'recce_bill_models.dart';
+import 'recce_return_models.dart' show RecceReturn, RecceReturnList;
+import 'project_lifecycle_models.dart';
 import 'recce_models.dart';
 
 String newClientId() => 'c${DateTime.now().microsecondsSinceEpoch}${Random().nextInt(1 << 31)}';
@@ -445,6 +448,299 @@ class RecceApi {
 
   /// The field dashboard (`GET /recce/dashboard`): only the shops given to this login.
   Future<FieldDashboard> dashboard() => _run(() async => FieldDashboard.fromJson(_data(await _dio.get<dynamic>('/recce/dashboard'))));
+
+  /// Suspense of ONE project for the signed-in in-house login (`GET /recce/inhouse/projects/:projectId/suspense`, backend
+  /// `suspense.service.ts myProject`; the person always comes from the token). Read-only; vendors get 403.
+  Future<ProjectSuspense> projectSuspense(String projectId) => _run(
+      () async => ProjectSuspense.fromJson(_data(await _dio.get<dynamic>('/recce/inhouse/projects/${Uri.encodeComponent(projectId)}/suspense'))));
+
+  /// Project-wise excess expense of this in-house login (only projects with an excess; server-calculated).
+  Future<ExcessSummary> myExcess() => _run(() async => ExcessSummary.fromJson(_data(await _dio.get<dynamic>('/recce/inhouse/suspense/excess'))));
+
+  /* ---- shop contact verification (vendor and in-house logins, own shops only) ---- */
+
+  /// Project Start / End / Complete & End (the person's own state on each project; the server decides everything).
+  Future<List<ProjectLifecycle>> projectLifecycles() => _run(() async {
+        final r = await _dio.get<dynamic>('/recce/projects/lifecycle');
+        final d = (r.data as Map)['data'];
+        return [for (final e in (d is List ? d : const [])) if (e is Map) ProjectLifecycle.fromJson(Map<String, dynamic>.from(e))];
+      });
+  Future<ProjectLifecycle> projectLifecycle(String projectId) => _run(() async => ProjectLifecycle.fromJson(_data(await _dio.get<dynamic>('/recce/projects/$projectId/lifecycle'))));
+  Future<ProjectLifecycle> startProject(String projectId, {required String idempotencyKey, required double lat, required double lng, required double accuracy, DateTime? deviceTime, String? deviceId}) => _run(() async => ProjectLifecycle.fromJson(_data(await _dio.post<dynamic>(
+        '/recce/projects/$projectId/lifecycle/start',
+        data: {'idempotencyKey': idempotencyKey, 'gps': {'lat': lat, 'lng': lng, 'accuracy': accuracy, if (deviceTime != null) 'deviceTime': deviceTime.toUtc().toIso8601String()}, 'deviceId': ?deviceId},
+      ))));
+  /// End / Complete & End. [gps] is a FRESH reading taken for this End; without one the reason it could not be read is sent instead
+  /// ([locationUnavailable]), never the Start location.
+  Map<String, dynamic> _endBody(String key, Map<String, dynamic>? gps, Map<String, dynamic>? unavailable, String? deviceId) => {
+        'idempotencyKey': key,
+        'gps': ?gps,
+        'locationUnavailable': ?unavailable,
+        'deviceId': ?deviceId,
+      };
+  Future<ProjectLifecycle> endProject(String projectId, {required String idempotencyKey, Map<String, dynamic>? gps, Map<String, dynamic>? locationUnavailable, String? deviceId}) =>
+      _run(() async => ProjectLifecycle.fromJson(_data(await _dio.post<dynamic>('/recce/projects/$projectId/lifecycle/end', data: _endBody(idempotencyKey, gps, locationUnavailable, deviceId)))));
+  Future<ProjectLifecycle> completeProject(String projectId, {required String idempotencyKey, Map<String, dynamic>? gps, Map<String, dynamic>? locationUnavailable, String? deviceId}) =>
+      _run(() async => ProjectLifecycle.fromJson(_data(await _dio.post<dynamic>('/recce/projects/$projectId/lifecycle/complete-end', data: _endBody(idempotencyKey, gps, locationUnavailable, deviceId)))));
+
+  /// One batch of periodic GPS fixes (and tracking faults) saved on the phone. The answer names what the server took and which sessions are
+  /// still active, so the phone can stop tracking a session Recce Operations ended.
+  Future<Map<String, dynamic>> postTrackingFixes(Map<String, dynamic> body) => _run(() async => _data(await _dio.post<dynamic>('/recce/tracking/fixes', data: body)));
+
+  /// A scoped permission for the Android background service to upload THIS person's GPS points from this phone (not a login token;
+  /// revoked on sign out). Null when the server does not offer it.
+  Future<String?> trackingGrant(String deviceId) => _run(() async {
+        final d = _data(await _dio.post<dynamic>('/recce/tracking/grant', data: {'deviceId': deviceId}));
+        final t = d['token'];
+        return t is String && t.startsWith('trk_') ? t : null;
+      });
+
+  /// Saves this phone's push token for the signed-in person (the server keeps one owner per token).
+  Future<void> registerDeviceToken(String token, {required String deviceId, String appVersion = ''}) => _run(() async {
+        await _dio.post<dynamic>('/notifications/device-token', data: {'token': token, if (deviceId.isNotEmpty) 'deviceId': deviceId, if (appVersion.isNotEmpty) 'appVersion': appVersion});
+      });
+
+  Future<void> removeDeviceToken(String token) => _run(() async {
+        await _dio.post<dynamic>('/notifications/device-token/remove', data: {'token': token});
+      });
+
+  /// Asks the server for permission to upload these photos later, after End (they were captured while the session was active).
+  Future<void> createUploadIntents(String siteId, List<String> clientIds) => _run(() async {
+        await _dio.post<dynamic>('/recce/shops/$siteId/upload-intents', data: {'clientIds': clientIds});
+      });
+
+  /// The shop's contact state, the hold reasons and the full attempt history.
+  Future<ShopContactView> shopContact(String siteId) => _run(() async => ShopContactView.fromJson(_data(await _dio.get<dynamic>('/recce/shops/$siteId/contact'))));
+
+  /// Records one contact attempt. [idempotencyKey] stays the same for every retry of the same answer, so a lost response never
+  /// creates a second attempt; [expectedAttemptCount] makes an answer from an out-of-date screen fail (409) instead of overwriting.
+  Future<ShopContactView> submitContactAttempt(
+    String siteId, {
+    required String idempotencyKey,
+    required bool attended,
+    required int expectedAttemptCount,
+    String? reasonCode,
+    String remarks = '',
+    List<LocalBillFile> voice = const [],
+    void Function(double)? onProgress,
+  }) =>
+      _run(() async {
+        final form = FormData();
+        form.fields.add(MapEntry('meta', jsonEncode({
+          'idempotencyKey': idempotencyKey,
+          'attended': attended,
+          'expectedAttemptCount': expectedAttemptCount,
+          'reasonCode': ?reasonCode,
+          'remarks': remarks.trim(),
+        })));
+        for (final v in voice) {
+          form.files.add(MapEntry('voice', await MultipartFile.fromFile(v.path, filename: v.name)));
+        }
+        return ShopContactView.fromJson(_data(await _dio.post<dynamic>(
+          '/recce/shops/$siteId/contact-attempts',
+          data: form,
+          onSendProgress: (s, t) => onProgress?.call(t <= 0 ? 0 : s / t),
+        )));
+      });
+
+  /// The audio of one voice note of a contact attempt (authorised download, never a public link).
+  Future<Uint8List> contactVoice(String siteId, String attemptId, String fileId) => _run(() async {
+        final r = await _dio.get<List<int>>('/recce/shops/$siteId/contact-attempts/$attemptId/voice/$fileId', options: Options(responseType: ResponseType.bytes));
+        return Uint8List.fromList(r.data ?? const []);
+      });
+
+  /* ---- shop refusal with visit proof (own shops; the server checks contact, session, GPS and photo again) ---- */
+
+  /// The refusal action state, the reasons and every refusal of the shop (no money).
+  Future<ShopRefusalView> shopRefusal(String siteId) => _run(() async => ShopRefusalView.fromJson(_data(await _dio.get<dynamic>('/recce/shops/$siteId/refusal'))));
+
+  /// Sends one refusal: the camera photo (`photo`), its own fresh GPS fix and times, the reason and optional voice notes. The same
+  /// [idempotencyKey] on a retry returns the first result instead of creating a second refusal.
+  Future<ShopRefusalView> submitRefusal(
+    String siteId, {
+    required String idempotencyKey,
+    required String reasonCode,
+    String remarks = '',
+    required String photoPath,
+    required double lat,
+    required double lng,
+    required double accuracy,
+    required DateTime gpsAt,
+    required DateTime capturedAt,
+    List<LocalBillFile> voice = const [],
+    void Function(double)? onProgress,
+  }) =>
+      _run(() async {
+        final form = FormData();
+        form.fields.add(MapEntry('meta', jsonEncode({
+          'idempotencyKey': idempotencyKey,
+          'reasonCode': reasonCode,
+          'remarks': remarks.trim(),
+          'photo': {
+            'lat': lat,
+            'lng': lng,
+            'accuracy': accuracy,
+            'gpsAt': gpsAt.toUtc().toIso8601String(),
+            'capturedAt': capturedAt.toUtc().toIso8601String(),
+            'source': 'CAMERA',
+          },
+        })));
+        final ext = photoPath.toLowerCase().endsWith('.png') ? 'png' : 'jpg';
+        form.files.add(MapEntry('photo', await MultipartFile.fromFile(photoPath, filename: 'refusal.$ext', contentType: DioMediaType('image', ext == 'png' ? 'png' : 'jpeg'))));
+        for (final v in voice) {
+          form.files.add(MapEntry('voice', await MultipartFile.fromFile(v.path, filename: v.name)));
+        }
+        return ShopRefusalView.fromJson(_data(await _dio.post<dynamic>(
+          '/recce/shops/$siteId/refusal',
+          data: form,
+          onSendProgress: (s, t) => onProgress?.call(t <= 0 ? 0 : s / t),
+        )));
+      });
+
+  /// One file (photo / voice note) of an own refusal (authorised download, never a public link).
+  Future<Uint8List> refusalFile(String siteId, String refusalId, String fileId) => _run(() async {
+        final r = await _dio.get<List<int>>('/recce/shops/$siteId/refusal/$refusalId/files/$fileId', options: Options(responseType: ResponseType.bytes));
+        return Uint8List.fromList(r.data ?? const []);
+      });
+
+  /* ---- in-house daily bills (RECCE_EXECUTIVE only; the server refuses any other login) ---- */
+  String _bills(String projectId) => '/recce/inhouse/projects/${Uri.encodeComponent(projectId)}/bills';
+
+  /// This login's own bills of one project, newest first.
+  Future<RecceBillList> bills(String projectId) => _run(() async => RecceBillList.fromJson(_data(await _dio.get<dynamic>(_bills(projectId)))));
+
+  /// Sends several bills at once (one per row). Files go as `file_<rowKey>` / `voice_<rowKey>`; the same [idempotencyKey] on a retry
+  /// returns the bills of the first call instead of creating new ones. Times come from the server.
+  Future<List<RecceBill>> submitBills(String projectId, {required String idempotencyKey, required List<BillDraftRow> rows, required Map<String, int> paiseByKey}) =>
+      _run(() async {
+        final form = FormData();
+        form.fields.add(MapEntry('meta', jsonEncode({
+          'idempotencyKey': idempotencyKey,
+          'bills': [
+            for (final r in rows) {'key': r.key, 'amount': paiseToRupees(paiseByKey[r.key]!), 'description': r.description.trim()},
+          ],
+        })));
+        for (final r in rows) {
+          for (final f in r.files) {
+            form.files.add(MapEntry('file_${r.key}', await MultipartFile.fromFile(f.path, filename: f.name)));
+          }
+          for (final v in r.voice) {
+            form.files.add(MapEntry('voice_${r.key}', await MultipartFile.fromFile(v.path, filename: v.name)));
+          }
+        }
+        final d = _data(await _dio.post<dynamic>(_bills(projectId), data: form));
+        final list = d['bills'];
+        return list is List ? [for (final b in list) if (b is Map) RecceBill.fromJson(Map<String, dynamic>.from(b))] : <RecceBill>[];
+      });
+
+  /// Edits / resubmits one bill (allowed while PENDING or REJECTED). Creates a new version on the server; [expectedVersion] makes a
+  /// stale edit fail (409) instead of overwriting a newer one.
+  Future<RecceBill> editBill(
+    String projectId,
+    String billId, {
+    required int expectedVersion,
+    required int paise,
+    required String description,
+    required List<String> keepFiles,
+    required List<String> keepVoice,
+    List<LocalBillFile> newFiles = const [],
+    List<LocalBillFile> newVoice = const [],
+  }) =>
+      _run(() async {
+        final form = FormData();
+        form.fields.add(MapEntry('meta', jsonEncode({
+          'expectedVersion': expectedVersion,
+          'amount': paiseToRupees(paise),
+          'description': description.trim(),
+          'keepFiles': keepFiles,
+          'keepVoice': keepVoice,
+        })));
+        for (final f in newFiles) {
+          form.files.add(MapEntry('file', await MultipartFile.fromFile(f.path, filename: f.name)));
+        }
+        for (final v in newVoice) {
+          form.files.add(MapEntry('voice', await MultipartFile.fromFile(v.path, filename: v.name)));
+        }
+        return RecceBill.fromJson(_data(await _dio.put<dynamic>('${_bills(projectId)}/${Uri.encodeComponent(billId)}', data: form)));
+      });
+
+  /// Bytes of one of this login's bill files (picture / PDF / voice note).
+  Future<Uint8List> billFile(String projectId, String billId, String fileId) => _run(() async {
+        final r = await _dio.get<List<int>>(
+          '${_bills(projectId)}/${Uri.encodeComponent(billId)}/files/${Uri.encodeComponent(fileId)}',
+          options: Options(responseType: ResponseType.bytes),
+        );
+        return Uint8List.fromList(r.data ?? const []);
+      });
+
+  /* ---- in-house cash returns (RECCE_EXECUTIVE only; the server refuses any other login) ---- */
+  String _returns(String projectId) => '/recce/inhouse/projects/${Uri.encodeComponent(projectId)}/returns';
+
+  /// This login's own cash returns of one project, newest first, with what can still be returned.
+  Future<RecceReturnList> returns(String projectId) => _run(() async => RecceReturnList.fromJson(_data(await _dio.get<dynamic>(_returns(projectId)))));
+
+  /// Sends several returns at once (one per row). Screenshots go as `file_<rowKey>`, voice notes as `voice_<rowKey>`; the same
+  /// [idempotencyKey] on a retry returns the first result instead of creating new returns.
+  Future<List<RecceReturn>> submitReturns(String projectId, {required String idempotencyKey, required List<BillDraftRow> rows, required Map<String, int> paiseByKey}) =>
+      _run(() async {
+        final form = FormData();
+        form.fields.add(MapEntry('meta', jsonEncode({
+          'idempotencyKey': idempotencyKey,
+          'returns': [
+            for (final r in rows) {'key': r.key, 'amount': paiseToRupees(paiseByKey[r.key]!), 'description': r.description.trim()},
+          ],
+        })));
+        for (final r in rows) {
+          for (final f in r.files) {
+            form.files.add(MapEntry('file_${r.key}', await MultipartFile.fromFile(f.path, filename: f.name)));
+          }
+          for (final v in r.voice) {
+            form.files.add(MapEntry('voice_${r.key}', await MultipartFile.fromFile(v.path, filename: v.name)));
+          }
+        }
+        final d = _data(await _dio.post<dynamic>(_returns(projectId), data: form));
+        final list = d['returns'];
+        return list is List ? [for (final b in list) if (b is Map) RecceReturn.fromJson(Map<String, dynamic>.from(b))] : <RecceReturn>[];
+      });
+
+  /// Edits / resubmits one return (PENDING or REJECTED only). A new version on the server; a stale [expectedVersion] fails (409).
+  Future<RecceReturn> editReturn(
+    String projectId,
+    String returnId, {
+    required int expectedVersion,
+    required int paise,
+    required String description,
+    required List<String> keepFiles,
+    required List<String> keepVoice,
+    List<LocalBillFile> newFiles = const [],
+    List<LocalBillFile> newVoice = const [],
+  }) =>
+      _run(() async {
+        final form = FormData();
+        form.fields.add(MapEntry('meta', jsonEncode({
+          'expectedVersion': expectedVersion,
+          'amount': paiseToRupees(paise),
+          'description': description.trim(),
+          'keepFiles': keepFiles,
+          'keepVoice': keepVoice,
+        })));
+        for (final f in newFiles) {
+          form.files.add(MapEntry('file', await MultipartFile.fromFile(f.path, filename: f.name)));
+        }
+        for (final v in newVoice) {
+          form.files.add(MapEntry('voice', await MultipartFile.fromFile(v.path, filename: v.name)));
+        }
+        return RecceReturn.fromJson(_data(await _dio.put<dynamic>('${_returns(projectId)}/${Uri.encodeComponent(returnId)}', data: form)));
+      });
+
+  /// Bytes of one of this login's return files (screenshot / voice note).
+  Future<Uint8List> returnFile(String projectId, String returnId, String fileId) => _run(() async {
+        final r = await _dio.get<List<int>>(
+          '${_returns(projectId)}/${Uri.encodeComponent(returnId)}/files/${Uri.encodeComponent(fileId)}',
+          options: Options(responseType: ResponseType.bytes),
+        );
+        return Uint8List.fromList(r.data ?? const []);
+      });
 
   /// The bell: the newest notifications and the unread total (`GET /notifications`).
   Future<NotificationFeed> notifications() => _run(() async => NotificationFeed.fromEnvelope((await _dio.get<dynamic>('/notifications')).data));

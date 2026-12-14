@@ -1005,6 +1005,13 @@ class Board {
   /// Ids are deterministic ("groupId_uN") so a legacy board parsed twice
   /// gets the same unit ids (idempotent migration).
   void syncUnits() {
+    // Quantity goes up from ONE board: the photos taken so far carry no board tag (a single board needs none) and belong to that first
+    // board. Tag them now so the boards added below never inherit them (explicit shared-photo markings are kept by their own ids).
+    if (units.length == 1 && quantity > 1) {
+      for (final p in photos) {
+        if (p.unitIds.isEmpty) p.unitIds = [units.first.id];
+      }
+    }
     while (units.length < quantity) {
       unitSeq++;
       units.add(SignageUnit(id: '${id}_u$unitSeq'));

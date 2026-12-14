@@ -168,12 +168,13 @@ void main() {
       expect(b.photoRequirementOf(b.units.first).isComplete, isTrue);
       expect(c.boardIssues(b), isEmpty);
 
-      // 5. Back to the section; second photo (gallery) with a saved marking
+      // 5. Back to the section; second photo (camera: Site Photos have no Gallery since 2026-12-08) with a saved marking
       //    -> optional; Skip is allowed.
       await tester.pageBack();
       await _pump(tester);
-      await tester.ensureVisible(find.text('Gallery'));
-      await tester.tap(find.text('Gallery'));
+      expect(find.text('Gallery'), findsNothing);
+      await tester.ensureVisible(find.text('Camera'));
+      await tester.tap(find.text('Camera'));
       await _pump(tester);
       await tester.tap(find.text('Left angle').last);
       await _pump(tester);

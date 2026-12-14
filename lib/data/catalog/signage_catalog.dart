@@ -604,20 +604,20 @@ class SignageCatalog {
     mdf,
   ];
 
+  /// Retired 2026-12-08 (business decision): Sandwich, ACP 2D / 2D DS, ACP 3D / 3D DS and MDF+GSB / MDF+GSB DS are never offered for a
+  /// new or changed board, not even when the server catalog still lists them as active. A board that already holds one keeps and
+  /// shows its stored code (never replaced by another type); renders / PDF still know the codes.
+  static const retiredMediaCodes = {sandwichBoard, acp2d, acp2dDouble, acp, acp3dDouble, mdfGsb, mdfGsbDouble};
+  static bool isRetiredMedia(String? code) => retiredMediaCodes.contains(code);
+
   static List<MediaType> get selectableMedia => [
     for (final c in selectableCodes) media(c)!,
   ];
 
-  /// Media offered for a DOUBLE-sided board. GSB and NLB stay (their card
-  /// reopens the Single / Double sheet, so the vendor can go back to single);
-  /// the double-sided catalog types are added.
-  static const doubleSelectableCodes = [
-    gsb,
-    nlb,
-    acp2dDouble,
-    acp3dDouble,
-    mdfGsbDouble,
-  ];
+  /// Media offered for a DOUBLE-sided board: the same approved families as a single board (2026-12-08). GSB / NLB keep their own
+  /// Single / Double sheet; ACP 2D / 2D DS, ACP 3D / 3D DS, MDF+GSB / MDF+GSB DS and Sandwich are no longer selectable anywhere.
+  /// Their codes stay known (a saved board keeps and shows its stored value; nothing is rewritten).
+  static const doubleSelectableCodes = selectableCodes;
 
   /// The media cards for one side choice: single board = [selectableCodes],
   /// double board = [doubleSelectableCodes].
@@ -760,7 +760,7 @@ class SignageCatalog {
   static LegacyMediaMapping? legacyMapping(String? code) => switch (code) {
     flange => const LegacyMediaMapping(
       code: flange,
-      candidates: [gsb, nlb, acp2dDouble, acp3dDouble],
+      candidates: [gsb, nlb], // ACP 2D DS / ACP 3D DS are retired (2026-12-08)
       note:
           'Flange boards were double-sided projecting boards. Choose the '
           'catalog media that matches the actual board.',
@@ -779,10 +779,10 @@ class SignageCatalog {
     ),
     singleStandee || doubleStandee => LegacyMediaMapping(
       code: code!,
-      candidates: const [sandwichBoard],
+      candidates: const [], // Sandwich (A-frame) is retired (2026-12-08)
       note:
-          'A standee is not always an A-frame sandwich board. Map only if '
-          'the actual board is an A-frame.',
+          'A standee has no equivalent in the current media catalog. The '
+          'record stays readable as a legacy media type.',
     ),
     _ => null,
   };

@@ -1,11 +1,19 @@
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:signage_recce/core/network/api_exception.dart';
 import 'package:signage_recce/core/theme/app_theme.dart';
+import 'package:signage_recce/data/models/photo_requirement.dart';
 import 'package:signage_recce/data/storage/local_store.dart';
+import 'package:signage_recce/data/catalog/signage_catalog.dart';
 import 'package:signage_recce/features/board/board_editor_screen.dart';
+import 'package:signage_recce/features/board/media_type_grid.dart';
+import 'package:signage_recce/features/live_recce/data/catalog_data.dart';
+import 'package:signage_recce/features/live_recce/presentation/live_widgets.dart';
 import 'package:signage_recce/features/live_recce/bridge/live_shop_bridge.dart';
 import 'package:signage_recce/features/live_recce/data/recce_api.dart';
 import 'package:signage_recce/features/live_recce/data/recce_controllers.dart';
@@ -13,6 +21,8 @@ import 'package:signage_recce/features/live_recce/data/recce_models.dart';
 import 'package:signage_recce/features/live_recce/data/upload_queue.dart';
 import 'package:signage_recce/features/live_recce/presentation/versions_section.dart';
 import 'package:signage_recce/features/shop/rework_ui.dart';
+import 'package:signage_recce/l10n/app_localizations.dart';
+import 'package:signage_recce/l10n/ta_ui.dart';
 import 'package:signage_recce/state/app_controller.dart';
 
 /// Scoped correction (2026-12-07): the shop is under review (locked), a reviewer rejected one photo; the server names exactly that photo in
@@ -92,14 +102,33 @@ class _Api extends RecceApi {
   int sent = 0;
   @override
   Future<ShopDetail> detail(String siteId) async {
-    final j = _detail(correction: correction);
-    if (withDraft) (j['photos'] as List).add({..._photo('p-new'), 'state': 'DRAFT', 'replaces': 'p-ss01', 'unitKey': 'b1-u1'});
-    if (measure && correction) {
-      (((j['correction'] as Map)['targets'] as List).first as Map)['fields'] = [{'field': 'width', 'reason': 'Width wrong'}];
-      (((j['correction'] as Map)['targets'] as List).first as Map)['measurement'] = {'width': 6, 'height': 4, 'unit': 'FT'};
+    var j = _detail(correction: correction);
+    if (withDraft) {
+      (j['photos'] as List).add({
+        ..._photo('p-new'),
+        'state': 'DRAFT',
+        'replaces': 'p-ss01',
+        'unitKey': 'b1-u1',
+        if (draftMarked) 'annotations': [{'id': 'r1', 'type': 'rectangle', 'x': 10, 'y': 10, 'w': 50, 'h': 30, 'color': 4294901760, 'itemId': 'b1-u1'}],
+        if (draftMarked) 'editedUrl': 'http://host/p-new-marked.jpg',
+      });
     }
+    if (oldMarked) ((j['photos'] as List).first as Map)['annotations'] = [{'id': 'o1', 'type': 'rectangle', 'x': 1, 'y': 1, 'w': 5, 'h': 5, 'itemId': 'b1-u1'}];
+    if (measure && correction) {
+      final t = ((j['correction'] as Map)['targets'] as List).first as Map;
+      t['fields'] = [{'field': measureField, 'reason': 'Width wrong'}];
+      t['measurement'] = {'width': 6, 'height': 4, 'unit': 'FT'};
+      if (measureOnly) t['photos'] = <Object>[];
+      if (draftMeasure != null) t['draftMeasurement'] = draftMeasure;
+    }
+    // The real phone's unit keys look like b1_u1 (the board editor's own unit ids).
+    if (realUnits) j = jsonDecode(jsonEncode(j).replaceAll('b1-u1', 'b1_u1').replaceAll('b1-u2', 'b1_u2')) as Map<String, dynamic>;
     return ShopDetail.fromJson(j);
   }
+
+  bool draftMarked = false, oldMarked = false, measureOnly = false, realUnits = false;
+  String measureField = 'width';
+  Map<String, dynamic>? draftMeasure;
   @override
   Future<List<RecceVersion>> versions(String siteId) async => const [];
   String? lastUnitKey;
@@ -108,11 +137,18 @@ class _Api extends RecceApi {
   ({double? w, double? h})? saved;
   @override
   Future<ShopDetail> saveCorrectionMeasurement(String siteId, String unitKey, {double? width, double? height, String? unit}) async {
+    if (failSave) throw const ApiException(code: 'NETWORK_ERROR', message: 'Cannot reach the server.');
     saved = (w: width, h: height);
+    savedUnitKey = unitKey;
+    draftMeasure = {'width': width ?? 6, 'height': height ?? 4, 'unit': 'FT'};
     return detail(siteId);
   }
+
+  String? savedUnitKey;
+  bool failSave = false, failSubmit = false;
   @override
   Future<ShopDetail> submitCorrection(String siteId, {String? unitKey}) async {
+    if (failSubmit) throw const ApiException(code: 'NETWORK_ERROR', message: 'Cannot reach the server.');
     lastUnitKey = unitKey;
     sent++;
     correction = false;
@@ -143,8 +179,19 @@ void _close(_Rig r) {
 ShopSummary _shop(String id, String status, {int boards = 0, int items = 0}) =>
     ShopSummary.fromJson({'siteId': id, 'projectId': 'p1', 'projectCode': 'P', 'projectName': 'N', 'siteCode': id, 'status': status, 'correction': {'boards': boards, 'items': items}});
 
+Future<void> pumpBar(WidgetTester t, _Rig r, String unitKey, {CorrectionPlace place = CorrectionPlace.sitePhotos}) => t.pumpWidget(ChangeNotifierProvider<AppController>.value(
+      value: r.app,
+      child: MaterialApp(theme: AppTheme.light(), home: Scaffold(body: SingleChildScrollView(child: BoardCorrectionBar(shopId: 's1', unitKey: unitKey, place: place, boardTitle: 'GSB 01')))),
+    ));
+
+Future<void> reload(_Rig r) async {
+  await r.ctrl.load();
+  r.bridge.hydrate();
+}
+
 void main() {
   group('unit versions', unitVersionTests);
+  group('board-wise rework UX (2026-12-08)', boardReworkUxTests);
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   test('the server names the rejected photo: only it may be replaced, the shop stays locked, other photos are not touched', () async {
@@ -198,15 +245,17 @@ void main() {
     expect(ShopFilter.all.matchesShop(b), isTrue);
   });
 
-  Future<void> pumpBar(WidgetTester t, _Rig r, String unitKey) => t.pumpWidget(ChangeNotifierProvider<AppController>.value(
-        value: r.app,
-        child: MaterialApp(theme: AppTheme.light(), home: Scaffold(body: SingleChildScrollView(child: BoardCorrectionBar(shopId: 's1', unitKey: unitKey)))),
-      ));
-
   testWidgets('board-wise Submit Rework: photo-only board shows no measurement fields, sends only this board after confirmation', (t) async {
     final r = await _rig();
     await pumpBar(t, r, 'b1-u1');
     expect(find.byKey(const Key('corr_width')), findsNothing);
+    // 2026-12-08: enabled only when the rejected photo has its uploaded replacement (the server would refuse it anyway).
+    expect(t.widget<FilledButton>(find.byKey(const Key('board_submit_rework'))).onPressed, isNull);
+    expect(find.text('• Replace 1 rejected photo(s) in Site Photos'), findsOneWidget);
+    r.api.withDraft = true;
+    await reload(r);
+    await t.pumpAndSettle();
+    expect(find.text('Rework Required — 1 of 1 rejected photo(s) replaced'), findsOneWidget);
     await t.tap(find.byKey(const Key('board_submit_rework')));
     await t.pumpAndSettle();
     expect(r.api.sent, 0);
@@ -217,9 +266,12 @@ void main() {
     _close(r);
   });
 
-  testWidgets('a board without correction (SS-02) shows no bar at all', (t) async {
+  testWidgets('a board without correction (SS-02) shows no bar at all, in either place', (t) async {
     final r = await _rig();
     await pumpBar(t, r, 'b1-u2');
+    expect(find.byKey(const Key('board_submit_rework')), findsNothing);
+    await pumpBar(t, r, 'b1-u2', place: CorrectionPlace.boardDetails);
+    expect(find.byKey(const Key('corr_save_measure')), findsNothing);
     expect(find.byKey(const Key('board_submit_rework')), findsNothing);
     _close(r);
   });
@@ -229,14 +281,21 @@ void main() {
     r.api.measure = true;
     await r.ctrl.load();
     r.bridge.hydrate();
-    await pumpBar(t, r, 'b1-u1');
+    await pumpBar(t, r, 'b1-u1', place: CorrectionPlace.boardDetails);
     await t.pump();
     expect(find.byKey(const Key('corr_width')), findsOneWidget);
-    expect(find.byKey(const Key('corr_height')), findsNothing);
+    expect(find.byKey(const Key('corr_height')), findsNothing); // height is shown read only, never editable
+    expect(find.text('Measurement Fix Only'), findsOneWidget);
+    expect(find.text('GSB 01 · SS-01'), findsOneWidget); // the board's identity
     await t.enterText(find.byKey(const Key('corr_width')), '7.5');
     await t.tap(find.byKey(const Key('corr_save_measure')));
     await t.pumpAndSettle();
     expect(r.api.saved, (w: 7.5, h: null));
+    // Case B (this target also has a rejected photo, not replaced yet): saved, but no Submit Rework; Rework Required stays.
+    expect(find.byKey(const Key('board_submit_rework')), findsNothing);
+    expect(find.byKey(const Key('corr_saved_note')), findsOneWidget);
+    expect(find.text('• Replace 1 rejected photo(s) in Site Photos'), findsOneWidget);
+    expect(r.app.correctionBoardIdsOf('s1'), {'b1'});
     _close(r);
   });
 
@@ -350,5 +409,340 @@ void unitVersionTests() {
     await tester.pumpAndSettle();
     expect(api.calls, 0);
     expect(find.text('Unit versions'), findsNothing);
+  });
+}
+
+void boardReworkUxTests() {
+  testWidgets('Case A measurement only: Save Correction, then Submit Rework for that board only; an edit after saving needs a new save', (t) async {
+    final r = await _rig();
+    r.api
+      ..measure = true
+      ..measureOnly = true;
+    await reload(r);
+    await pumpBar(t, r, 'b1-u1', place: CorrectionPlace.boardDetails);
+    await t.pump();
+    expect(find.byKey(const Key('board_submit_rework')), findsNothing);
+    await t.enterText(find.byKey(const Key('corr_width')), '0');
+    await t.tap(find.byKey(const Key('corr_save_measure')));
+    await t.pumpAndSettle();
+    expect(r.api.saved, isNull); // refused on the phone: never sent
+    await t.enterText(find.byKey(const Key('corr_width')), '20000');
+    await t.tap(find.byKey(const Key('corr_save_measure')));
+    await t.pumpAndSettle();
+    expect(r.api.saved, isNull);
+    await t.enterText(find.byKey(const Key('corr_width')), '7.5');
+    await t.tap(find.byKey(const Key('corr_save_measure')));
+    await t.pumpAndSettle();
+    expect(r.api.saved, (w: 7.5, h: null));
+    expect(r.api.savedUnitKey, 'b1-u1');
+    expect(r.app.correctionTargetsOf('s1'), isNotEmpty); // a saved draft never clears Rework Required
+    expect(find.byKey(const Key('board_submit_rework')), findsOneWidget);
+    expect(find.byKey(const Key('corr_save_measure')), findsNothing); // never two buttons
+    await t.enterText(find.byKey(const Key('corr_width')), '8');
+    await t.pump();
+    expect(find.byKey(const Key('board_submit_rework')), findsNothing);
+    await t.enterText(find.byKey(const Key('corr_width')), '7.5');
+    await t.pump();
+    await t.tap(find.byKey(const Key('board_submit_rework')));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Submit Rework').last);
+    await t.pumpAndSettle();
+    expect(r.api.sent, 1);
+    expect(r.api.lastUnitKey, 'b1-u1');
+    expect(r.app.correctionTargetsOf('s1'), isEmpty); // only the submit returns the board to review
+    _close(r);
+  });
+
+  testWidgets('Case A height only: only height is editable; width is read only', (t) async {
+    final r = await _rig();
+    r.api
+      ..measure = true
+      ..measureOnly = true
+      ..measureField = 'height';
+    await reload(r);
+    await pumpBar(t, r, 'b1-u1', place: CorrectionPlace.boardDetails);
+    await t.pump();
+    expect(find.byKey(const Key('corr_height')), findsOneWidget);
+    expect(find.byKey(const Key('corr_width')), findsNothing);
+    expect(find.text('6 ft'), findsOneWidget); // the saved width, locked
+    _close(r);
+  });
+
+  testWidgets('Case B photo + measurement: Site Photos points to Board Details; Board Details sends once both are done', (t) async {
+    final r = await _rig();
+    r.api.measure = true;
+    await reload(r);
+    await pumpBar(t, r, 'b1-u1');
+    expect(find.byKey(const Key('board_submit_rework')), findsNothing);
+    expect(find.byKey(const Key('corr_submit_in_details')), findsOneWidget);
+    await pumpBar(t, r, 'b1-u1', place: CorrectionPlace.boardDetails);
+    await t.pump();
+    await t.enterText(find.byKey(const Key('corr_width')), '7');
+    await t.tap(find.byKey(const Key('corr_save_measure')));
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('board_submit_rework')), findsNothing); // the photo is still open
+    r.api.withDraft = true;
+    await reload(r);
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('board_submit_rework')), findsOneWidget);
+    _close(r);
+  });
+
+  testWidgets('a marked rejected photo needs a marked replacement before Submit Rework', (t) async {
+    final r = await _rig();
+    r.api
+      ..oldMarked = true
+      ..withDraft = true;
+    await reload(r);
+    expect(r.ctrl.correctionProgress('b1-u1').unmarked, 1);
+    await pumpBar(t, r, 'b1-u1');
+    expect(t.widget<FilledButton>(find.byKey(const Key('board_submit_rework'))).onPressed, isNull);
+    expect(find.text('• Mark the signage again on 1 replacement photo(s)'), findsOneWidget);
+    r.api.draftMarked = true;
+    await reload(r);
+    await t.pumpAndSettle();
+    expect(r.ctrl.correctionProgress('b1-u1').complete, isTrue);
+    expect(t.widget<FilledButton>(find.byKey(const Key('board_submit_rework'))).onPressed, isNotNull);
+    _close(r);
+  });
+
+  test('the uploaded replacement counts for its own board and keeps its marks after a restart; the old photo is not listed twice', () async {
+    final r = await _rig();
+    r.api
+      ..realUnits = true
+      ..withDraft = true
+      ..draftMarked = true;
+    await reload(r);
+    final b = r.app.shop('s1')!.boards.firstWhere((x) => x.id == 'b1');
+    final u1 = b.activeUnits.firstWhere((u) => u.id == 'b1_u1');
+    expect([for (final p in b.photos) p.id], ['p-new', 'p-ss02']); // p-ss01 is replaced in place, not duplicated
+    final rep = b.photos.firstWhere((p) => p.id == 'p-new');
+    expect(rep.unitIds, ['b1_u1']);
+    expect(rep.replacesId, 'p-ss01');
+    expect(rep.annotations, hasLength(1)); // restored from the server (a fresh phone has no local copy)
+    final req = b.photoRequirementOf(u1);
+    expect(req.photoCount, 1);
+    expect(req.markedCount, 1);
+    // The editor may open it although the shop is locked; another photo stays view only.
+    expect(r.app.isCorrectionReplacement('s1', 'p-new'), isTrue);
+    expect(r.app.isCorrectionReplacement('s1', 'p-ss02'), isFalse);
+    expect(r.app.isCorrectionReplacement('s1', 'p-ss01'), isFalse);
+    _close(r);
+  });
+
+  test('multi-board: only the board the reviewer named is flagged, by its unit key', () async {
+    final r = await _rig();
+    r.api.realUnits = true;
+    await reload(r);
+    expect(r.app.correctionUnitIdsOf('s1'), {'b1_u1'});
+    expect(r.app.correctionOf('s1', 'b1_u2'), isEmpty);
+    expect(r.app.correctionProgressOf('s1', 'b1_u2').any, isFalse);
+    expect(r.app.correctionProgressOf('s1', 'b1_u1').photos, 1);
+    _close(r);
+  });
+
+  test('a revoked correction (the server no longer names it) clears every indicator; no id is guessed', () async {
+    final r = await _rig();
+    expect(r.app.correctionTargetsOf('s1'), isNotEmpty);
+    r.api.correction = false;
+    await reload(r);
+    expect(r.app.correctionTargetsOf('s1'), isEmpty);
+    expect(r.app.correctionBoardIdsOf('s1'), isEmpty);
+    expect(r.app.isCorrectionReplacement('s1', 'p-new'), isFalse);
+    _close(r);
+  });
+
+  Future<void> openEditor(WidgetTester t, _Rig r, int step) async {
+    t.view.physicalSize = const Size(1080, 4200);
+    t.view.devicePixelRatio = 3;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(ChangeNotifierProvider<AppController>.value(
+      value: r.app,
+      child: MaterialApp(theme: AppTheme.light(), home: BoardEditorScreen(shopId: 's1', boardId: 'b1', initialStep: step)),
+    ));
+    await t.pumpAndSettle();
+  }
+
+  Finder inStepper(Finder f) => find.descendant(of: find.byType(Stepper), matching: f);
+
+  testWidgets('editor: Measurement Fix Only sits INSIDE Board Details (notice, details, fix), nothing floats above the steps', (t) async {
+    final r = await _rig();
+    r.api
+      ..realUnits = true
+      ..measure = true
+      ..measureOnly = true;
+    await reload(r);
+    await openEditor(t, r, BoardEditorScreen.boardDetailsStep);
+    final notice = inStepper(find.byKey(const Key('rework_notice_measure_b1_u1')));
+    final panel = inStepper(find.byKey(const Key('board_correction_b1_u1')));
+    expect(notice, findsOneWidget);
+    expect(panel, findsOneWidget);
+    expect(t.getTopLeft(notice).dy < t.getTopLeft(panel).dy, isTrue); // Rework Required + feedback first, the fix after the details
+    expect(find.text('Client Servicing: Width wrong'), findsOneWidget); // the reviewer's own words
+    expect(find.text('Measurement Fix Only'), findsOneWidget);
+    expect(find.byKey(const Key('corr_save_measure')), findsOneWidget);
+    expect(find.byKey(const Key('board_submit_rework')), findsNothing); // one action at a time
+    expect(find.text('Measurement fix only'), findsOneWidget); // header chip
+    expect(find.byKey(const Key('details_rework_subtitle')), findsOneWidget);
+    // The other physical board of the group carries no flag; the media tab says Rework Required.
+    expect(find.byKey(const Key('unit_bar_rework_b1_u1')), findsOneWidget);
+    expect(find.byKey(const Key('unit_bar_rework_b1_u2')), findsNothing);
+    expect(find.byKey(const Key('media_tab_rework_label_b1')), findsOneWidget);
+    _close(r);
+  });
+
+  testWidgets('editor: photo-only rework puts Submit Rework in Site Photos; the uploaded replacement offers Edit Marking', (t) async {
+    final r = await _rig();
+    r.api
+      ..realUnits = true
+      ..withDraft = true;
+    await reload(r);
+    await openEditor(t, r, BoardEditorScreen.photosStep);
+    expect(inStepper(find.byKey(const Key('board_correction_photos_b1_u1'))), findsOneWidget);
+    expect(find.byKey(const Key('board_correction_b1_u1')), findsNothing);
+    expect(find.text('Photo fix only'), findsOneWidget);
+    expect(find.byKey(const Key('board_submit_rework')), findsOneWidget);
+    expect(find.byKey(const Key('photo_edit_marking_p-new')), findsOneWidget);
+    expect(find.byKey(const Key('photo_edit_marking_p-ss02')), findsNothing);
+    expect(find.byKey(const Key('capture_gallery')), findsNothing);
+    expect(t.takeException(), isNull);
+    _close(r);
+  });
+
+  testWidgets('shop card: an open correction reads "Rework required" (server status unchanged), others keep theirs', (t) async {
+    await t.pumpWidget(MaterialApp(
+      theme: AppTheme.light(),
+      home: Scaffold(body: ListView(children: [ShopCard(shop: _shop('a', 'UNDER_REVIEW', boards: 1, items: 2), onTap: () {}), ShopCard(shop: _shop('b', 'UNDER_REVIEW'), onTap: () {})])),
+    ));
+    await t.pumpAndSettle();
+    expect(find.text('Rework required'), findsOneWidget);
+    expect(find.text('Rework Required — 2 item(s)'), findsOneWidget); // pill and line now agree
+    expect(find.text(statusLabel('UNDER_REVIEW')), findsOneWidget);
+    expect(_shop('a', 'UNDER_REVIEW', boards: 1, items: 2).status, 'UNDER_REVIEW');
+  });
+
+  testWidgets('media catalog: double side offers only the approved families; read only shows just the saved media, as stored', (t) async {
+    Future<void> grid(String? selected, {bool doubleSided = false, bool enabled = true}) async {
+      await t.pumpWidget(MaterialApp(theme: AppTheme.light(), home: Scaffold(body: SingleChildScrollView(child: BoardMediaGrid(selected: selected, doubleSided: doubleSided, enabled: enabled, onSelect: (_) {})))));
+      await t.pumpAndSettle();
+    }
+
+    await grid(null, doubleSided: true);
+    for (final gone in ['ACP2D', 'ACP2D_DS', 'ACP3D_DS', 'MDF_GSB', 'MDF_GSB_DS', 'SANDWICH', 'ACP']) {
+      expect(find.byKey(Key('media_$gone')), findsNothing, reason: gone);
+    }
+    for (final ok in ['GSB', 'NLB', 'FOAM_VINYL', 'ACRYLIC', 'OWV', 'PLAIN_VINYL', 'MDF', 'OTHER']) {
+      expect(find.byKey(Key('media_$ok')), findsOneWidget, reason: ok);
+    }
+    await grid('GSB', enabled: false);
+    expect(find.byKey(const Key('media_GSB')), findsOneWidget);
+    expect(find.byKey(const Key('media_NLB')), findsNothing);
+    expect(find.byKey(const Key('media_OTHER')), findsNothing);
+    await grid('ACP2D_DS', doubleSided: true, enabled: false); // a retired value already saved: shown as stored, never replaced
+    expect(find.byKey(const Key('media_ACP2D_DS')), findsOneWidget);
+    expect(find.byKey(const Key('media_GSB')), findsNothing);
+    expect(SignageCatalog.selectableMediaFor(doubleSided: true).map((m) => m.code), SignageCatalog.selectableCodes);
+    expect(CatalogMedia.fromJson({'code': 'ACP2D_DS', 'active': true, 'legacy': false}).offered, isFalse);
+    expect(CatalogMedia.fromJson({'code': 'FOAM_VINYL', 'active': true, 'legacy': false}).offered, isTrue);
+  });
+
+  test('Tamil wording exists for every new rework / catalog string', () {
+    for (final k in ['Edit Marking', 'Rework Required', 'Rework Required — measurement', 'Reviewer feedback', 'Measurement Fix Only', 'Save Correction', 'Submit Rework',
+        'Corrected width', 'Corrected height', 'Replace {0} rejected photo(s) in Site Photos', 'Mark the signage again on {0} replacement photo(s)',
+        'Save the corrected measurement', 'Rework Required — {0} of {1} rejected photo(s) replaced', 'Submit Rework from Board Details when every item of this board is done.',
+        'Correction saved on the server. Rework is still required until you submit.', 'Enter a valid measurement (more than 0, up to 10000)',
+        'Rework required — photo and measurement', 'Rework required — correct the measurement', 'Photo & measurement fix', 'Measurement fix only', 'No media type selected']) {
+      expect(TaUi.tr(k), isNotNull, reason: k);
+    }
+  });
+
+  testWidgets('Tamil, 320 dp, text scale 1.3: the measurement fix panel renders without overflow', (t) async {
+    t.view.physicalSize = const Size(320 * 3, 1800 * 3);
+    t.view.devicePixelRatio = 3;
+    addTearDown(t.view.reset);
+    final r = await _rig();
+    r.api
+      ..measure = true
+      ..measureField = 'both';
+    await reload(r);
+    await t.pumpWidget(ChangeNotifierProvider<AppController>.value(
+      value: r.app,
+      child: MaterialApp(
+        theme: AppTheme.light(),
+        locale: const Locale('ta'),
+        supportedLocales: const [Locale('en'), Locale('ta')],
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        builder: (ctx, child) => MediaQuery(data: MediaQuery.of(ctx).copyWith(textScaler: const TextScaler.linear(1.3)), child: child!),
+        home: Scaffold(body: SingleChildScrollView(child: Column(children: [
+          BoardReworkNotice(shopId: 's1', unitKey: 'b1-u1', measurement: true),
+          BoardCorrectionBar(shopId: 's1', unitKey: 'b1-u1', place: CorrectionPlace.boardDetails, boardTitle: 'GSB ஒற்றைப் பக்கம் 01'),
+          BoardCorrectionBar(shopId: 's1', unitKey: 'b1-u1', place: CorrectionPlace.sitePhotos, boardTitle: 'GSB ஒற்றைப் பக்கம் 01'),
+        ]))),
+      ),
+    ));
+    await t.pumpAndSettle();
+    expect(find.text(TaUi.tr('Measurement Fix Only')!), findsOneWidget);
+    expect(find.byKey(const Key('corr_width')), findsOneWidget);
+    expect(find.byKey(const Key('corr_height')), findsOneWidget); // 'both' opens both fields
+    expect(t.takeException(), isNull);
+    _close(r);
+  });
+
+  testWidgets('a failed save keeps the typed value and Rework Required; Retry (save again) stores it', (t) async {
+    final r = await _rig();
+    r.api
+      ..measure = true
+      ..measureOnly = true
+      ..failSave = true;
+    await reload(r);
+    await pumpBar(t, r, 'b1-u1', place: CorrectionPlace.boardDetails);
+    await t.pump();
+    await t.enterText(find.byKey(const Key('corr_width')), '7.5');
+    await t.tap(find.byKey(const Key('corr_save_measure')));
+    await t.pumpAndSettle();
+    expect(r.api.saved, isNull);
+    expect(t.widget<TextField>(find.byKey(const Key('corr_width'))).controller!.text, '7.5');
+    expect(find.byKey(const Key('corr_save_measure')), findsOneWidget);
+    expect(r.app.correctionTargetsOf('s1'), isNotEmpty);
+    r.api.failSave = false;
+    await t.tap(find.byKey(const Key('corr_save_measure')));
+    await t.pumpAndSettle();
+    expect(r.api.saved, (w: 7.5, h: null));
+    _close(r);
+  });
+
+  test('a failed submit keeps Rework Required; a later rejection of the resubmitted board brings it back', () async {
+    final r = await _rig();
+    r.api
+      ..withDraft = true
+      ..failSubmit = true;
+    await reload(r);
+    final out = await r.app.submitCorrection('s1', unitKey: 'b1-u1');
+    expect(out!.problems, isNotEmpty);
+    expect(r.app.correctionTargetsOf('s1'), isNotEmpty);
+    expect(r.api.sent, 0);
+    r.api.failSubmit = false;
+    expect((await r.app.submitCorrection('s1', unitKey: 'b1-u1'))!.problems, isEmpty);
+    expect(r.app.correctionTargetsOf('s1'), isEmpty);
+    r.api.correction = true; // the reviewer rejects the board again
+    await reload(r);
+    expect(r.app.correctionBoardIdsOf('s1'), {'b1'});
+    _close(r);
+  });
+
+  test('deleting the last marking of the replacement recalculates readiness', () async {
+    final r = await _rig();
+    r.api
+      ..realUnits = true
+      ..withDraft = true
+      ..draftMarked = true;
+    await reload(r);
+    final b = r.app.shop('s1')!.boards.firstWhere((x) => x.id == 'b1');
+    final u1 = b.activeUnits.firstWhere((u) => u.id == 'b1_u1');
+    expect(b.photoRequirementOf(u1).markedCount, 1);
+    b.photos.firstWhere((p) => p.id == 'p-new').annotations.clear();
+    expect(b.photoRequirementOf(u1).markedCount, 0);
+    expect(b.photoRequirementOf(u1).photoCount, 1); // still that board's photo
+    _close(r);
   });
 }

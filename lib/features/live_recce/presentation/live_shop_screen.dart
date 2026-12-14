@@ -534,7 +534,7 @@ class _Header extends StatelessWidget {
               Row(children: [
                 Expanded(child: Text(d.project.code, style: const TextStyle(fontWeight: FontWeight.w800, color: AdinnColors.red))),
                 if (d.version > 0) Padding(padding: const EdgeInsets.only(right: 8), child: TagChip('Version ${d.version}', icon: Icons.history)),
-                StatusPill(d.status),
+                StatusPill(d.inCorrection ? 'REWORK_REQUIRED' : d.status),
               ]),
               if ((d.project.client ?? '').isNotEmpty) Text(d.project.client!, style: const TextStyle(color: AdinnColors.muted)),
               const SizedBox(height: 6),
@@ -568,7 +568,7 @@ class _ChatStrip extends StatelessWidget {
       child: Row(children: [
         Expanded(child: Text('${d.title}  |  ${d.project.code}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700))),
         const SizedBox(width: 8),
-        StatusPill(d.status),
+        StatusPill(d.inCorrection ? 'REWORK_REQUIRED' : d.status),
       ]),
     );
   }

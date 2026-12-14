@@ -211,7 +211,9 @@ void main() {
       expect(find.byKey(const Key('add_sample_photo')), findsNothing);
       expect(find.text('Add sample photo (demo / no camera)'), findsNothing);
       expect(find.byKey(const Key('capture_camera')), findsOneWidget);
-      expect(find.text(tamil ? 'கேலரி' : 'Gallery'), findsOneWidget);
+      // Camera only (2026-12-08): no Gallery button in Site Photos.
+      expect(find.text(tamil ? 'கேலரி' : 'Gallery'), findsNothing);
+      expect(find.byKey(const Key('capture_gallery')), findsNothing);
       expect(b.photos, isEmpty);
       expect(tester.takeException(), isNull, reason: 'tamil=$tamil');
     }

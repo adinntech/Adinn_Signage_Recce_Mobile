@@ -16,9 +16,12 @@ import 'features/live_recce/data/chat_controller.dart';
 import 'features/live_recce/data/dashboard_controller.dart';
 import 'features/live_recce/data/live_services.dart';
 import 'features/live_recce/data/notifications_controller.dart';
+import 'features/live_recce/data/project_lifecycle_controller.dart';
+import 'features/live_recce/data/tracking_controller.dart';
 import 'features/live_recce/data/recce_controllers.dart';
 import 'features/live_recce/data/upload_queue.dart';
 import 'features/live_recce/presentation/live_home_shell.dart';
+import 'features/live_recce/presentation/tracking_status_screen.dart';
 import 'state/app_controller.dart';
 
 class AdinnRecceApp extends StatefulWidget {
@@ -45,6 +48,41 @@ class _AdinnRecceAppState extends State<AdinnRecceApp> {
     super.initState();
     if (!widget.controller.isReady) widget.controller.init();
     widget.live?.init();
+    _listenForTrackingRoute();
+  }
+
+  final _navKey = GlobalKey<NavigatorState>();
+
+  /// A tap on the native "Location Not Updated" notification opens the tracking status screen (never a new session). Only for a
+  /// signed-in field person; before sign in the route is dropped, so nothing is shown to the wrong person.
+  void _listenForTrackingRoute() {
+    final live = widget.live;
+    final tracking = live?.tracking;
+    if (live == null || tracking == null) return;
+    void open(String route) {
+      if (route != 'tracking_status') return;
+      void go() {
+        final user = live.auth.user;
+        final nav = _navKey.currentState;
+        if (user == null || user.isAdmin || nav == null) return;
+        nav.push(MaterialPageRoute<void>(builder: (_) => const TrackingStatusScreen()));
+      }
+      if (live.auth.ready) {
+        go();
+      } else {
+        void once() {
+          if (!live.auth.ready) return;
+          live.auth.removeListener(once);
+          go();
+        }
+        live.auth.addListener(once);
+      }
+    }
+    tracking.onNotificationRoute(open);
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final r = await tracking.takeLaunchRoute();
+      if (r != null) open(r);
+    });
   }
 
   @override
@@ -58,6 +96,8 @@ class _AdinnRecceAppState extends State<AdinnRecceApp> {
           ChangeNotifierProvider<LiveAuthController>.value(value: widget.live!.auth),
           ChangeNotifierProvider<UploadQueue>.value(value: widget.live!.queue),
           ChangeNotifierProvider<ShopListController>.value(value: widget.live!.shops),
+          ChangeNotifierProvider<ProjectLifecycleController>.value(value: widget.live!.lifecycle),
+          if (widget.live!.tracking != null) ChangeNotifierProvider<TrackingController>.value(value: widget.live!.tracking!),
           ChangeNotifierProvider<ChatHub>.value(value: widget.live!.chat),
           ChangeNotifierProvider<FieldDashboardController>.value(value: widget.live!.dashboard),
           ChangeNotifierProvider<NotificationsController>.value(value: widget.live!.notifications),
@@ -69,6 +109,7 @@ class _AdinnRecceAppState extends State<AdinnRecceApp> {
       child: Selector<AppController, String>(
         selector: (_, c) => c.locale.languageCode,
         builder: (context, lang, _) => MaterialApp(
+          navigatorKey: _navKey,
           title: 'Adinn Recce',
           debugShowCheckedModeBanner: false,
           theme: AppTheme.light(),

@@ -1,5 +1,5 @@
 import '../features/live_recce/data/recce_controllers.dart' show ShopDetailController;
-import '../features/live_recce/data/recce_models.dart' show CorrectionTarget, ShopPhoto;
+import '../features/live_recce/data/recce_models.dart' show CorrectionProgress, CorrectionTarget, ShopPhoto;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
@@ -357,6 +357,28 @@ class AppController extends ChangeNotifier {
   List<CorrectionTarget> correctionOf(String shopId, String unitKey) {
     final link = _links[shopId];
     return link is LiveLinkCorrection ? (link as LiveLinkCorrection).correctionOf(unitKey) : const [];
+  }
+
+  /// Every open correction target of [shopId] (photo and measurement), empty when none / offline. The "Rework Required" status of the
+  /// shop, its media groups, boards and steps is derived from this server scope (not from the shop status, which stays Under review).
+  List<CorrectionTarget> correctionTargetsOf(String shopId) {
+    final link = _links[shopId];
+    return link is LiveLinkCorrection ? (link as LiveLinkCorrection).correctionTargets : const [];
+  }
+
+  /// Media groups (board ids = server media keys) and boards (unit keys) of [shopId] with an open correction.
+  Set<String> correctionBoardIdsOf(String shopId) => {for (final t in correctionTargetsOf(shopId)) t.mediaKey};
+  Set<String> correctionUnitIdsOf(String shopId) => {for (final t in correctionTargetsOf(shopId)) t.unitKey};
+
+  CorrectionProgress correctionProgressOf(String shopId, String unitKey) {
+    final link = _links[shopId];
+    return link is LiveLinkCorrection ? (link as LiveLinkCorrection).correctionProgress(unitKey) : CorrectionProgress.none;
+  }
+
+  /// See [LiveLinkCorrection.isCorrectionReplacement].
+  bool isCorrectionReplacement(String shopId, String photoId) {
+    final link = _links[shopId];
+    return link is LiveLinkCorrection && (link as LiveLinkCorrection).isCorrectionReplacement(photoId);
   }
 
   Future<String?> saveCorrectionMeasurement(String shopId, String unitKey, {double? width, double? height, String? unit}) async {

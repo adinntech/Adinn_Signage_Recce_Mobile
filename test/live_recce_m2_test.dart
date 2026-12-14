@@ -760,6 +760,24 @@ void main() {
       expect(find.text('Version 1'), findsOneWidget);
     });
 
+    testWidgets('waiting label: only after a rework went back to review, never while rework is active', (tester) async {
+      final j = _detailJson();
+      // Active rework: no waiting label.
+      await tester.pumpWidget(host(ReviewStatusHeader(detail: ShopDetail.fromJson(j))));
+      expect(find.byKey(const Key('waiting_business_review')), findsNothing);
+      // Resubmitted (V2, in review, nothing open): label shown.
+      final back = Map<String, dynamic>.from(j)..['status'] = 'UNDER_REVIEW'..['version'] = 2..['reworks'] = [];
+      final d = ShopDetail.fromJson(back);
+      await tester.pumpWidget(host(ReviewStatusHeader(detail: d)));
+      expect(find.byKey(const Key('waiting_business_review')), findsOneWidget);
+      // First submission (V1, no rework history): unchanged wording.
+      final first = Map<String, dynamic>.from(back)..['version'] = 1;
+      await tester.pumpWidget(host(ReviewStatusHeader(detail: ShopDetail.fromJson(first))));
+      expect(find.byKey(const Key('waiting_business_review')), findsNothing);
+      await tester.pumpWidget(host(ReviewStatusHeader(detail: ShopDetail.fromJson(first), unitResubmitted: true)));
+      expect(find.byKey(const Key('waiting_business_review')), findsOneWidget);
+    });
+
     testWidgets('rework box shows the note, instructions, reviewer, stage and time', (tester) async {
       final d = ShopDetail.fromJson(_detailJson());
       await tester.pumpWidget(host(ReworkBox(note: d.reworkNoteFor(d.photos.first))));

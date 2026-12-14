@@ -210,7 +210,7 @@ class ResumeRow extends StatelessWidget {
               ]),
             ),
             const SizedBox(width: 8),
-            StatusPill(shop.status),
+            StatusPill(shop.correctionOpen ? 'REWORK_REQUIRED' : shop.status),
             const Icon(Icons.chevron_right, color: AdinnColors.muted),
           ]),
         ),

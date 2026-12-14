@@ -77,9 +77,15 @@ String _unitNameL(BuildContext context, Board b, SignageUnit u) {
 }
 
 class ShopDetailScreen extends StatelessWidget {
-  const ShopDetailScreen({super.key, required this.shopId});
+  const ShopDetailScreen({super.key, required this.shopId, this.afterDetails = const [], this.bottomExtra});
 
   final String shopId;
+
+  /// Extra cards shown right below the shop details (live shops: the contact history). Empty for the offline demo.
+  final List<Widget> afterDetails;
+
+  /// An extra action in the bottom bar next to Review & Submit (live shops: "Shop Refused" when the server allows it). Null = none.
+  final Widget? bottomExtra;
 
   void _openBoard(BuildContext context, String boardId, {BoardIssue? issue}) {
     Navigator.of(context).push(
@@ -199,7 +205,7 @@ class ShopDetailScreen extends StatelessWidget {
           ),
         ],
       ),
-      bottomNavigationBar: _BottomAction(shop: shop),
+      bottomNavigationBar: _BottomAction(shop: shop, extra: bottomExtra),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
         children: [
@@ -256,6 +262,7 @@ class ShopDetailScreen extends StatelessWidget {
               ],
             ),
           ),
+          for (final w in afterDetails) ...[const SizedBox(height: 12), w],
           const SizedBox(height: 12),
           ShopLocationCard(shop: shop, editable: editable),
           if (shop.boards.isNotEmpty) ...[
@@ -267,7 +274,8 @@ class ShopDetailScreen extends StatelessWidget {
                   _openBoard(context, boardId, issue: issue),
             ),
           ],
-          if (c.inCorrection(shopId)) ...[
+          // Any open server correction (photo and / or measurement), not only rejected photos.
+          if (c.correctionTargetsOf(shopId).isNotEmpty) ...[
             const SizedBox(height: 12),
             CorrectionCard(shopId: shopId),
           ],
@@ -370,7 +378,11 @@ class StatusBanner extends StatelessWidget {
     // A reviewer already sent something back while other boards are still being reviewed: the shop round is still open (locked), but
     // "waiting for approval" alone would hide the rework the reviewer asked for.
     final open = context.watch<AppController>().reworkFlagsOf(shop.id).openCount;
-    final partial = open > 0 && (status == RecceStatus.pendingBusiness || status == RecceStatus.pendingOps);
+    // The server's open correction scope (photo and / or measurement) keeps "Rework Required" until the board is sent: an uploaded
+    // replacement or a saved measurement never turns it back into "waiting for approval" (2026-12-08).
+    final fixTargets = context.watch<AppController>().correctionTargetsOf(shop.id);
+    final fixItems = fixTargets.fold<int>(0, (n, t) => n + t.photos.length + (t.isMeasurement ? 1 : 0));
+    final partial = (open > 0 || fixItems > 0) && (status == RecceStatus.pendingBusiness || status == RecceStatus.pendingOps);
     switch (status) {
       case RecceStatus.notStarted:
         title = context.ui('Recce not started');
@@ -386,9 +398,11 @@ class StatusBanner extends StatelessWidget {
         );
       case RecceStatus.pendingBusiness when partial:
       case RecceStatus.pendingOps when partial:
-        title = context.uf('v{0} rework requested on {1} item(s)', [sub?.version ?? 1, open]);
-        body = context.ui(context.read<AppController>().inCorrection(shop.id)
-            ? 'Replace the rejected photo now. Other boards stay under review and locked.'
+        title = fixItems > 0
+            ? context.uf('Rework Required — {0} item(s)', [fixItems])
+            : context.uf('v{0} rework requested on {1} item(s)', [sub?.version ?? 1, open]);
+        body = context.ui(fixItems > 0
+            ? 'Correct the flagged items now and submit each board. Other boards stay under review and locked.'
             : 'Other boards are still being reviewed. You can correct once the review round ends.');
       case RecceStatus.pendingBusiness:
         title = context.uf('v{0} waiting for Business Team approval', [
@@ -420,7 +434,7 @@ class StatusBanner extends StatelessWidget {
           (sub?.version ?? 1) + 1,
         ]);
     }
-    final color = status.color;
+    final color = partial && fixItems > 0 ? AdinnColors.red : status.color;
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
@@ -824,9 +838,10 @@ class _BoardCard extends StatelessWidget {
 }
 
 class _BottomAction extends StatelessWidget {
-  const _BottomAction({required this.shop});
+  const _BottomAction({required this.shop, this.extra});
 
   final Shop shop;
+  final Widget? extra;
 
   /// Review & Submit needs a captured shop GPS. Without one the vendor is asked to capture it first; the submission
   /// screen is NOT opened automatically after the capture.
@@ -883,12 +898,15 @@ class _BottomAction extends StatelessWidget {
     Widget? button;
     if (c.canEdit(shop)) {
       final next = shop.submissions.length + 1;
+      // Enabled only when EVERY board passes the existing board validation (the same rule the Submit screen and the server use);
+      // answering the call questions alone never enables it. Shop-level items (GPS, GST) are still checked on the Submit screen.
+      final boardsReady = shop.boards.isNotEmpty && shop.boards.every((b) => c.boardIssues(b).isEmpty);
       button = ElevatedButton.icon(
         key: const Key('open_submit'),
         style: ElevatedButton.styleFrom(
           padding: const EdgeInsets.symmetric(horizontal: 8),
         ),
-        onPressed: () => _openSubmit(context),
+        onPressed: boardsReady ? () => _openSubmit(context) : null,
         icon: const Icon(Icons.send_outlined),
         label: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 170),
@@ -925,7 +943,8 @@ class _BottomAction extends StatelessWidget {
         ),
       );
     }
-    if (button == null) return const SizedBox.shrink();
+    final extra = this.extra;
+    if (button == null && extra == null) return const SizedBox.shrink();
     return SafeArea(
       child: Container(
         padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
@@ -933,7 +952,11 @@ class _BottomAction extends StatelessWidget {
           color: Colors.white,
           border: Border(top: BorderSide(color: AdinnColors.line)),
         ),
-        child: button,
+        child: extra == null
+            ? button
+            : button == null
+                ? extra
+                : Row(children: [Expanded(child: extra), const SizedBox(width: 10), Expanded(child: button)]),
       ),
     );
   }

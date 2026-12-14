@@ -84,7 +84,8 @@ class ShopCard extends StatelessWidget {
                     child: Text(shop.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
                   ),
                   const SizedBox(width: 8),
-                  StatusPill(shop.status),
+                  // Display only: an open correction reads "Rework required" (the server status stays Under review).
+                  StatusPill(shop.correctionOpen ? 'REWORK_REQUIRED' : shop.status),
                 ],
               ),
               const SizedBox(height: 4),
@@ -108,6 +109,44 @@ class ShopCard extends StatelessWidget {
                 ],
               ),
               if (shop.expectedBy != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text('Expected by ${fmtDate(shop.expectedBy!)}', style: const TextStyle(color: AdinnColors.muted, fontSize: 12))),
+              // Shop contact verification (server): On Hold with its latest reason, or still to be called. A started shop shows nothing.
+              if (shop.contact?.required == true && shop.contact?.confirmed != true)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Row(key: ValueKey('shop-contact-${shop.siteId}'), children: [
+                    Icon(shop.onHold ? Icons.pause_circle_outline : Icons.phone_in_talk_outlined, size: 16, color: shop.onHold ? AdinnColors.warning : AdinnColors.info),
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Text(
+                        shop.onHold
+                            ? [context.ui('On Hold'), if (shop.contact?.holdReasonLabel != null) context.ui(shop.contact!.holdReasonLabel!)].join(' — ')
+                            : shop.contact?.reopened == true
+                                ? context.ui('Reopened — Contact Verification Required')
+                                : context.ui('Call the owner to start'),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: shop.onHold ? AdinnColors.warning : AdinnColors.info, fontWeight: FontWeight.w700, fontSize: 13),
+                      ),
+                    ),
+                  ]),
+                ),
+              // Shop refusal (server): pending review / approved / not accepted. A reverted refusal shows the reopened contact line above.
+              if (shop.refusal != null && shop.refusal!.status != RefusalStatus.reverted)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Row(key: ValueKey('shop-refusal-${shop.siteId}'), children: [
+                    Icon(Icons.block, size: 16, color: shop.refusal!.active ? AdinnColors.redDark : AdinnColors.muted),
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Text(
+                        context.ui(shop.refusal!.label),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: shop.refusal!.active ? AdinnColors.redDark : AdinnColors.muted, fontWeight: FontWeight.w700, fontSize: 13),
+                      ),
+                    ),
+                  ]),
+                ),
               if (shop.reworkOpen)
                 Padding(
                   padding: const EdgeInsets.only(top: 6),
@@ -225,9 +264,10 @@ class StageDecisionTile extends StatelessWidget {
 /// Status header of the Review tab: the shop's status exactly as the server sent it (UNDER_REVIEW / REWORK_REQUIRED /
 /// APPROVED ...) and the decision of every review stage on the CURRENT version. Nothing is worked out on the phone.
 class ReviewStatusHeader extends StatelessWidget {
-  const ReviewStatusHeader({super.key, required this.detail});
+  const ReviewStatusHeader({super.key, required this.detail, this.unitResubmitted = false});
 
   final ShopDetail detail;
+  final bool unitResubmitted;
 
   @override
   Widget build(BuildContext context) {
@@ -247,10 +287,19 @@ class ReviewStatusHeader extends StatelessWidget {
                 child: Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
                   const Text('Review status', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
                   if (d.version > 0) TagChip('Version ${d.version}', icon: Icons.history),
-                  StatusPill(d.status),
+                  StatusPill(d.inCorrection ? 'REWORK_REQUIRED' : d.status),
                 ]),
               ),
             ]),
+            if (d.awaitingBusinessReview(unitResubmitted: unitResubmitted))
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Row(children: [
+                  const Icon(Icons.hourglass_top_outlined, size: 18, color: Color(0xFF1A73E8)),
+                  const SizedBox(width: 6),
+                  Expanded(child: Text(context.ui('Waiting for Business Team Review'), key: const Key('waiting_business_review'), style: const TextStyle(fontWeight: FontWeight.w700, color: Color(0xFF1A73E8)))),
+                ]),
+              ),
             if (d.version == 0)
               const Padding(padding: EdgeInsets.only(top: 8), child: Text('Not submitted yet. Reviewers see this shop after you submit.', style: TextStyle(color: AdinnColors.muted)))
             else if (stages.isEmpty)

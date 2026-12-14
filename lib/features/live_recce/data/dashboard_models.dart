@@ -83,6 +83,7 @@ class FieldDashboard {
     this.reworkCount = 0,
     this.reworkPercent = 0,
     this.projects = const [],
+    this.suspense,
   });
 
   final int assignedProjects;
@@ -103,6 +104,26 @@ class FieldDashboard {
   final double reworkPercent;
   final List<ProjectProgress> projects;
 
+  /// `data.suspense`: sent only to in-house logins (null for vendors and older servers). [pending] above is a SHOP count.
+  final SuspenseSummary? suspense;
+
+  /// The same numbers without the suspense (used to drop money the signed-in role must not see).
+  FieldDashboard withoutSuspense() => FieldDashboard(
+        assignedProjects: assignedProjects,
+        assignedShops: assignedShops,
+        started: started,
+        submitted: submitted,
+        underReview: underReview,
+        approved: approved,
+        rework: rework,
+        completed: completed,
+        pending: pending,
+        avgCompletionHours: avgCompletionHours,
+        reworkCount: reworkCount,
+        reworkPercent: reworkPercent,
+        projects: projects,
+      );
+
   factory FieldDashboard.fromJson(Json j) => FieldDashboard(
         assignedProjects: _i(j['assignedProjects']),
         assignedShops: _i(j['assignedShops']),
@@ -117,5 +138,6 @@ class FieldDashboard {
         reworkCount: _i(j['reworkCount']),
         reworkPercent: _d(j['reworkPercent']) ?? 0,
         projects: [for (final p in _ml(j['projects'])) ProjectProgress.fromJson(p)],
+        suspense: SuspenseSummary.fromJson(j['suspense']),
       );
 }

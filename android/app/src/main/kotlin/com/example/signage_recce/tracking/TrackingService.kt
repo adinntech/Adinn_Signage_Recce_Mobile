@@ -1,0 +1,495 @@
+package com.example.signage_recce.tracking
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.AlarmManager
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
+import android.provider.Settings
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import com.example.signage_recce.MainActivity
+import com.example.signage_recce.R
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+
+/**
+ * ONE foreground location service per device. It serves every active project session of the signed-in person at once, shows one
+ * persistent notification, and keeps running when the app is minimised, the screen locks or the app is swiped from recents (Android
+ * and phone makers may still stop it: Force Stop, battery savers). It only runs while at least one session is active: Flutter starts
+ * it with the session ids and stops it when none is left. It never asks for "Allow all the time" and never starts a session.
+ *
+ * Capture: every [intervalMs] (10 min) ONE acquisition window (max [ACQ_MS]) asks GPS + network for fresh readings and keeps the most
+ * accurate one; it ends early at [GOOD_M] metres. Readings older than [MAX_AGE_MS] (cached) are refused. The ticks come from a Handler
+ * with an inexact AlarmManager backstop (no exact-alarm permission), so Doze cannot hold the schedule for long.
+ *
+ * Every point is stamped with the session ids active WHEN it was taken and persisted in [TrackingInbox] before any upload. With a
+ * tracking permission ("grant") from the app, [TrackingUploader] sends the queue from here, so the web sees new points without the
+ * app screen. Without one, Flutter takes the queue over when the app opens (hand-over drain), never both.
+ */
+class TrackingService : Service(), TrackingUploader.Listener {
+    private lateinit var lm: LocationManager
+    private lateinit var uploader: TrackingUploader
+    private val handler = Handler(Looper.getMainLooper())
+    private var user = ""
+    private var deviceId = ""
+    private var baseUrl = ""
+    private var grant = ""
+    private var intervalMs = 10 * 60_000L
+    private var sessions = JSONArray()
+    private var lastAcqAt = 0L
+    private var lastFixAt = 0L
+    private var startedAt = 0L
+    private var captureAlerted = false
+    private var syncAlerted = false
+    private var faultReason: String? = null
+    private var acquiring = false
+    private var best: Location? = null
+    private var wake: PowerManager.WakeLock? = null
+    private var failures = 0
+    private var netCb: ConnectivityManager.NetworkCallback? = null
+
+    private val acqListener = object : LocationListener {
+        override fun onLocationChanged(l: Location) = consider(l)
+        override fun onProviderEnabled(provider: String) {}
+        override fun onProviderDisabled(provider: String) {}
+        @Deprecated("Deprecated in Java") override fun onStatusChanged(p: String?, s: Int, e: android.os.Bundle?) {}
+    }
+
+    private val tick = object : Runnable {
+        override fun run() {
+            acquire()
+            handler.postDelayed(this, intervalMs)
+        }
+    }
+
+    private val finishAcq = Runnable { finishAcquisition() }
+
+    private val watchdog = object : Runnable {
+        override fun run() {
+            check()
+            handler.postDelayed(this, 60_000L)
+        }
+    }
+
+    private val retry = Runnable { upload() }
+
+    override fun onCreate() {
+        super.onCreate()
+        lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        uploader = TrackingUploader(applicationContext, this)
+        channels()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        when (intent?.action) {
+            ACTION_STOP -> { stopTracking(); return START_NOT_STICKY }
+            ACTION_TICK -> if (user.isNotEmpty()) {
+                // Alarm backstop: only acts when the Handler tick was held back (Doze). After a process restart (user empty) it
+                // falls through and the saved configuration starts the service again.
+                if (SystemClock.elapsedRealtime() - lastAcqAt > intervalMs * 8 / 10) acquire()
+                scheduleAlarm()
+                return START_STICKY
+            }
+            ACTION_START -> {
+                // Config is persisted so a system restart (intent == null) continues with the same sessions. The grant is a scoped,
+                // revocable upload permission (not a login token), kept in this app's private preferences only while tracking runs.
+                prefs.edit()
+                    .putBoolean("active", true)
+                    .putString("user", intent.getStringExtra("user") ?: "")
+                    .putString("deviceId", intent.getStringExtra("deviceId") ?: "")
+                    .putString("baseUrl", intent.getStringExtra("baseUrl") ?: "")
+                    .putString("grant", intent.getStringExtra("grant") ?: "")
+                    .putBoolean("needsGrant", false)
+                    .putLong("intervalMs", intent.getLongExtra("intervalMs", intervalMs))
+                    .putString("sessions", intent.getStringExtra("sessions") ?: "[]")
+                    .apply()
+            }
+        }
+        if (!prefs.getBoolean("active", false)) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        val firstRun = user.isEmpty()
+        user = prefs.getString("user", "") ?: ""
+        deviceId = prefs.getString("deviceId", "") ?: ""
+        baseUrl = prefs.getString("baseUrl", "") ?: ""
+        grant = prefs.getString("grant", "") ?: ""
+        intervalMs = prefs.getLong("intervalMs", intervalMs).coerceAtLeast(60_000L)
+        sessions = try { JSONArray(prefs.getString("sessions", "[]")) } catch (_: Exception) { JSONArray() }
+        if (sessions.length() == 0 || user.isEmpty()) {
+            stopTracking()
+            return START_NOT_STICKY
+        }
+        startForegroundNow()
+        if (startedAt == 0L) { startedAt = System.currentTimeMillis(); lastFixAt = prefs.getLong("lastFixAt", 0L) }
+        if (firstRun) {
+            handler.removeCallbacks(tick)
+            handler.post(tick) // first reading at once, then every interval
+            handler.removeCallbacks(watchdog)
+            handler.postDelayed(watchdog, 60_000L)
+            scheduleAlarm()
+            listenNetwork()
+        }
+        upload()
+        return START_STICKY
+    }
+
+    /* ------------------------------------------------ capture ------------------------------------------------ */
+
+    private fun gpsOn() = try { lm.isProviderEnabled(LocationManager.GPS_PROVIDER) } catch (_: Exception) { false }
+    private fun netOn() = try { lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) } catch (_: Exception) { false }
+
+    private fun hasPermission() =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    private fun ageMs(l: Location) = (SystemClock.elapsedRealtimeNanos() - l.elapsedRealtimeNanos) / 1_000_000L
+
+    @SuppressLint("MissingPermission", "WakelockTimeout")
+    private fun acquire() {
+        if (acquiring) return
+        lastAcqAt = SystemClock.elapsedRealtime()
+        if (!hasPermission()) { fault("PERMISSION_DENIED"); return }
+        if (!gpsOn() && !netOn()) { fault("GPS_DISABLED"); return }
+        acquiring = true
+        best = null
+        try {
+            wake = (getSystemService(POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "adinn:gps-acquire").apply { acquire(ACQ_MS + 15_000L) }
+        } catch (_: Exception) {}
+        try {
+            for (p in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
+                if (lm.allProviders.contains(p) && lm.isProviderEnabled(p)) lm.requestLocationUpdates(p, 1000L, 0f, acqListener, Looper.getMainLooper())
+            }
+        } catch (_: SecurityException) {
+            acquiring = false; release(); fault("PERMISSION_DENIED"); return
+        } catch (_: Exception) {
+            acquiring = false; release(); fault("SERVICE_INTERRUPTED"); return
+        }
+        handler.postDelayed(finishAcq, ACQ_MS)
+    }
+
+    /** Keeps the most accurate FRESH reading; a good GPS reading ends the window early. */
+    private fun consider(l: Location) {
+        if (!acquiring) return
+        if (!l.latitude.isFinite() || !l.longitude.isFinite() || (l.latitude == 0.0 && l.longitude == 0.0)) return
+        if (!l.hasAccuracy() || ageMs(l) > MAX_AGE_MS) return
+        val b = best
+        if (b == null || l.accuracy < b.accuracy) best = l
+        if (l.provider == LocationManager.GPS_PROVIDER && l.accuracy <= GOOD_M) {
+            handler.removeCallbacks(finishAcq)
+            handler.post(finishAcq)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun finishAcquisition() {
+        if (!acquiring) return
+        acquiring = false
+        try { lm.removeUpdates(acqListener) } catch (_: Exception) {}
+        var l = best
+        if (l == null) {
+            // A cached reading is used only when it is itself fresh (never an old position presented as current).
+            l = try {
+                listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER).mapNotNull { if (lm.allProviders.contains(it)) lm.getLastKnownLocation(it) else null }
+                    .filter { it.hasAccuracy() && ageMs(it) <= MAX_AGE_MS }.minByOrNull { it.accuracy }
+            } catch (_: Exception) { null }
+        }
+        release()
+        if (l == null) {
+            fault(if (!gpsOn() && !netOn()) "GPS_DISABLED" else "TIMEOUT") // GPS on but no fix in the window: a capture failure
+            return
+        }
+        record(l, if (best == null) "SCHEDULED" else if (l.provider == LocationManager.GPS_PROVIDER && l.accuracy <= GOOD_M) "SCHEDULED" else "REFINED")
+    }
+
+    private fun release() {
+        try { wake?.let { if (it.isHeld) it.release() } } catch (_: Exception) {}
+        wake = null
+    }
+
+    private fun record(l: Location, reason: String) {
+        val now = System.currentTimeMillis()
+        lastFixAt = now
+        captureAlerted = false
+        faultReason = null
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putLong("lastFixAt", now).remove("fault").apply()
+        val o = JSONObject()
+            .put("eventId", "$deviceId-n-${UUID.randomUUID()}")
+            .put("capturedAt", java.time.Instant.ofEpochMilli(if (l.time > 0) l.time else now).toString())
+            .put("lat", l.latitude)
+            .put("lng", l.longitude)
+            .put("accuracy", l.accuracy.toDouble())
+            .put("source", "PERIODIC")
+            .put("sessionIds", sessions)
+            .put("fixAgeMs", ageMs(l).coerceAtLeast(0))
+            .put("captureReason", reason)
+        l.provider?.let { o.put("provider", it.take(30)) }
+        if (l.hasSpeed()) o.put("speed", l.speed.toDouble().coerceIn(0.0, 300.0))
+        if (l.hasBearing()) o.put("bearing", l.bearing.toDouble().coerceIn(0.0, 360.0))
+        val mock = if (Build.VERSION.SDK_INT >= 31) l.isMock else @Suppress("DEPRECATION") l.isFromMockProvider
+        o.put("mock", mock)
+        TrackingInbox.append(this, user, o.toString())
+        upload()
+    }
+
+    private fun fault(reason: String) {
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("fault", reason).apply()
+        if (faultReason == reason) return
+        faultReason = reason
+        val o = JSONObject()
+            .put("kind", "fault")
+            .put("eventId", "$deviceId-nf-${UUID.randomUUID()}")
+            .put("at", java.time.Instant.now().toString())
+            .put("reason", reason)
+            .put("sessionIds", sessions)
+        TrackingInbox.append(this, user, o.toString())
+        upload()
+    }
+
+    /* ------------------------------------------------ upload ------------------------------------------------ */
+
+    private fun upload() {
+        if (grant.isEmpty() || baseUrl.isEmpty() || user.isEmpty()) return
+        handler.removeCallbacks(retry)
+        uploader.flush(user, baseUrl, grant, deviceId)
+    }
+
+    override fun onUploaded(ended: Set<String>) {
+        handler.post {
+            failures = 0
+            syncAlerted = false
+            val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+            prefs.edit().putLong("lastSyncAt", System.currentTimeMillis()).remove("uploadError").apply()
+            if (ended.isNotEmpty()) {
+                // The server ended these sessions (Operations, another phone): no more points for them; none left = stop.
+                val keep = JSONArray()
+                for (i in 0 until sessions.length()) if (sessions.getString(i) !in ended) keep.put(sessions.getString(i))
+                sessions = keep
+                prefs.edit().putString("sessions", keep.toString()).apply()
+                if (keep.length() == 0) stopTracking()
+            }
+        }
+    }
+
+    override fun onFailed(kind: String) {
+        handler.post {
+            val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+            prefs.edit().putString("uploadError", kind).apply()
+            when (kind) {
+                "AUTH_EXPIRED", "AUTH_REVOKED" -> {
+                    // Kept on the phone; the app asks for a new permission when it opens (no login token is ever used here).
+                    grant = ""
+                    prefs.edit().putString("grant", "").putBoolean("needsGrant", true).apply()
+                }
+                "ACCOUNT_INACTIVE" -> {
+                    // The account may no longer track: stop collecting; the saved points stay on the phone for that person.
+                    grant = ""
+                    prefs.edit().putString("grant", "").putBoolean("needsGrant", true).apply()
+                    stopTracking()
+                }
+                "REFUSED" -> upload() // the refused batch was set aside; continue with the rest
+                else -> {
+                    failures++
+                    val delay = minOf(30_000L shl minOf(failures - 1, 5), 600_000L) // 30 s ... 10 min
+                    handler.removeCallbacks(retry)
+                    handler.postDelayed(retry, delay)
+                }
+            }
+        }
+    }
+
+    private fun listenNetwork() {
+        if (netCb != null) return
+        try {
+            val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+            val cb = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) { handler.post { failures = 0; upload() } } // internet back: send at once
+            }
+            cm.registerDefaultNetworkCallback(cb)
+            netCb = cb
+        } catch (_: Exception) {}
+    }
+
+    /* ------------------------------------------------ alerts ------------------------------------------------ */
+
+    private fun check() {
+        if (!hasPermission()) fault("PERMISSION_DENIED") else if (!gpsOn() && !netOn()) fault("GPS_DISABLED")
+        val now = System.currentTimeMillis()
+        val ref = if (lastFixAt > 0) lastFixAt else startedAt
+        if (!captureAlerted && ref > 0 && now - ref > ALERT_AFTER_MS) {
+            captureAlerted = true // once per episode; a fresh point resets it
+            showAlert(capture = true)
+        }
+        // Points are being taken but cannot reach the server: a different message (never "GPS off" when GPS works).
+        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        val lastSync = prefs.getLong("lastSyncAt", startedAt)
+        if (!syncAlerted && !captureAlerted && TrackingInbox.count(this, user) > 0 && now - maxOf(lastSync, startedAt) > ALERT_AFTER_MS) {
+            syncAlerted = true
+            showAlert(capture = false)
+        }
+    }
+
+    private fun openApp(route: String?): PendingIntent {
+        val i = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            if (route != null) putExtra(EXTRA_ROUTE, route)
+        }
+        return PendingIntent.getActivity(this, if (route == null) 1 else 2, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    }
+
+    private fun showAlert(capture: Boolean) {
+        val gpsCause = capture && (faultReason == "GPS_DISABLED" || !gpsOn())
+        val title = if (capture) "Location Not Updated" else "Location Not Sent"
+        val text = if (capture) "Your project location has not been updated for more than 15 minutes. Please check your GPS, internet connection and app permissions."
+            else "Your location is being saved on the phone but could not be sent for more than 15 minutes. Please check your internet connection."
+        val b = NotificationCompat.Builder(this, CH_ALERT)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setAutoCancel(true)
+            .setContentIntent(openApp(ROUTE_STATUS))
+            .addAction(0, "Open App", openApp(ROUTE_STATUS))
+        if (gpsCause) {
+            val settings = PendingIntent.getActivity(this, 3, Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            b.addAction(0, "Enable Location", settings) // opens the settings page; the app never switches GPS on itself
+        }
+        try { (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(if (capture) ALERT_ID else SYNC_ALERT_ID, b.build()) } catch (_: Exception) {}
+    }
+
+    private fun channels() {
+        if (Build.VERSION.SDK_INT < 26) return
+        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        nm.createNotificationChannel(NotificationChannel(CH_SERVICE, "Recce live tracking", NotificationManager.IMPORTANCE_LOW))
+        nm.createNotificationChannel(NotificationChannel(CH_ALERT, "Tracking alerts", NotificationManager.IMPORTANCE_HIGH))
+    }
+
+    private fun startForegroundNow() {
+        val n: Notification = NotificationCompat.Builder(this, CH_SERVICE)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("Adinn Recce: project in progress")
+            .setContentText("Live tracking is ON while your project is started. End the project to stop.")
+            .setOngoing(true)
+            .setContentIntent(openApp(null))
+            .build()
+        if (Build.VERSION.SDK_INT >= 29) startForeground(SERVICE_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+        else startForeground(SERVICE_ID, n)
+    }
+
+    private fun alarmIntent() = PendingIntent.getService(this, 9, Intent(this, TrackingService::class.java).setAction(ACTION_TICK), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+
+    private fun scheduleAlarm() {
+        try {
+            val am = getSystemService(ALARM_SERVICE) as AlarmManager
+            am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + intervalMs, alarmIntent())
+        } catch (_: Exception) {}
+    }
+
+    private fun teardown() {
+        handler.removeCallbacks(tick)
+        handler.removeCallbacks(watchdog)
+        handler.removeCallbacks(finishAcq)
+        handler.removeCallbacks(retry)
+        if (acquiring) { try { lm.removeUpdates(acqListener) } catch (_: Exception) {} ; acquiring = false }
+        release()
+        try { (getSystemService(ALARM_SERVICE) as AlarmManager).cancel(alarmIntent()) } catch (_: Exception) {}
+        netCb?.let { try { (getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager).unregisterNetworkCallback(it) } catch (_: Exception) {} }
+        netCb = null
+    }
+
+    private fun stopTracking() {
+        // The upload permission ends with tracking; points still waiting stay in the queue for the app to take over.
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("active", false).putString("grant", "").apply()
+        teardown()
+        try {
+            val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+            nm.cancel(ALERT_ID); nm.cancel(SYNC_ALERT_ID)
+        } catch (_: Exception) {}
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        teardown()
+        uploader.shutdown()
+        super.onDestroy()
+    }
+
+    companion object {
+        const val PREFS = "tracking_native"
+        const val ACTION_START = "com.example.signage_recce.TRACK_START"
+        const val ACTION_STOP = "com.example.signage_recce.TRACK_STOP"
+        const val ACTION_TICK = "com.example.signage_recce.TRACK_TICK"
+        const val EXTRA_ROUTE = "route"
+        const val ROUTE_STATUS = "tracking_status"
+        const val CH_SERVICE = "tracking_service"
+        const val CH_ALERT = "tracking_alerts"
+        const val SERVICE_ID = 7101
+        const val ALERT_ID = 7102
+        const val SYNC_ALERT_ID = 7103
+        const val ALERT_AFTER_MS = 15 * 60_000L
+        /** One acquisition window per scheduled capture. */
+        const val ACQ_MS = 60_000L
+        /** A GPS reading this accurate (Preferred) ends the window early. */
+        const val GOOD_M = 20f
+        /** Older readings are cached positions, not a fresh capture. */
+        const val MAX_AGE_MS = 120_000L
+
+        fun start(ctx: Context, user: String, deviceId: String, intervalMs: Long, sessionIds: List<String>, baseUrl: String, grant: String) {
+            val i = Intent(ctx, TrackingService::class.java).setAction(ACTION_START)
+                .putExtra("user", user).putExtra("deviceId", deviceId).putExtra("intervalMs", intervalMs)
+                .putExtra("sessions", JSONArray(sessionIds).toString()).putExtra("baseUrl", baseUrl).putExtra("grant", grant)
+            ContextCompat.startForegroundService(ctx, i)
+        }
+
+        fun stop(ctx: Context) {
+            ctx.getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("active", false).putString("grant", "").apply()
+            ctx.startService(Intent(ctx, TrackingService::class.java).setAction(ACTION_STOP))
+        }
+
+        fun status(ctx: Context, user: String): Map<String, Any?> {
+            val p = ctx.getSharedPreferences(PREFS, MODE_PRIVATE)
+            val lm = ctx.getSystemService(LOCATION_SERVICE) as LocationManager
+            val perm = ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+                ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+            val mine = p.getString("user", "") == user
+            return mapOf(
+                "active" to (p.getBoolean("active", false) && mine),
+                "uploading" to (mine && !p.getString("grant", "").isNullOrEmpty()),
+                "needsGrant" to (mine && p.getBoolean("needsGrant", false)),
+                "lastFixAt" to (if (mine) p.getLong("lastFixAt", 0L) else 0L),
+                "lastSyncAt" to (if (mine) p.getLong("lastSyncAt", 0L) else 0L),
+                "uploadError" to (if (mine) p.getString("uploadError", null) else null),
+                "fault" to (if (mine) p.getString("fault", null) else null),
+                "pending" to TrackingInbox.count(ctx, user),
+                "gpsOn" to try { lm.isProviderEnabled(LocationManager.GPS_PROVIDER) } catch (_: Exception) { false },
+                "permission" to perm,
+            )
+        }
+    }
+}

@@ -10,7 +10,10 @@ part 'recce_history_models.dart';
 part 'chat_models.dart';
 part 'unit_version_models.dart';
 part 'dashboard_models.dart';
+part 'suspense_models.dart';
 part 'notification_models.dart';
+part 'shop_contact_models.dart';
+part 'shop_refusal_models.dart';
 
 typedef Json = Map<String, dynamic>;
 
@@ -36,7 +39,7 @@ const recceStatusLabels = <String, String>{
   'READY_TO_SUBMIT': 'Ready to submit',
   'SUBMITTED': 'Submitted',
   'UNDER_REVIEW': 'Under review',
-  'APPROVED': 'Approved',
+  'APPROVED': 'Completed', // display only: the server's fully approved shop (enum unchanged)
   'REWORK_REQUIRED': 'Rework required',
   'REJECTED': 'Rejected',
 };
@@ -117,6 +120,8 @@ class ShopSummary {
     this.correctionBoards = 0,
     this.correctionItems = 0,
     this.version = 0,
+    this.contact,
+    this.refusal,
   });
 
   final String siteId;
@@ -143,6 +148,13 @@ class ShopSummary {
   bool get correctionOpen => correctionItems > 0;
   final int version;
 
+  /// Shop contact verification (server; null = older server, nothing to verify).
+  final ShopContactState? contact;
+  bool get onHold => contact?.onHold == true && contact?.required == true;
+
+  /// Latest shop refusal of this shop (server; null = never refused / older server).
+  final RefusalRowInfo? refusal;
+
   String get title => shopName ?? siteCode;
 
   factory ShopSummary.fromJson(Json j) => ShopSummary(
@@ -165,6 +177,8 @@ class ShopSummary {
         correctionBoards: _i(j['correction'] is Map ? (j['correction'] as Map)['boards'] : 0),
         correctionItems: _i(j['correction'] is Map ? (j['correction'] as Map)['items'] : 0),
         version: _i(j['version']),
+        contact: ShopContactState.fromJson(j['contact']),
+        refusal: RefusalRowInfo.fromJson(j['refusal']),
       );
 }
 
@@ -434,6 +448,7 @@ class ShopPhoto {
     this.signageUnits = const {},
     this.unlinkedSignage = false,
     this.hasVectorMarks = false,
+    this.annotationsJson = const [],
   });
 
   final String id;
@@ -446,6 +461,10 @@ class ShopPhoto {
   final Set<String> signageUnits;
   final bool unlinkedSignage;
   final bool hasVectorMarks;
+
+  /// The server's own copy of this photo's vector marks (the phone's Annotation JSON, see markedAnnotationsJson). Used only to restore
+  /// the marks of a correction replacement after a restart (its board details cannot be saved while the shop is locked).
+  final List<Json> annotationsJson;
   /// The id this phone gave the photo when it took it (the upload key). The screens keep using it so an open photo and its
   /// markings stay the same photo after the upload finishes and the server id replaces the local one.
   final String? clientId;
@@ -504,6 +523,7 @@ class ShopPhoto {
         signageUnits: _signageUnits(j['annotations']).$1,
         unlinkedSignage: _signageUnits(j['annotations']).$2,
         hasVectorMarks: j['annotations'] is List && (j['annotations'] as List).isNotEmpty,
+        annotationsJson: _ml(j['annotations']),
         clientId: (j['clientId'] ?? '').toString().isEmpty ? null : j['clientId'].toString(),
         category: (j['category'] ?? '').toString(),
         state: (j['state'] ?? 'DRAFT').toString(),
@@ -1110,7 +1130,22 @@ class ShopDetail {
     this.reviews = const [],
     this.reworks = const [],
     this.correction = const [],
+    this.contact,
+    this.sessionLock,
+    this.refusal,
   });
+
+  /// Shop refusal with visit proof (server). [refusalActive] = a refusal is pending review or approved: no normal recce.
+  final ShopRefusalState? refusal;
+  bool get refusalActive => refusal?.active == true;
+  bool get canRefuse => refusal?.canRefuse == true;
+
+  /// Set by the server while the project work session is not active (`PROJECT_NOT_STARTED` / `PROJECT_COMPLETED`): read only.
+  final String? sessionLock;
+
+  /// Shop contact verification (server). [contactLocked] = the recce may not start yet (call the owner and confirm first).
+  final ShopContactState? contact;
+  bool get contactLocked => contact?.locked == true;
 
   /// What the server lets this login correct NOW while the shop is still under review (derived there; `editable` stays false).
   final List<CorrectionTarget> correction;
@@ -1118,6 +1153,14 @@ class ShopDetail {
   /// The rejected photos that may be replaced now (stable server ids).
   Set<String> get correctionPhotoIds => {for (final t in correction) for (final p in t.photos) p.photoId};
   bool get inCorrection => !editable && correction.isNotEmpty;
+
+  /// Display only: a rework was sent back and is now with the reviewers again (no active rework, shop in review). Shown only after the
+  /// server confirmed the resubmission (status / version come from the server). [unitResubmitted] = a board went V1 -> V2 inside this round.
+  bool awaitingBusinessReview({bool unitResubmitted = false}) =>
+      (status == 'SUBMITTED' || status == 'UNDER_REVIEW') &&
+      !inCorrection &&
+      !reworks.any((r) => r.isOpen) &&
+      (version > 1 || unitResubmitted || reworks.isNotEmpty);
 
   final String siteId;
   final String siteCode;
@@ -1350,14 +1393,18 @@ class ShopDetail {
       versions: [for (final e in _ml(j['versions'])) VersionEntry.fromJson(e)],
       reviews: [for (final e in _ml(j['reviews'])) ReviewEntry.fromJson(e)],
       reworks: [for (final e in _ml(j['reworks'])) ReworkEntry.fromJson(e)],
-      correction: j['correction'] is Map ? [for (final e in _ml((j['correction'] as Map)['targets'])) CorrectionTarget.fromJson(e)] : const [],
+      // A project that is not started (or completed) allows no correction either: the server refuses it, so the phone shows none.
+      correction: j['correction'] is Map && !(j['session'] is Map && (j['session'] as Map)['active'] == false) ? [for (final e in _ml((j['correction'] as Map)['targets'])) CorrectionTarget.fromJson(e)] : const [],
+      sessionLock: j['session'] is Map && (j['session'] as Map)['active'] == false ? (j['session'] as Map)['reason']?.toString() : null,
+      contact: ShopContactState.fromJson(j['contact']),
+      refusal: ShopRefusalState.fromJson(j['refusal']),
     );
   }
 }
 
 /// One board (unit) whose rejected photo(s) may be corrected now, with the reviewer's stage and reasons.
 class CorrectionTarget {
-  const CorrectionTarget({required this.reworkId, required this.mediaKey, required this.unitKey, required this.unitId, required this.stage, required this.version, required this.photos, this.fields = const [], this.measurement, this.draftMeasurement});
+  const CorrectionTarget({required this.reworkId, required this.mediaKey, required this.unitKey, required this.unitId, required this.stage, required this.version, required this.photos, this.fields = const [], this.fieldReasons = const [], this.measurement, this.draftMeasurement});
   final String reworkId;
   final String mediaKey;
   final String unitKey;
@@ -1368,6 +1415,9 @@ class CorrectionTarget {
 
   /// Measurement fields the reviewer sent back (width | height | both); empty for a photo-only rework.
   final List<String> fields;
+
+  /// The reviewer's words for the measurement items (same order as [fields]; empty strings dropped when shown).
+  final List<String> fieldReasons;
   final Map<String, dynamic>? measurement;
   /// The corrected measurement saved on the server, not sent yet.
   final Map<String, dynamic>? draftMeasurement;
@@ -1385,9 +1435,31 @@ class CorrectionTarget {
         version: _i(j['version']),
         photos: [for (final e in _ml(j['photos'])) CorrectionPhoto.fromJson(e)],
         fields: [for (final f in _ml(j['fields'])) (f['field'] ?? 'both').toString()],
+        fieldReasons: [for (final f in _ml(j['fields'])) (f['reason'] ?? '').toString()],
         measurement: j['measurement'] is Map ? _m(j['measurement']) : null,
         draftMeasurement: j['draftMeasurement'] is Map ? _m(j['draftMeasurement']) : null,
       );
+}
+
+/// What one board (unit key) still needs before Submit Rework, read from the server's own data (the same rule the server applies on
+/// send): every rejected photo has an uploaded replacement (still uploading = not yet), a replacement of a marked photo is marked again,
+/// and a requested measurement is saved.
+class CorrectionProgress {
+  const CorrectionProgress({this.photos = 0, this.replaced = 0, this.unmarked = 0, this.measurementAsked = false, this.measurementSaved = false});
+  static const none = CorrectionProgress();
+
+  final int photos;
+  final int replaced;
+  final int unmarked;
+  final bool measurementAsked;
+  final bool measurementSaved;
+
+  bool get any => photos > 0 || measurementAsked;
+  int get photosLeft => photos - replaced;
+  bool get complete => any && photosLeft == 0 && unmarked == 0 && (!measurementAsked || measurementSaved);
+
+  /// Items not done yet (one per rejected photo, one for the measurement): what the "Rework Required" lines count.
+  int get itemsLeft => photosLeft + unmarked + (measurementAsked && !measurementSaved ? 1 : 0);
 }
 
 class CorrectionPhoto {

@@ -119,8 +119,28 @@ class UploadQueue extends ChangeNotifier {
     _pump();
   }
 
+  /// The server's message for a photo refused because the project is not started: the photo is kept and waits for the next Start.
+  static const waitingForStart = 'Waiting for Start. Start the project to upload this photo.';
+
+  /// After a successful Start: photos that waited for it go up now (nothing was dropped).
+  void retryWaitingForStart() {
+    var any = false;
+    for (final u in _items) {
+      if (u.status == UploadStatus.failed && u.error == waitingForStart) {
+        u.status = UploadStatus.queued;
+        u.error = null;
+        any = true;
+      }
+    }
+    if (any) _changed();
+    _pump();
+  }
+
   void add(UploadItem u) {
     if (_items.any((x) => x.id == u.id)) return; // the same capture is never queued twice
+    // While the project session is active the server can note this photo, so it may still arrive after End. Offline: the photo
+    // simply waits in the queue (it goes up while the session is active, or after the next Start).
+    unawaited(Future<void>.sync(() => _api.createUploadIntents(u.siteId, [u.id])).catchError((Object _) {}));
     _items = [..._items, u];
     unawaited(_save());
     _changed();
@@ -208,6 +228,14 @@ class UploadQueue extends ChangeNotifier {
       if (e.statusCode == 409 && e.message.contains('already uploaded')) {
         _remove(u, deleteFile: true); // the server already has this photo: our copy is not needed
         if (!_uploaded.isClosed) _uploaded.add(u.siteId);
+      } else if (e.code == 'PROJECT_NOT_STARTED') {
+        // The session is not active: keep the photo (never dropped, never lost) until the person starts the project again.
+        _authRetried.remove(u.id);
+        u.status = UploadStatus.failed;
+        u.error = waitingForStart;
+        u.retryable = false;
+        unawaited(_save());
+        _changed();
       } else if (e.statusCode == 401 && _authRetried.add(u.id)) {
         // The token was just refreshed but the multipart body could not be re-sent: send it once more right away
         // (the finally block pumps). A second 401 in a row falls through to a retryable failure below.

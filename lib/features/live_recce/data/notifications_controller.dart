@@ -57,6 +57,9 @@ class NotificationsController extends ChangeNotifier {
   /// Called when a poll brings a new "shops added" notification, so the shop list is read again.
   VoidCallback? onNewShops;
 
+  /// A reviewer decision (approved / rework / rejected) reached this login: the shop list and dashboard show the new status without a manual pull.
+  VoidCallback? onReviewed;
+
   List<AppNotification> items = const [];
   int unread = 0;
   bool loading = false;
@@ -101,6 +104,7 @@ class NotificationsController extends ChangeNotifier {
       error = null;
       loaded = true;
       if (fresh.any((n) => n.kind == NotificationType.shopsAdded)) onNewShops?.call();
+      if (fresh.any((n) => n.kind == NotificationType.recceReviewed)) onReviewed?.call();
     } catch (e) {
       if (gen == _gen && (!silent || !loaded)) error = errorText(e);
     } finally {

@@ -7,6 +7,7 @@ import '../../../core/network/dio_client.dart';
 import '../../../core/network/token_manager.dart';
 import '../../../core/storage/session_store.dart';
 import '../../live_auth/data/auth_repository.dart';
+import '../../live_auth/domain/auth_models.dart' show AuthFailure, LiveRole;
 import '../../live_auth/presentation/live_auth_controller.dart';
 import 'catalog_controller.dart';
 import 'chat_controller.dart';
@@ -16,8 +17,17 @@ import 'dashboard_controller.dart';
 import 'notifications_controller.dart';
 import 'recce_api.dart';
 import 'recce_controllers.dart';
+import 'project_lifecycle_controller.dart';
 import 'sales_manager_controller.dart';
+import 'push_registrar.dart';
+import 'tracking_controller.dart';
 import 'upload_queue.dart';
+
+/// Thrown by [LiveServices.signOut] while a project session is running; [codes] are the project codes to list.
+class ActiveSessionsBlock implements Exception {
+  ActiveSessionsBlock(this.codes);
+  final List<String> codes;
+}
 
 /// Wires the live backend: Dio + token refresh, auth, recce API, upload queue, the shop list, and the Milestone 3 parts (shop chats,
 /// field dashboard, notifications). Created once in `main()` and handed to [AdinnRecceApp]; widget tests simply do not create it.
@@ -32,11 +42,18 @@ class LiveServices {
     required this.notifications,
     required this.catalog,
     required this.marked,
+    required this.lifecycle,
+    this.tracking,
+    this.push,
   }) {
     // The thread read in a shop also reads that shop's message notifications; new "shops added" news reads the shop list again.
     salesManagers = SalesManagerHub(api);
     chat.onThreadRead ??= notifications.markSiteMessagesRead;
     notifications.onNewShops ??= () => shops.load(silent: true);
+    notifications.onReviewed ??= () {
+      shops.load(silent: true);
+      dashboard.load(silent: true);
+    };
   }
 
   factory LiveServices.create({SessionStore? store}) {
@@ -45,7 +62,17 @@ class LiveServices {
     final repo = AuthRepository(plainDio: createPlainDio(), tokens: tokens, store: session);
     final api = RecceApi(createAuthedDio(tokens));
     final queue = UploadQueue(api);
-    return LiveServices.withParts(auth: LiveAuthController(repo), api: api, queue: queue, shops: ShopListController(api, queue), marked: MarkedCopyOutbox(api));
+    final tracking = TrackingController(api); // device id: saved once per install by the controller
+    return LiveServices.withParts(
+      auth: LiveAuthController(repo),
+      api: api,
+      queue: queue,
+      shops: ShopListController(api, queue),
+      marked: MarkedCopyOutbox(api),
+      tracking: tracking,
+      push: PushRegistrar(api),
+      lifecycle: ProjectLifecycleController(api, queue: queue, tracking: tracking),
+    );
   }
 
   /// The same wiring with parts you provide (tests use fakes: no network, no secure storage). The Milestone 3 parts are built over
@@ -61,16 +88,22 @@ class LiveServices {
     NotificationsController? notifications,
     CatalogController? catalog,
     MarkedCopyOutbox? marked,
+    ProjectLifecycleController? lifecycle,
+    TrackingController? tracking,
+    PushRegistrar? push,
   }) : this._(
           auth: auth,
           api: api,
           queue: queue,
           shops: shops,
           chat: chat ?? ChatHub(api),
-          dashboard: dashboard ?? FieldDashboardController(api),
+          dashboard: dashboard ?? FieldDashboardController(api, canSeeSuspense: () => auth.user?.role == LiveRole.recceExecutive),
           notifications: notifications ?? NotificationsController(api),
           catalog: catalog ?? CatalogController(api),
           marked: marked ?? MarkedCopyOutbox(api, autoRetry: false),
+          tracking: tracking,
+          push: push,
+          lifecycle: lifecycle ?? ProjectLifecycleController(api, queue: queue, tracking: tracking),
         );
 
   final LiveAuthController auth;
@@ -80,6 +113,15 @@ class LiveServices {
   /// The marked (burned-in) copies of photos on their way to the server (retry, saved on the phone).
   final MarkedCopyOutbox marked;
   final ShopListController shops;
+
+  /// Start / End / Complete & End of each project of this login (server state).
+  final ProjectLifecycleController lifecycle;
+
+  /// The single device-level GPS tracking of every active project session (null in tests that do not need it).
+  final TrackingController? tracking;
+
+  /// Registers this phone for push alerts (null in tests).
+  final PushRegistrar? push;
 
   /// The optional sales manager details of the shops opened in this session (one controller per shop).
   late final SalesManagerHub salesManagers;
@@ -134,13 +176,20 @@ class LiveServices {
     _lastUser = id;
     unawaited(catalog.refresh()); // the admin may have changed it since the last sign in
     // The administrator has no shops (the phone shows only the Media catalog for that login), so nothing is read for them.
-    if (_activeUser == id && auth.user?.isAdmin != true) shops.load(); // skipped when the person signed out while the queue was being cleared
+    if (_activeUser == id && auth.user?.isAdmin != true) {
+      await tracking?.bind(id);
+      unawaited(push?.register(tracking?.deviceId ?? ''));
+      shops.load();
+      lifecycle.loadAll();
+    } // skipped when the person signed out while the queue was being cleared
   }
 
   /// Everything of the signed-in person is dropped: shops, open chats (their timers stop), unread counts, dashboard numbers and
   /// notifications (the poll stops). Safe to call twice.
   void clearLive() {
     shops.reset();
+    lifecycle.reset();
+    unawaited(tracking?.stopAll());
     salesManagers.reset();
     chat.reset();
     dashboard.reset();
@@ -149,10 +198,23 @@ class LiveServices {
 
   /// Explicit sign out: the queue is emptied (the screen asks first when photos are still waiting).
   Future<void> signOut() async {
+    // A running project session blocks a normal sign out (the person ends the project first).
+    final running = lifecycle.activeProjects;
+    if (running.isNotEmpty) throw ActiveSessionsBlock(running.map((p) => p.projectCode.isEmpty ? p.projectId : p.projectCode).toList());
+    // The server decides too (a session started on another phone): it refuses before anything is cleared here.
+    try {
+      await auth.logout();
+    } on AuthFailure catch (e) {
+      if (e.code == 'ACTIVE_SESSIONS') {
+        unawaited(lifecycle.loadAll());
+        throw ActiveSessionsBlock(const []);
+      }
+      rethrow;
+    }
+    await push?.unregister(); // while the token still works; the server removes only this person's own token
     clearLive();
     await queue.clearAll();
     await marked.clearAll();
     await LiveDraftCache().clearAll();
-    await auth.logout();
   }
 }
