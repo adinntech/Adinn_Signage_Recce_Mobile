@@ -50,27 +50,59 @@ String travelModeLabel(String mode) => switch (mode) {
 Future<String?> showTravelModeDialog(BuildContext context) => showDialog<String>(
       context: context,
       builder: (ctx) {
-        Widget option(String mode, List<IconData> icons, String label) => Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: OutlinedButton(
-                key: ValueKey('travel-mode-$mode'),
-                style: OutlinedButton.styleFrom(alignment: Alignment.centerLeft, padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12)),
-                onPressed: () => Navigator.pop(ctx, mode),
-                child: Row(children: [
-                  for (final i in icons) Padding(padding: const EdgeInsets.only(right: 4), child: Icon(i, size: 22)),
-                  const SizedBox(width: 6),
-                  Expanded(child: Text(ctx.ui(label))),
-                ]),
+        final primary = Theme.of(ctx).colorScheme.primary;
+        Widget option(String mode, IconData icon, String label, String subtitle) => Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Material(
+                color: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: primary.withValues(alpha: 0.55))),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  key: ValueKey('travel-mode-$mode'),
+                  onTap: () => Navigator.pop(ctx, mode),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                    child: Row(children: [
+                      Container(
+                        width: 42,
+                        height: 42,
+                        decoration: BoxDecoration(color: primary.withValues(alpha: 0.1), shape: BoxShape.circle),
+                        child: Icon(icon, color: primary, size: 24),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                          Text(ctx.ui(label), style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15, color: primary)),
+                          const SizedBox(height: 2),
+                          Text(ctx.ui(subtitle), style: const TextStyle(fontSize: 12.5, color: Colors.black54)),
+                        ]),
+                      ),
+                      Icon(Icons.chevron_right, color: primary),
+                    ]),
+                  ),
+                ),
               ),
             );
-        return AlertDialog(
-          title: Text(ctx.ui('How are you starting your travel?')),
-          scrollable: true,
-          content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            option(TravelMode.withBike, const [Icons.two_wheeler], 'Start with Bike'),
-            option(TravelMode.withoutBike, const [Icons.directions_walk], 'Start without Bike'),
-          ]),
-          actions: [TextButton(key: const ValueKey('travel-mode-cancel'), onPressed: () => Navigator.pop(ctx), child: Text(ctx.ui('Cancel')))],
+        return Dialog(
+          backgroundColor: Colors.white,
+          insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 400),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(18, 20, 18, 8),
+              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Text(ctx.ui('How are you travelling?'), textAlign: TextAlign.center, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 16),
+                option(TravelMode.withBike, Icons.two_wheeler, 'Start with Bike', 'Capture odometer and GPS.'),
+                option(TravelMode.withoutBike, Icons.directions_walk, 'Start without Bike', 'Continue to Recce.'),
+                Align(
+                  alignment: Alignment.center,
+                  child: TextButton(key: const ValueKey('travel-mode-cancel'), onPressed: () => Navigator.pop(ctx), child: Text(ctx.ui('Cancel'))),
+                ),
+              ]),
+            ),
+          ),
         );
       },
     );

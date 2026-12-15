@@ -490,6 +490,8 @@ const taUiLive = <String, String>{
   'How are you starting your travel?': 'உங்கள் பயணத்தை எப்படித் தொடங்குகிறீர்கள்?',
   'Start with Bike': 'பைக்குடன் தொடங்கு',
   'Start without Bike': 'பைக் இல்லாமல் தொடங்கு',
+  'Capture odometer and GPS.': 'ஓடோமீட்டர் மற்றும் GPS பதிவு செய்யவும்.',
+  'Continue to Recce.': 'ரெக்கிக்குத் தொடரவும்.',
   'Started with Bike': 'பைக்குடன் தொடங்கப்பட்டது',
   'Started without Bike': 'பைக் இல்லாமல் தொடங்கப்பட்டது',
   'A bike journey is open in another project. End it there first.': 'மற்றொரு திட்டத்தில் பைக் பயணம் திறந்துள்ளது. முதலில் அங்கே அதை முடிக்கவும்.',

@@ -85,7 +85,7 @@ class ShopCard extends StatelessWidget {
                   ),
                   const SizedBox(width: 8),
                   // Display only: an open correction reads "Rework required" (the server status stays Under review).
-                  StatusPill(shop.correctionOpen ? 'REWORK_REQUIRED' : shop.status),
+                  StatusPill(shop.displayStatus),
                 ],
               ),
               const SizedBox(height: 4),
@@ -131,7 +131,8 @@ class ShopCard extends StatelessWidget {
                   ]),
                 ),
               // Shop refusal (server): pending review / approved / not accepted. A reverted refusal shows the reopened contact line above.
-              if (shop.refusal != null && shop.refusal!.status != RefusalStatus.reverted)
+              // An approved refusal is already the status pill (Shop Refused); the extra line is shown for pending / not accepted only.
+              if (shop.refusal != null && shop.refusal!.status != RefusalStatus.reverted && !shop.refusalApproved)
                 Padding(
                   padding: const EdgeInsets.only(top: 6),
                   child: Row(key: ValueKey('shop-refusal-${shop.siteId}'), children: [
@@ -287,7 +288,7 @@ class ReviewStatusHeader extends StatelessWidget {
                 child: Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
                   const Text('Review status', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
                   if (d.version > 0) TagChip('Version ${d.version}', icon: Icons.history),
-                  StatusPill(d.inCorrection ? 'REWORK_REQUIRED' : d.status),
+                  StatusPill(d.refusalApproved ? 'SHOP_REFUSED' : d.inCorrection ? 'REWORK_REQUIRED' : d.status),
                 ]),
               ),
             ]),

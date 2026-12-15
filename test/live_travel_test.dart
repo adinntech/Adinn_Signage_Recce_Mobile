@@ -403,7 +403,9 @@ void main() {
       final rig = await _open(t);
       await t.tap(find.byKey(const ValueKey('project-start')));
       await t.pumpAndSettle();
-      expect(find.text('How are you starting your travel?'), findsOneWidget);
+      expect(find.text('How are you travelling?'), findsOneWidget);
+      expect(find.text('Capture odometer and GPS.'), findsOneWidget);
+      expect(find.text('Continue to Recce.'), findsOneWidget);
       expect(find.byKey(const ValueKey('travel-mode-WITH_BIKE')), findsOneWidget);
       expect(find.byKey(const ValueKey('travel-mode-WITHOUT_BIKE')), findsOneWidget);
       expect(find.text('Start with Bike'), findsOneWidget);
@@ -1106,9 +1108,11 @@ void main() {
         'Another bike journey is still open. End it first.',
         'GPS location captured (accuracy {0} m)',
         'Journey in progress. Start reading {0} km',
-        'How are you starting your travel?',
+        'How are you travelling?',
         'Start with Bike',
         'Start without Bike',
+        'Capture odometer and GPS.',
+        'Continue to Recce.',
         'Started with Bike',
         'Started without Bike',
         'A bike journey is open in another project. End it there first.',

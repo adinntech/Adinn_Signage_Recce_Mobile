@@ -223,5 +223,36 @@ void main() {
       expect(find.text('Refusal Pending Review'), findsOneWidget);
       expect(find.byKey(const ValueKey('shop-refusal-s2')), findsNothing);
     });
+
+    ShopSummary row(String id, String status, String? refusal) => ShopSummary.fromJson({
+          'siteId': id,
+          'siteCode': 'SC-$id',
+          'shopName': 'Shop $id',
+          'status': status,
+          if (refusal != null) 'refusal': {'id': 'r-$id', 'status': refusal, 'reasonLabel': 'x'},
+        });
+
+    test('approved refusal = Shop Refused; pending / rejected / reverted keep the recce status', () {
+      final approved = row('a', 'IN_PROGRESS', 'APPROVED');
+      final pending = row('p', 'IN_PROGRESS', 'PENDING_REVIEW');
+      final rejected = row('r', 'IN_PROGRESS', 'REJECTED');
+      final reverted = row('v', 'NOT_STARTED', 'REVERTED');
+      expect(approved.displayStatus, 'SHOP_REFUSED');
+      expect(statusLabel(approved.displayStatus), 'Shop Refused');
+      expect([pending, rejected].map((s) => s.displayStatus), ['IN_PROGRESS', 'IN_PROGRESS']);
+      expect(reverted.displayStatus, 'NOT_STARTED');
+      final all = [approved, pending, rejected, reverted];
+      expect(all.where(ShopFilter.inProgress.matchesShop).map((s) => s.siteId), ['p', 'r']);
+      expect(all.where(ShopFilter.notStarted.matchesShop).map((s) => s.siteId), ['v']);
+      expect(all.where(ShopFilter.refused.matchesShop).map((s) => s.siteId), ['a']);
+      expect(all.where(ShopFilter.all.matchesShop).length, 4);
+    });
+
+    testWidgets('shop card: approved refusal shows only Shop Refused (no In progress, no duplicate line)', (t) async {
+      await t.pumpWidget(_wrap(Scaffold(body: ListView(children: [ShopCard(shop: row('a', 'IN_PROGRESS', 'APPROVED'), onTap: () {})]))));
+      expect(find.text('Shop Refused'), findsOneWidget);
+      expect(find.text('In progress'), findsNothing);
+      expect(find.text('Refusal Approved'), findsNothing);
+    });
   });
 }

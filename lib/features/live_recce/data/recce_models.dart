@@ -42,6 +42,8 @@ const recceStatusLabels = <String, String>{
   'APPROVED': 'Completed', // display only: the server's fully approved shop (enum unchanged)
   'REWORK_REQUIRED': 'Rework required',
   'REJECTED': 'Rejected',
+  // Display only: the shop's latest refusal is approved (CS or Recce Operations). Not a server recce status.
+  'SHOP_REFUSED': 'Shop Refused',
 };
 
 String statusLabel(String s) => recceStatusLabels[s] ?? s;
@@ -49,7 +51,7 @@ String statusLabel(String s) => recceStatusLabels[s] ?? s;
 Color statusColor(String s) => switch (s) {
       'APPROVED' => const Color(0xFF1E8E3E),
       'REWORK_REQUIRED' => const Color(0xFFE37400),
-      'REJECTED' => const Color(0xFFB3261E),
+      'REJECTED' || 'SHOP_REFUSED' => const Color(0xFFB3261E),
       'SUBMITTED' || 'UNDER_REVIEW' => const Color(0xFF1A73E8),
       'READY_TO_SUBMIT' => const Color(0xFF00897B),
       'IN_PROGRESS' || 'DRAFT' => const Color(0xFF7B1FA2),
@@ -85,7 +87,8 @@ enum ShopFilter {
   inProgress('In progress', {'IN_PROGRESS', 'DRAFT', 'READY_TO_SUBMIT'}),
   submitted('Submitted', {'SUBMITTED', 'UNDER_REVIEW'}),
   rework('Rework', {'REWORK_REQUIRED'}),
-  approved('Approved', {'APPROVED'});
+  approved('Approved', {'APPROVED'}),
+  refused('Shop Refused', {'SHOP_REFUSED'});
 
   const ShopFilter(this.label, this.statuses);
   final String label;
@@ -94,7 +97,9 @@ enum ShopFilter {
   bool matches(String status) => statuses.isEmpty || statuses.contains(status);
 
   /// The shop-level form: "Rework" also holds shops still under review that have a rejected photo the person may correct now.
-  bool matchesShop(ShopSummary s) => matches(s.status) || (this == ShopFilter.rework && s.correctionOpen);
+  /// A shop whose latest refusal is approved matches only Shop Refused (never In progress / Not started / ...).
+  bool matchesShop(ShopSummary s) =>
+      matches(s.refusalApproved ? 'SHOP_REFUSED' : s.status) || (this == ShopFilter.rework && s.correctionOpen && !s.refusalApproved);
 }
 
 /* ------------------------------------------------------------------ list */
@@ -154,6 +159,12 @@ class ShopSummary {
 
   /// Latest shop refusal of this shop (server; null = never refused / older server).
   final RefusalRowInfo? refusal;
+
+  /// The latest refusal is approved: the shop is resolved as refused (pending, rejected and reverted refusals are not).
+  bool get refusalApproved => refusal?.status == RefusalStatus.approved;
+
+  /// Status shown on the card: Shop Refused, else an open correction as Rework required, else the server status.
+  String get displayStatus => refusalApproved ? 'SHOP_REFUSED' : correctionOpen ? 'REWORK_REQUIRED' : status;
 
   String get title => shopName ?? siteCode;
 
@@ -1140,6 +1151,9 @@ class ShopDetail {
   final ShopRefusalState? refusal;
   bool get refusalActive => refusal?.active == true;
   bool get canRefuse => refusal?.canRefuse == true;
+
+  /// The latest refusal is approved: the header shows Shop Refused instead of the recce status.
+  bool get refusalApproved => refusal?.approved == true;
 
   /// Set by the server while the project work session is not active (`PROJECT_NOT_STARTED` / `PROJECT_COMPLETED`): read only.
   final String? sessionLock;

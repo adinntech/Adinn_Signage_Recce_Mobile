@@ -95,7 +95,7 @@ class _LiveDashboardScreenState extends State<LiveDashboardScreen> {
     final user = context.watch<LiveAuthController>().user;
     final c = list.counts;
     final attention = list.shops.where((s) => s.status == 'REWORK_REQUIRED' || s.reworkOpen).toList();
-    final resume = list.shops.where((s) => ShopFilter.inProgress.matches(s.status)).toList();
+    final resume = list.shops.where((s) => ShopFilter.inProgress.matchesShop(s)).toList();
     final data = dash.data;
     final n = _Numbers.of(data, c, list.shops);
     return Scaffold(
