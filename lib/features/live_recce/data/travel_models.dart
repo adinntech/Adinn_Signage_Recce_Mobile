@@ -6,10 +6,24 @@ import 'project_lifecycle_models.dart';
 /// In-house bike travel (odometer evidence). The phone only collects evidence and shows what the server answers: money, verification
 /// and review verdicts belong to the server.
 abstract final class TravelMode {
+  /// Current choices at Project Start (in-house): with the bike (start odometer) or without it (no odometer).
+  static const withBike = 'WITH_BIKE';
+  static const withoutBike = 'WITHOUT_BIKE';
+
+  /// Older values, still read from the server for history and older sessions.
   static const bike = 'BIKE';
   static const publicTransport = 'PUBLIC_TRANSPORT';
   static const both = 'BOTH';
-  static const all = [bike, publicTransport, both];
+  static const all = [withBike, withoutBike, bike, publicTransport, both];
+
+  /// The Start call carries no odometer evidence for these modes.
+  static bool noOdometerAtStart(String mode) => mode == withoutBike || mode == publicTransport;
+
+  /// Sessions in which independent bike journeys can be started / ended while the project stays active.
+  static bool allowsJourneys(String? mode) => mode == withBike || mode == withoutBike || mode == both;
+
+  /// A bike odometer was (or may be) part of this mode.
+  static bool bikeCapable(String? mode) => mode == withBike || mode == bike || mode == both;
 }
 
 /// Biggest odometer reading accepted by the entry field (digits, one dot, two decimals).
@@ -158,7 +172,10 @@ class TravelRecord {
   final TravelCorrection? correction;
   final List<TravelJourney> journeys;
 
-  bool get bikeCapable => mode == TravelMode.bike || mode == TravelMode.both;
+  bool get bikeCapable => TravelMode.bikeCapable(mode);
+
+  /// Any bike journey was recorded (also in a session started without the bike).
+  bool get hasBikeTravel => journeys.isNotEmpty || closedJourneys > 0;
   bool get returnPending => state == 'RETURN_TRAVEL_PENDING';
   bool get hasReturnJourney => journeys.any((j) => j.isReturn);
   List<TravelJourney> get closed => [for (final j in journeys) if (!j.open) j];
@@ -217,6 +234,12 @@ class TravelState {
   final bool blockedByOtherProject;
 
   bool get hasRecord => record != null;
+
+  /// Mode of the current session (server), else the record's mode.
+  String? get sessionMode => currentSessionMode ?? record?.mode;
+
+  /// Complete & End offers "Return bike travel pending?": the server allows the declaration, or the record has bike travel.
+  bool get offersReturnChoice => can.declareReturn || (record != null && (record!.bikeCapable || record!.hasBikeTravel));
 
   factory TravelState.fromJson(Map<String, dynamic> j, {String projectId = ''}) {
     final pid = (j['projectId'] ?? projectId).toString();

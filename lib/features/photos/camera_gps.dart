@@ -32,7 +32,7 @@ bool validCoordinates(double lat, double lng) {
 
 /// The location of ONE camera capture, kept apart from the picture's EXIF. [flags] use the server's names.
 class CaptureGps {
-  const CaptureGps({required this.lat, required this.lng, required this.accuracy, required this.fixAt, required this.shutterAt, this.mocked = false, this.stale = false});
+  const CaptureGps({required this.lat, required this.lng, required this.accuracy, required this.fixAt, required this.shutterAt, this.mocked = false, this.stale = false, this.approximate = false});
 
   final double lat;
   final double lng;
@@ -48,6 +48,9 @@ class CaptureGps {
   /// The reading is older than [freshFixMaxAge] compared with the shutter.
   final bool stale;
 
+  /// The app has only the approximate location permission (phone only, guidance; never sent, never a gate).
+  final bool approximate;
+
   bool get unverified => accuracy > gpsAccuracyLimitM;
   bool get weak => accuracy > gpsWeakLimitM;
 
@@ -59,7 +62,7 @@ class CaptureGps {
       ];
 
   /// Null when the fix has an impossible coordinate (then it is not evidence).
-  static CaptureGps? from(GeoFix fix, DateTime shutterAt) {
+  static CaptureGps? from(GeoFix fix, DateTime shutterAt, {bool approximate = false}) {
     if (!validCoordinates(fix.latitude, fix.longitude)) return null;
     final age = shutterAt.difference(fix.capturedAt);
     return CaptureGps(
@@ -70,6 +73,7 @@ class CaptureGps {
       shutterAt: shutterAt.toUtc(),
       mocked: fix.isMocked,
       stale: age > freshFixMaxAge,
+      approximate: approximate,
     );
   }
 
@@ -94,6 +98,7 @@ class ShutterGps {
 
   Future<void>? _pending;
   GeoFix? _fix;
+  bool _approximate = false;
   Object? _error;
   DateTime? _shutterAt;
   var _gen = 0;
@@ -118,8 +123,11 @@ class ShutterGps {
     _pending = () async {
       try {
         final fix = await freshFixOf(service, timeout: timeout);
+        // Only a weak reading asks why: an "approximate only" permission explains it (guidance, the photo is still allowed).
+        final approx = fix.accuracyM > gpsAccuracyLimitM && await approximateOnlyOf(service);
         if (gen != _gen) return;
         _fix = fix;
+        _approximate = approx;
         _error = null;
       } catch (e) {
         if (gen != _gen) return;
@@ -134,6 +142,7 @@ class ShutterGps {
     _gen++;
     _pending = null;
     _fix = null;
+    _approximate = false;
     _error = null;
     _shutterAt = null;
   }
@@ -144,7 +153,7 @@ class ShutterGps {
     await _pending;
     final f = _fix;
     if (f == null) return null;
-    final g = CaptureGps.from(f, _shutterAt ?? _clock());
+    final g = CaptureGps.from(f, _shutterAt ?? _clock(), approximate: _approximate);
     if (g == null) {
       _error = const LocationException(LocationIssue.unavailable, 'Could not read your location.');
       return null;
@@ -181,6 +190,7 @@ class ShutterGps {
     _gen++;
     _pending = null;
     _fix = null;
+    _approximate = false;
     _error = null;
     _send();
   }

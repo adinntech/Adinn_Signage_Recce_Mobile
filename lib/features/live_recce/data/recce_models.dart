@@ -1113,6 +1113,7 @@ class ShopDetail {
     this.mobile,
     this.lat,
     this.lng,
+    this.geoQuality,
     required this.project,
     required this.status,
     this.editable = false,
@@ -1176,6 +1177,9 @@ class ShopDetail {
   /// The shop's own map location (from its address); a photo is checked against it. Null = not known.
   final double? lat;
   final double? lng;
+
+  /// Where [lat] / [lng] came from (server `geoQuality`: MANUAL, GPS, ADDRESS, AREA, PINCODE). Null = not sent (older server).
+  final String? geoQuality;
   final ProjectInfo project;
   final String status;
   final bool editable;
@@ -1374,6 +1378,7 @@ class ShopDetail {
       mobile: _s(j['mobile']),
       lat: (j['lat'] as num?)?.toDouble(),
       lng: (j['lng'] as num?)?.toDouble(),
+      geoQuality: _s(j['geoQuality']),
       project: ProjectInfo.fromJson(j['project']),
       status: (j['status'] ?? 'NOT_STARTED').toString(),
       editable: j['editable'] == true,

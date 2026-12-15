@@ -36,6 +36,8 @@ String _when(DateTime t) {
 }
 
 String travelModeLabel(String mode) => switch (mode) {
+      TravelMode.withBike => 'Started with Bike',
+      TravelMode.withoutBike => 'Started without Bike',
       TravelMode.bike => 'Bike',
       TravelMode.publicTransport => 'Public Transport',
       TravelMode.both => 'Bike + Public Transport',
@@ -44,7 +46,7 @@ String travelModeLabel(String mode) => switch (mode) {
 
 /* ---------------------------------------------------------------- mode dialog */
 
-/// Bike / Public Transport / Both. Null = cancelled (nothing is started, no GPS tracking).
+/// Start with Bike / Start without Bike. Null = cancelled (nothing is started, no GPS tracking).
 Future<String?> showTravelModeDialog(BuildContext context) => showDialog<String>(
       context: context,
       builder: (ctx) {
@@ -62,12 +64,11 @@ Future<String?> showTravelModeDialog(BuildContext context) => showDialog<String>
               ),
             );
         return AlertDialog(
-          title: Text(ctx.ui('How are you travelling?')),
+          title: Text(ctx.ui('How are you starting your travel?')),
           scrollable: true,
           content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            option(TravelMode.bike, const [Icons.two_wheeler], 'Bike'),
-            option(TravelMode.publicTransport, const [Icons.directions_bus], 'Public Transport'),
-            option(TravelMode.both, const [Icons.two_wheeler, Icons.directions_bus], 'Bike + Public Transport'),
+            option(TravelMode.withBike, const [Icons.two_wheeler], 'Start with Bike'),
+            option(TravelMode.withoutBike, const [Icons.directions_walk], 'Start without Bike'),
           ]),
           actions: [TextButton(key: const ValueKey('travel-mode-cancel'), onPressed: () => Navigator.pop(ctx), child: Text(ctx.ui('Cancel')))],
         );
@@ -310,7 +311,7 @@ class _TravelOdometerScreenState extends State<TravelOdometerScreen> {
 /// Opens the odometer screen; true when the person completed it.
 Future<bool> _openOdometer(BuildContext context, TravelOdometerScreen screen) async => await Navigator.of(context).push<bool>(MaterialPageRoute<bool>(builder: (_) => screen)) ?? false;
 
-/// Start Bike Travel (Bike / Both): the evidence screen, then [run] with the evidence. Returns true when the call succeeded.
+/// Start Bike Travel (Start with Bike; older Bike / Both): the evidence screen, then [run] with the evidence. Returns true when the call succeeded.
 Future<bool> openStartBikeTravel(BuildContext context, TravelController tc, String projectId, Future<bool> Function(OdometerEvidence) run) => _openOdometer(
       context,
       TravelOdometerScreen(
@@ -394,7 +395,8 @@ Future<bool> correctReading(BuildContext context, TravelController tc, String pr
 
 /* ---------------------------------------------------------------- card */
 
-/// In-house bike travel card of one project: Both-mode journeys, the correction request and (on a completed, locked project) the
+/// In-house bike travel card of one project: the bike journeys of a session started with / without the bike (and the older Both),
+/// the correction request and (on a completed, locked project) the
 /// return travel actions. It never changes the project lock: Start stays disabled and shops stay read only.
 class TravelCard extends StatelessWidget {
   const TravelCard({super.key, required this.projectId});
@@ -451,7 +453,9 @@ class TravelCard extends StatelessWidget {
     final completed = lc?.of(projectId)?.completed ?? false;
     final correction = s.can.correct && r.correction != null;
     final returnCard = completed && (r.returnPending || s.can.declareReturn || s.can.finishTravel || s.can.startReturnJourney || s.can.endReturnJourney);
-    final journeyCard = r.mode == TravelMode.both && !completed && !r.returnPending;
+    final journeyCard = TravelMode.allowsJourneys(s.sessionMode) && !completed && !r.returnPending;
+    // Journeys only while the project session runs (an open journey can always be ended); starting / ending one never ends the project.
+    final journeyActions = journeyCard && ((lc?.of(projectId)?.started ?? false) || s.activeJourney != null);
     if (!correction && !returnCard && !journeyCard) return const SizedBox.shrink();
     final busy = tc.busy(projectId);
     final err = tc.error(projectId);
@@ -461,14 +465,15 @@ class TravelCard extends StatelessWidget {
     Widget act(Key key, IconData icon, String label, bool enabled, Future<void> Function() run) => OutlinedButton.icon(key: key, onPressed: busy || !enabled ? null : run, icon: Icon(icon, size: 18), label: Text(context.ui(label)));
 
     final actions = <Widget>[
-      if (journeyCard) ...[
-        act(const ValueKey('travel-journey-start'), Icons.play_arrow, 'Start Bike Journey', s.can.startProjectJourney, () async {
-          await startBikeJourney(context, tc, projectId, isReturn: false);
-        }),
-        act(const ValueKey('travel-journey-end'), Icons.stop_circle_outlined, 'End Bike Journey', s.can.endProjectJourney && open != null, () async {
-          await endBikeJourney(context, tc, projectId, open!);
-        }),
-      ],
+      if (journeyActions)
+        if (open == null)
+          act(const ValueKey('travel-journey-start'), Icons.play_arrow, 'Start Bike Journey', s.can.startProjectJourney && !s.blockedByOtherProject, () async {
+            await startBikeJourney(context, tc, projectId, isReturn: false);
+          })
+        else
+          act(const ValueKey('travel-journey-end'), Icons.stop_circle_outlined, 'End Bike Journey', s.can.endProjectJourney, () async {
+            await endBikeJourney(context, tc, projectId, open);
+          }),
       if (returnCard) ...[
         if (s.can.declareReturn && !r.returnPending) act(const ValueKey('travel-declare'), Icons.flag_outlined, 'Return Travel Pending', true, () async {
           final done = await tc.declareReturn(projectId);
@@ -496,12 +501,17 @@ class TravelCard extends StatelessWidget {
             Expanded(child: Text(context.ui(returnCard ? 'Recce Completed' : 'Bike Travel'), style: const TextStyle(fontWeight: FontWeight.w700))),
           ]),
           if (returnCard) Padding(padding: const EdgeInsets.only(top: 2), child: Text(context.ui(r.returnPending ? 'Return Travel Pending' : 'Return travel can be recorded'), key: const ValueKey('travel-return-status'), style: const TextStyle(color: AdinnColors.warning, fontWeight: FontWeight.w600))),
-          Padding(padding: const EdgeInsets.only(top: 4), child: Text('${context.ui('Mode')}: ${context.ui(travelModeLabel(r.mode))}', style: small)),
+          Padding(padding: const EdgeInsets.only(top: 4), child: Text('${context.ui('Mode')}: ${context.ui(travelModeLabel(s.sessionMode ?? r.mode))}', style: small)),
           if (!completed)
             Text(
               open == null ? context.ui('No bike journey is open') : context.uf('Journey in progress. Start reading {0} km', [open.startKm == null ? '-' : fmtKm(open.startKm!)]),
               key: const ValueKey('travel-journey-status'),
               style: small,
+            ),
+          if (journeyCard && open == null && s.blockedByOtherProject)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(context.ui('A bike journey is open in another project. End it there first.'), key: const ValueKey('travel-blocked-other'), style: const TextStyle(color: AdinnColors.warning, fontWeight: FontWeight.w600)),
             ),
           if (correction)
             Container(

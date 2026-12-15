@@ -18,6 +18,7 @@ import '../presentation/live_shop_screen.dart';
 import '../presentation/live_widgets.dart';
 import '../presentation/shop_contact_section.dart';
 import '../presentation/shop_refusal_section.dart';
+import '../presentation/shop_directions.dart';
 import 'live_shop_bridge.dart';
 
 /// A shop of the server shown with the shop detail / media type / board editor screens (the same ones the offline prototype uses),
@@ -218,6 +219,7 @@ class _LiveSaranShopScreenState extends State<LiveSaranShopScreen> with WidgetsB
             ShopDetailScreen(
               shopId: widget.siteId,
               afterDetails: [
+                if (detail != null) ShopDirectionsCard(detail: detail),
                 if (detail?.refusal?.status != null) RefusalStatusCard(state: detail!.refusal),
                 if (_contact.history.isNotEmpty) ContactHistoryCard(contact: _contact),
               ],

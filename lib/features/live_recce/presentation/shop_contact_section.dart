@@ -10,6 +10,7 @@ import '../../../l10n/l10n.dart';
 import '../data/recce_models.dart';
 import '../data/shop_contact_controller.dart';
 import 'recce_bills_screen.dart' show StoredAudioTile, VoiceNotesEditor;
+import 'shop_directions.dart';
 
 /// Shown INSTEAD of the shop's recce screens while the server says the contact of this shop is not confirmed yet ([ShopDetail.contactLocked]).
 /// Only the basic shop details, the call button, the contact verification and the contact history are reachable; every recce panel
@@ -52,6 +53,8 @@ class ShopContactGateScreen extends StatelessWidget {
                   InfoRow(context.ui('Address'), d.address.isEmpty ? '-' : d.address),
                 ]),
               ),
+              const SizedBox(height: 12),
+              ShopDirectionsCard(detail: d),
               const SizedBox(height: 12),
               ShopContactVerificationCard(phone: d.mobile, contact: contact, onConfirmed: onConfirmed, onHeld: onHeld),
               const SizedBox(height: 12),

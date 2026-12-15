@@ -199,7 +199,7 @@ class _LiveShopsScreenState extends State<LiveShopsScreen> {
       if (mode == null || !mounted) return;
       final location = context.read<LocationService>();
       var ok = false;
-      if (mode == TravelMode.publicTransport) {
+      if (TravelMode.noOdometerAtStart(mode)) {
         ok = await tc.start(id, mode, location);
       } else {
         ok = await openStartBikeTravel(context, tc, id, (ev) => tc.start(id, mode, location, evidence: ev));
@@ -252,11 +252,12 @@ class _LiveShopsScreenState extends State<LiveShopsScreen> {
     final travel = tc?.of(widget.projectId!);
     final viaTravel = tc != null && travel?.record != null;
     if (viaTravel && complete) {
-      // Bike-capable record: Complete & End also asks whether return bike travel is still pending.
+      // Started with the bike, or any bike journey recorded: Complete & End also asks whether return bike travel is still pending.
+      final offer = travel!.offersReturnChoice;
       final r = await showCompleteEndDialog(context,
-          body: context.ui('All your shops are submitted. This closes the project for you; it cannot be started again.'), bikeCapable: travel!.record!.bikeCapable);
+          body: context.ui('All your shops are submitted. This closes the project for you; it cannot be started again.'), bikeCapable: offer);
       if (!r.ok || !mounted) return;
-      await _endThroughTravel(tc, travel, complete: true, returnPending: travel.record!.bikeCapable ? r.returnPending : null);
+      await _endThroughTravel(tc, travel, complete: true, returnPending: offer ? r.returnPending : null);
       return;
     }
     final ok = await _confirm(

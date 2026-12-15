@@ -69,7 +69,27 @@ Future<GeoFix> freshFixOf(LocationService service, {Duration timeout = const Dur
     ? (service as StrictLocationService).freshFix(timeout: timeout)
     : service.currentFix(timeout: timeout);
 
-class DeviceLocationService implements LocationService, StrictLocationService {
+/// A location service that can tell whether the app has only the APPROXIMATE location permission (Android 12+ "Approximate",
+/// iOS "Precise: Off"). Optional, like [StrictLocationService], so existing fakes need no change.
+abstract interface class PreciseLocationStatus {
+  Future<bool> approximateOnly();
+}
+
+/// True only when [service] can tell AND the phone reports reduced (approximate) accuracy. Any failure answers false: this is
+/// guidance for the person, never a gate.
+Future<bool> approximateOnlyOf(LocationService service) async {
+  if (service is! PreciseLocationStatus) return false;
+  try {
+    return await (service as PreciseLocationStatus).approximateOnly();
+  } catch (_) {
+    return false;
+  }
+}
+
+class DeviceLocationService implements LocationService, StrictLocationService, PreciseLocationStatus {
+  @override
+  Future<bool> approximateOnly() async => await Geolocator.getLocationAccuracy() == LocationAccuracyStatus.reduced;
+
   /// Location on and permission granted, or a [LocationException] saying why not.
   Future<void> _ensureReady() async {
     if (!await Geolocator.isLocationServiceEnabled()) {

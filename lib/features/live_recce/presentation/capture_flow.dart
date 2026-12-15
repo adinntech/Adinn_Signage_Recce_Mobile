@@ -342,7 +342,7 @@ class _PhotoPreviewState extends State<_PhotoPreview> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        photo.unverified ? 'Location unverified (accuracy ${photo.accuracy.toStringAsFixed(0)} m)' : 'Location captured',
+                        photo.unverified ? context.uf('Location unverified (accuracy {0} m)', [photo.accuracy.toStringAsFixed(0)]) : context.ui('Location captured'),
                         style: TextStyle(fontWeight: FontWeight.w800, color: photo.unverified ? AdinnColors.warning : AdinnColors.success),
                       ),
                     ),
@@ -367,9 +367,18 @@ class _PhotoPreviewState extends State<_PhotoPreview> {
                       ),
                     ),
                   if (photo.unverified)
-                    const Padding(
-                      padding: EdgeInsets.only(top: 6),
-                      child: Text('You can still use this photo, but the reviewer will see the weak location. Retake in an open area for a better fix.', style: TextStyle(color: AdinnColors.muted, fontSize: 12)),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(context.ui('You can still use this photo, but the reviewer will see the weak location. Retake in an open area for a better fix.'), style: const TextStyle(color: AdinnColors.muted, fontSize: 12)),
+                    ),
+                  if (photo.unverified && photo.gps?.approximate == true)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(
+                        context.ui('This app has only approximate location. Precise location is needed: open app settings > Permissions > Location and turn on "Use precise location".'),
+                        key: const Key('preview-approximate'),
+                        style: const TextStyle(color: AdinnColors.warning, fontSize: 12, fontWeight: FontWeight.w600),
+                      ),
                     ),
                   if (widget.otherAngles.isNotEmpty) ...[
                     const SizedBox(height: 4),
