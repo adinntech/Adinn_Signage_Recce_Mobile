@@ -156,7 +156,7 @@ class _Api extends RecceApi {
     _maybeFail();
     lifecycle = _lc(session: 'IN_PROGRESS', canStart: false, bottom: 'END');
     this.mode = mode;
-    final journeyModes = {'WITH_BIKE', 'WITHOUT_BIKE', 'BOTH'};
+    final journeyModes = {'WITH_BIKE', 'BOTH'}; // same rule as the server (Public Transport / older Without Bike: none)
     final open = odometer == null ? null : _journey('j${++_seq}', seq: _seq, start: odometer.km);
     travel = _travel(mode: mode, active: open, can: {'endProjectJourney': odometer != null, 'startProjectJourney': odometer == null && journeyModes.contains(mode)});
     return TravelResult(ProjectLifecycle.fromJson(lifecycle), TravelState.fromJson(travel!, projectId: projectId));
@@ -399,22 +399,24 @@ void main() {
   });
 
   group('project start', () {
-    testWidgets('in-house Start asks with / without bike only; Cancel starts nothing and reads no GPS', (t) async {
+    testWidgets('in-house Start asks With Bike / Public Transport / Both; Cancel starts nothing and reads no GPS', (t) async {
       final rig = await _open(t);
       await t.tap(find.byKey(const ValueKey('project-start')));
       await t.pumpAndSettle();
       expect(find.text('How are you travelling?'), findsOneWidget);
       expect(find.text('Capture odometer and GPS.'), findsOneWidget);
-      expect(find.text('Continue to Recce.'), findsOneWidget);
       expect(find.byKey(const ValueKey('travel-mode-WITH_BIKE')), findsOneWidget);
-      expect(find.byKey(const ValueKey('travel-mode-WITHOUT_BIKE')), findsOneWidget);
-      expect(find.text('Start with Bike'), findsOneWidget);
-      expect(find.text('Start without Bike'), findsOneWidget);
-      // the old three choices are gone from the dialog
+      expect(find.byKey(const ValueKey('travel-mode-PUBLIC_TRANSPORT')), findsOneWidget);
+      expect(find.byKey(const ValueKey('travel-mode-BOTH')), findsOneWidget);
+      expect(find.text('With Bike'), findsOneWidget);
+      expect(find.text('Public Transport'), findsOneWidget);
+      expect(find.text('Both'), findsOneWidget);
+      // the old Without Bike label and the older Bike choice are gone from the dialog
+      expect(find.byKey(const ValueKey('travel-mode-WITHOUT_BIKE')), findsNothing);
       expect(find.byKey(const ValueKey('travel-mode-BIKE')), findsNothing);
-      expect(find.byKey(const ValueKey('travel-mode-PUBLIC_TRANSPORT')), findsNothing);
-      expect(find.byKey(const ValueKey('travel-mode-BOTH')), findsNothing);
+      expect(find.text('Start without Bike'), findsNothing);
       expect(find.byIcon(Icons.two_wheeler), findsWidgets);
+      expect(find.byIcon(Icons.directions_bus), findsOneWidget);
       await t.tap(find.byKey(const ValueKey('travel-mode-cancel')));
       await t.pumpAndSettle();
       expect(rig.api.calls, isEmpty);
@@ -423,22 +425,65 @@ void main() {
       expect(find.byKey(const ValueKey('project-start')), findsOneWidget);
     });
 
-    testWidgets('Start without Bike sends WITHOUT_BIKE with no odometer (after a GPS read) and starts the project', (t) async {
+    testWidgets('Public Transport sends PUBLIC_TRANSPORT with no odometer and shows NO Bike Travel card at all', (t) async {
       final rig = await _open(t);
       await t.tap(find.byKey(const ValueKey('project-start')));
       await t.pumpAndSettle();
-      await t.tap(find.byKey(const ValueKey('travel-mode-WITHOUT_BIKE')));
+      await t.tap(find.byKey(const ValueKey('travel-mode-PUBLIC_TRANSPORT')));
       await t.pumpAndSettle();
-      expect(rig.api.calls, ['start:WITHOUT_BIKE:no-odometer']);
+      expect(rig.api.calls, ['start:PUBLIC_TRANSPORT:no-odometer']);
       expect(rig.api.lastEvidence, isNull);
       expect(rig.gps.reads, 1); // the existing Start GPS read
       expect(find.byKey(const ValueKey('odometer-capture')), findsNothing);
       expect(find.byKey(const ValueKey('project-started')), findsOneWidget);
-      // the Bike Travel card offers a bike journey later
-      expect(find.byKey(const ValueKey('travel-card')), findsOneWidget);
-      expect(find.text('Mode: Started without Bike'), findsOneWidget);
-      expect(find.byKey(const ValueKey('travel-journey-start')), findsOneWidget);
+      // no card, no Start / End Bike Journey, no empty box
+      expect(find.byKey(const ValueKey('travel-card')), findsNothing);
+      expect(find.text('Bike Travel'), findsNothing);
+      expect(find.byKey(const ValueKey('travel-journey-start')), findsNothing);
       expect(find.byKey(const ValueKey('travel-journey-end')), findsNothing);
+    });
+
+    testWidgets('Both + by public transport: no odometer at Start, Bike Travel card offers a journey', (t) async {
+      final rig = await _open(t);
+      await t.tap(find.byKey(const ValueKey('project-start')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const ValueKey('travel-mode-BOTH')));
+      await t.pumpAndSettle();
+      expect(find.text('How are you starting now?'), findsOneWidget);
+      expect(rig.api.calls, isEmpty);
+      await t.tap(find.byKey(const ValueKey('travel-both-transport')));
+      await t.pumpAndSettle();
+      expect(rig.api.calls, ['start:BOTH:no-odometer']);
+      expect(find.byKey(const ValueKey('odometer-capture')), findsNothing);
+      expect(find.byKey(const ValueKey('travel-card')), findsOneWidget);
+      expect(find.text('Mode: Both (Bike + Public Transport)'), findsOneWidget);
+      expect(find.byKey(const ValueKey('travel-journey-start')), findsOneWidget);
+    });
+
+    testWidgets('Both + on the bike: the odometer screen first, then BOTH with evidence; Cancel on the second step starts nothing', (t) async {
+      final rig = await _open(t);
+      await t.tap(find.byKey(const ValueKey('project-start')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const ValueKey('travel-mode-BOTH')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const ValueKey('travel-both-cancel')));
+      await t.pumpAndSettle();
+      expect(rig.api.calls, isEmpty);
+      expect(rig.gps.reads, 0);
+      expect(find.byKey(const ValueKey('project-start')), findsOneWidget);
+      await t.tap(find.byKey(const ValueKey('project-start')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const ValueKey('travel-mode-BOTH')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const ValueKey('travel-both-bike')));
+      await t.pumpAndSettle();
+      await _capture(t);
+      await _type(t, '25');
+      await t.tap(find.byKey(const ValueKey('travel-submit')));
+      await t.pumpAndSettle();
+      expect(rig.api.calls, ['start:BOTH:odometer']);
+      expect(rig.api.lastEvidence!.km, 25);
+      expect(find.byKey(const ValueKey('travel-journey-end')), findsOneWidget);
     });
 
     testWidgets('Start with Bike: Start Project stays disabled until photo + valid reading + fresh GPS, then sends WITH_BIKE + evidence', (t) async {
@@ -648,7 +693,7 @@ void main() {
         ..travel = _travel(journeys: [_journey('j1', end: 52, distance: 27, amount: 94.5)], can: {'startProjectJourney': true});
       final rig = await _open(t, api: api, size: const Size(320, 800));
       expect(find.byKey(const ValueKey('travel-card')), findsOneWidget);
-      expect(find.text('Mode: Bike + Public Transport'), findsOneWidget);
+      expect(find.text('Mode: Both (Bike + Public Transport)'), findsOneWidget);
       expect(find.byKey(const ValueKey('travel-journey-status')), findsOneWidget);
       expect(find.byKey(const ValueKey('journey-j1')), findsOneWidget);
       expect(t.widget<Text>(find.byKey(const ValueKey('travel-totals'))).data, contains('₹94.50'));
@@ -664,8 +709,8 @@ void main() {
       expect(t.takeException(), isNull);
     });
 
-    testWidgets('hidden for Public Transport, Bike-only and vendors', (t) async {
-      for (final mode in ['PUBLIC_TRANSPORT', 'BIKE']) {
+    testWidgets('hidden for Public Transport, the older Without Bike, Bike-only and vendors', (t) async {
+      for (final mode in ['PUBLIC_TRANSPORT', 'WITHOUT_BIKE', 'BIKE']) {
         final api = _Api()
           ..lifecycle = _lc(session: 'IN_PROGRESS', canStart: false, bottom: 'END')
           ..travel = _travel(mode: mode);
@@ -783,18 +828,22 @@ void main() {
   });
 
   group('legacy modes', () {
-    test('server modes old and new parse and label; journeys only in with / without bike and the old Both', () {
+    test('server modes old and new parse and label; new journeys only With Bike and Both', () {
       expect(travelModeLabel('BIKE'), 'Bike');
       expect(travelModeLabel('PUBLIC_TRANSPORT'), 'Public Transport');
-      expect(travelModeLabel('BOTH'), 'Bike + Public Transport');
-      expect(travelModeLabel('WITH_BIKE'), 'Started with Bike');
-      expect(travelModeLabel('WITHOUT_BIKE'), 'Started without Bike');
+      expect(travelModeLabel('BOTH'), 'Both (Bike + Public Transport)');
+      expect(travelModeLabel('WITH_BIKE'), 'With Bike');
+      expect(travelModeLabel('WITHOUT_BIKE'), 'Public Transport');
       for (final m in ['BIKE', 'PUBLIC_TRANSPORT', 'BOTH', 'WITH_BIKE', 'WITHOUT_BIKE']) {
         final st = TravelState.fromJson(_travel(mode: m), projectId: _p);
         expect(st.record!.mode, m);
         expect(st.sessionMode, m);
-        expect(TravelMode.allowsJourneys(st.sessionMode), m == 'BOTH' || m == 'WITH_BIKE' || m == 'WITHOUT_BIKE', reason: m);
+        expect(TravelMode.allowsJourneys(st.sessionMode), m == 'BOTH' || m == 'WITH_BIKE', reason: m);
       }
+      expect(TravelMode.odometerRequiredAtStart('WITH_BIKE'), isTrue);
+      expect(TravelMode.odometerRequiredAtStart('BIKE'), isTrue);
+      expect(TravelMode.odometerRequiredAtStart('BOTH'), isFalse);
+      expect(TravelMode.odometerRequiredAtStart('PUBLIC_TRANSPORT'), isFalse);
       expect(TravelMode.noOdometerAtStart('WITHOUT_BIKE'), isTrue);
       expect(TravelMode.noOdometerAtStart('PUBLIC_TRANSPORT'), isTrue);
       expect(TravelMode.noOdometerAtStart('WITH_BIKE'), isFalse);
@@ -818,11 +867,13 @@ void main() {
       await t.pumpAndSettle();
     }
 
-    testWidgets('Start without Bike, then several bike journeys; ending one never ends or restarts the project', (t) async {
+    testWidgets('Both by public transport, then several bike journeys; ending one never ends or restarts the project', (t) async {
       final rig = await _open(t, size: const Size(360, 900));
       await t.tap(find.byKey(const ValueKey('project-start')));
       await t.pumpAndSettle();
-      await t.tap(find.byKey(const ValueKey('travel-mode-WITHOUT_BIKE')));
+      await t.tap(find.byKey(const ValueKey('travel-mode-BOTH')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const ValueKey('travel-both-transport')));
       await t.pumpAndSettle();
 
       // journey 1: start (own photo + KM + GPS), end lower blocked, end 40
@@ -843,7 +894,7 @@ void main() {
       await journey(t, 'travel-journey-start', '40');
       await journey(t, 'travel-journey-end', '55.5');
 
-      expect(rig.api.calls, ['start:WITHOUT_BIKE:no-odometer', 'journey-start:PROJECT', 'journey-end:j1', 'journey-start:PROJECT', 'journey-end:j2']);
+      expect(rig.api.calls, ['start:BOTH:no-odometer', 'journey-start:PROJECT', 'journey-end:j1', 'journey-start:PROJECT', 'journey-end:j2']);
       expect(find.byKey(const ValueKey('journey-j1')), findsOneWidget);
       expect(find.byKey(const ValueKey('journey-j2')), findsOneWidget);
       expect(find.byKey(const ValueKey('travel-totals')), findsOneWidget);
@@ -866,7 +917,7 @@ void main() {
       await _type(t, '25');
       await t.tap(find.byKey(const ValueKey('travel-submit')));
       await t.pumpAndSettle();
-      expect(find.text('Mode: Started with Bike'), findsOneWidget);
+      expect(find.text('Mode: With Bike'), findsOneWidget);
       await journey(t, 'travel-journey-end', '30');
       expect(rig.api.calls, ['start:WITH_BIKE:odometer', 'journey-end:j1']);
       expect(rig.life.of(_p)!.started, isTrue);
@@ -877,12 +928,23 @@ void main() {
     testWidgets('a journey open in another project blocks Start Bike Journey with a message', (t) async {
       final api = _Api()
         ..lifecycle = _lc(session: 'IN_PROGRESS', canStart: false, bottom: 'END')
-        ..travel = _travel(mode: 'WITHOUT_BIKE', blocked: true);
+        ..travel = _travel(mode: 'BOTH', blocked: true);
       await _open(t, api: api, size: const Size(320, 800));
       expect(find.byKey(const ValueKey('travel-blocked-other')), findsOneWidget);
       expect(find.text('A bike journey is open in another project. End it there first.'), findsOneWidget);
       expect(t.widget<OutlinedButton>(find.byKey(const ValueKey('travel-journey-start'))).onPressed, isNull);
       expect(t.takeException(), isNull);
+    });
+
+    testWidgets('older Without Bike session with an open journey: the card offers End Bike Journey only (never a new one)', (t) async {
+      final api = _Api()
+        ..lifecycle = _lc(session: 'IN_PROGRESS', canStart: false, bottom: 'END')
+        ..travel = _travel(mode: 'WITHOUT_BIKE', active: _journey('j1'), can: {'endProjectJourney': true});
+      await _open(t, api: api);
+      expect(find.byKey(const ValueKey('travel-card')), findsOneWidget);
+      expect(find.byKey(const ValueKey('travel-journey-end')), findsOneWidget);
+      expect(find.byKey(const ValueKey('travel-journey-start')), findsNothing);
+      expect(find.text('Mode: Public Transport'), findsOneWidget);
     });
 
     testWidgets('End with an open journey of a WITH_BIKE session still goes through End Bike Travel', (t) async {
@@ -1110,11 +1172,17 @@ void main() {
         'Journey in progress. Start reading {0} km',
         'How are you travelling?',
         'Start with Bike',
-        'Start without Bike',
+        'With Bike',
+        'Both',
+        'Both (Bike + Public Transport)',
+        'Bus, train or other. No odometer.',
+        'Bike + Public Transport. Record each bike journey.',
+        'How are you starting now?',
+        'On the bike',
+        'By public transport',
+        'Start a bike journey later from the Bike Travel card.',
+        'Bike journeys are not used in Public Transport mode. Choose Both at Start to record bike journeys.',
         'Capture odometer and GPS.',
-        'Continue to Recce.',
-        'Started with Bike',
-        'Started without Bike',
         'A bike journey is open in another project. End it there first.',
         'Get Directions',
         'Shop location not available.',
@@ -1140,8 +1208,9 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.byKey(const ValueKey('project-start')));
       await t.pumpAndSettle();
-      expect(find.text('பைக்குடன் தொடங்கு'), findsOneWidget);
-      expect(find.text('பைக் இல்லாமல் தொடங்கு'), findsOneWidget);
+      expect(find.text('பைக்குடன்'), findsOneWidget);
+      expect(find.text('இரண்டும்'), findsOneWidget);
+      expect(find.text('பொதுப் போக்குவரத்து'), findsOneWidget);
       expect(t.takeException(), isNull);
     });
   });

@@ -36,18 +36,42 @@ String _when(DateTime t) {
 }
 
 String travelModeLabel(String mode) => switch (mode) {
-      TravelMode.withBike => 'Started with Bike',
-      TravelMode.withoutBike => 'Started without Bike',
-      TravelMode.bike => 'Bike',
+      TravelMode.withBike => 'With Bike',
       TravelMode.publicTransport => 'Public Transport',
-      TravelMode.both => 'Bike + Public Transport',
+      TravelMode.both => 'Both (Bike + Public Transport)',
+      // older sessions: the previous Without Bike choice is shown as public transport (the bike was not used at Start)
+      TravelMode.withoutBike => 'Public Transport',
+      TravelMode.bike => 'Bike',
       _ => mode,
     };
 
 /* ---------------------------------------------------------------- mode dialog */
 
-/// Start with Bike / Start without Bike. Null = cancelled (nothing is started, no GPS tracking).
-Future<String?> showTravelModeDialog(BuildContext context) => showDialog<String>(
+/// What the person chose at Start: the server travel mode and whether the Start carries the odometer (on the bike now).
+typedef TravelStartChoice = ({String mode, bool odometer});
+
+/// With Bike / Public Transport / Both. Both asks how the person starts (bike or public transport). Null = cancelled at any step:
+/// nothing is started, no GPS is read, no bike journey is created.
+Future<TravelStartChoice?> showTravelModeDialog(BuildContext context) async {
+  final mode = await _pickDialog(context, 'How are you travelling?', 'travel-mode-cancel', const [
+    (TravelMode.withBike, Icons.two_wheeler, 'With Bike', 'Capture odometer and GPS.'),
+    (TravelMode.publicTransport, Icons.directions_bus, 'Public Transport', 'Bus, train or other. No odometer.'),
+    (TravelMode.both, Icons.commute, 'Both', 'Bike + Public Transport. Record each bike journey.'),
+  ]);
+  if (mode == null) return null;
+  if (mode == TravelMode.withBike) return (mode: mode, odometer: true);
+  if (mode == TravelMode.publicTransport) return (mode: mode, odometer: false);
+  if (!context.mounted) return null;
+  final first = await _pickDialog(context, 'How are you starting now?', 'travel-both-cancel', const [
+    ('travel-both-bike', Icons.two_wheeler, 'On the bike', 'Capture odometer and GPS.'),
+    ('travel-both-transport', Icons.directions_bus, 'By public transport', 'Start a bike journey later from the Bike Travel card.'),
+  ]);
+  if (first == null) return null;
+  return (mode: TravelMode.both, odometer: first == 'travel-both-bike');
+}
+
+/// One compact choice dialog. Option keys: `travel-mode-` + value for travel modes, the value itself for the Both follow-up.
+Future<String?> _pickDialog(BuildContext context, String title, String cancelKey, List<(String, IconData, String, String)> options) => showDialog<String>(
       context: context,
       builder: (ctx) {
         final primary = Theme.of(ctx).colorScheme.primary;
@@ -58,7 +82,7 @@ Future<String?> showTravelModeDialog(BuildContext context) => showDialog<String>
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: primary.withValues(alpha: 0.55))),
                 clipBehavior: Clip.antiAlias,
                 child: InkWell(
-                  key: ValueKey('travel-mode-$mode'),
+                  key: ValueKey(mode.startsWith('travel-') ? mode : 'travel-mode-$mode'),
                   onTap: () => Navigator.pop(ctx, mode),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
@@ -92,13 +116,12 @@ Future<String?> showTravelModeDialog(BuildContext context) => showDialog<String>
             child: SingleChildScrollView(
               padding: const EdgeInsets.fromLTRB(18, 20, 18, 8),
               child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                Text(ctx.ui('How are you travelling?'), textAlign: TextAlign.center, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
+                Text(ctx.ui(title), textAlign: TextAlign.center, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 16),
-                option(TravelMode.withBike, Icons.two_wheeler, 'Start with Bike', 'Capture odometer and GPS.'),
-                option(TravelMode.withoutBike, Icons.directions_walk, 'Start without Bike', 'Continue to Recce.'),
+                for (final o in options) option(o.$1, o.$2, o.$3, o.$4),
                 Align(
                   alignment: Alignment.center,
-                  child: TextButton(key: const ValueKey('travel-mode-cancel'), onPressed: () => Navigator.pop(ctx), child: Text(ctx.ui('Cancel'))),
+                  child: TextButton(key: ValueKey(cancelKey), onPressed: () => Navigator.pop(ctx), child: Text(ctx.ui('Cancel'))),
                 ),
               ]),
             ),
@@ -485,7 +508,9 @@ class TravelCard extends StatelessWidget {
     final completed = lc?.of(projectId)?.completed ?? false;
     final correction = s.can.correct && r.correction != null;
     final returnCard = completed && (r.returnPending || s.can.declareReturn || s.can.finishTravel || s.can.startReturnJourney || s.can.endReturnJourney);
-    final journeyCard = TravelMode.allowsJourneys(s.sessionMode) && !completed && !r.returnPending;
+    // Public Transport (and the older Without Bike) has no bike journeys: no card at all, unless a journey is still open in this
+    // session (e.g. opened by the previous app version), which can always be ended. The server enforces the same rule.
+    final journeyCard = (TravelMode.allowsJourneys(s.sessionMode) || (s.activeJourney != null && s.can.endProjectJourney)) && !completed && !r.returnPending;
     // Journeys only while the project session runs (an open journey can always be ended); starting / ending one never ends the project.
     final journeyActions = journeyCard && ((lc?.of(projectId)?.started ?? false) || s.activeJourney != null);
     if (!correction && !returnCard && !journeyCard) return const SizedBox.shrink();

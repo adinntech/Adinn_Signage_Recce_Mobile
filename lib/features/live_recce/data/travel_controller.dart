@@ -152,11 +152,12 @@ class TravelController extends ChangeNotifier {
   static String slotOf(String projectId, String action) => '$projectId:$action';
 
   /// Project Start with a travel mode. The device location is read FIRST (nothing is sent without a fix). With Bike (and the older
-  /// Bike / Both) carries the odometer evidence; Without Bike (and the older Public Transport) carries none.
+  /// Bike) always carries the odometer evidence; Both carries it only when the person starts on the bike; Public Transport (and the
+  /// older Without Bike) carries none.
   Future<bool> start(String projectId, String mode, LocationService location, {OdometerEvidence? evidence}) {
     final slot = slotOf(projectId, 'start');
     return _act(projectId, slot, () async {
-      if (!TravelMode.noOdometerAtStart(mode) && evidence == null) throw const ApiException(code: 'ODOMETER_REQUIRED', message: 'Odometer photo and reading are required.');
+      if (TravelMode.odometerRequiredAtStart(mode) && evidence == null) throw const ApiException(code: 'ODOMETER_REQUIRED', message: 'Odometer photo and reading are required.');
       final fix = await freshFixOf(location);
       final r = await _api.travelStart(projectId,
           idempotencyKey: _key(slot, evidence), mode: mode, lat: fix.latitude, lng: fix.longitude, accuracy: fix.accuracyM, deviceTime: fix.capturedAt, deviceId: _lifecycle.deviceId, odometer: TravelMode.noOdometerAtStart(mode) ? null : evidence);

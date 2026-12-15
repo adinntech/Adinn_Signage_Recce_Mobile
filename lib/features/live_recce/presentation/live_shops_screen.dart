@@ -195,11 +195,12 @@ class _LiveShopsScreenState extends State<LiveShopsScreen> {
     _starting = true;
     try {
       final id = widget.projectId!;
-      final mode = await showTravelModeDialog(context);
-      if (mode == null || !mounted) return;
+      final choice = await showTravelModeDialog(context);
+      if (choice == null || !mounted) return;
+      final mode = choice.mode;
       final location = context.read<LocationService>();
       var ok = false;
-      if (TravelMode.noOdometerAtStart(mode)) {
+      if (!choice.odometer) {
         ok = await tc.start(id, mode, location);
       } else {
         ok = await openStartBikeTravel(context, tc, id, (ev) => tc.start(id, mode, location, evidence: ev));

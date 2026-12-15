@@ -6,21 +6,26 @@ import 'project_lifecycle_models.dart';
 /// In-house bike travel (odometer evidence). The phone only collects evidence and shows what the server answers: money, verification
 /// and review verdicts belong to the server.
 abstract final class TravelMode {
-  /// Current choices at Project Start (in-house): with the bike (start odometer) or without it (no odometer).
+  /// Current choices at Project Start (in-house): With Bike (start odometer), Public Transport (no odometer, no bike journey) and
+  /// Both = Bike + Public Transport (odometer at Start only when starting on the bike; separate bike journeys during the session).
   static const withBike = 'WITH_BIKE';
-  static const withoutBike = 'WITHOUT_BIKE';
-
-  /// Older values, still read from the server for history and older sessions.
-  static const bike = 'BIKE';
   static const publicTransport = 'PUBLIC_TRANSPORT';
   static const both = 'BOTH';
+
+  /// Older values, still read from the server for history and older sessions (never sent by this app version).
+  static const withoutBike = 'WITHOUT_BIKE';
+  static const bike = 'BIKE';
   static const all = [withBike, withoutBike, bike, publicTransport, both];
 
   /// The Start call carries no odometer evidence for these modes.
   static bool noOdometerAtStart(String mode) => mode == withoutBike || mode == publicTransport;
 
-  /// Sessions in which independent bike journeys can be started / ended while the project stays active.
-  static bool allowsJourneys(String? mode) => mode == withBike || mode == withoutBike || mode == both;
+  /// The Start call must carry the odometer evidence (the session starts on the bike).
+  static bool odometerRequiredAtStart(String mode) => mode == withBike || mode == bike;
+
+  /// Sessions in which a NEW bike journey can be started while the project stays active (same rule as the server). Public Transport
+  /// and the older Without Bike never offer one; an already open journey can still be ended (see [TravelCard]).
+  static bool allowsJourneys(String? mode) => mode == withBike || mode == both;
 
   /// A bike odometer was (or may be) part of this mode.
   static bool bikeCapable(String? mode) => mode == withBike || mode == bike || mode == both;
@@ -284,7 +289,7 @@ String travelErrorText(ApiException e) => switch (e.code) {
       'PHOTO_TOO_OLD' => 'The photo is too old. Take a new photo.',
       'PHOTO_TIME_INVALID' => 'The photo time is not valid. Take a new photo.',
       'BIKE_JOURNEY_ACTIVE' => 'Another bike journey is still open. End it first.',
-      'TRAVEL_MODE_NOT_BOTH' => 'Bike journeys can be started and ended only in Bike + Public Transport mode.',
+      'TRAVEL_MODE_NOT_BOTH' => 'Bike journeys are not used in Public Transport mode. Choose Both at Start to record bike journeys.',
       'RETURN_TRAVEL_NOT_PENDING' => 'Return travel is not pending for this project.',
       'RETURN_EVIDENCE_OR_NO_FURTHER' => 'Record a return bike journey, or choose No further return bike travel.',
       'PROJECT_STILL_ACTIVE' => 'End the project first.',
