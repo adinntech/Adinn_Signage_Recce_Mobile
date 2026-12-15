@@ -40,6 +40,7 @@ GeoFix _fixOf(Position p) => GeoFix(
   longitude: p.longitude,
   accuracyM: p.accuracy,
   capturedAt: p.timestamp.toLocal(),
+  isMocked: p.isMocked,
 );
 
 /// Reads the device GPS. Everything stays on the device; nothing is sent to

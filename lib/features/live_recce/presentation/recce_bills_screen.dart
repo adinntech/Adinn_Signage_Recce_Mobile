@@ -15,7 +15,9 @@ import 'package:record/record.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/common_widgets.dart';
+import '../../../data/services/location_service.dart';
 import '../../../l10n/l10n.dart';
+import '../../photos/gps_camera.dart';
 import '../data/recce_bill_models.dart';
 import '../data/recce_bills_controller.dart';
 import '../data/recce_models.dart' show formatInr;
@@ -23,7 +25,10 @@ import '../data/recce_models.dart' show formatInr;
 /* ================================================================== pickers (shared by the form and the edit sheet) */
 
 /// Picks bill pictures / PDFs. Camera = one photo, Gallery = several pictures, PDF = several PDFs.
-Future<List<LocalBillFile>> pickBillFiles(BuildContext context) async {
+///
+/// A CAMERA photo carries its own fresh GPS read when it is accepted (2026-12-15) and is refused without one (the person sees why and
+/// can Retry / Open settings). A gallery picture or a PDF gets no location and is never changed. [service] / [shooter] are test hooks.
+Future<List<LocalBillFile>> pickBillFiles(BuildContext context, {LocationService? service, CameraShooter? shooter}) async {
   final source = await showModalBottomSheet<String>(
     context: context,
     builder: (ctx) => SafeArea(
@@ -34,10 +39,13 @@ Future<List<LocalBillFile>> pickBillFiles(BuildContext context) async {
       ]),
     ),
   );
-  if (source == null) return const [];
+  if (source == null || !context.mounted) return const [];
   try {
+    if (source == 'camera') {
+      final shot = await captureCameraWithGps(context, systemCamera: true, service: service, shooter: shooter);
+      return shot == null ? const [] : [LocalBillFile(path: shot.file.path, name: _nameOf(shot.file, 'jpg'), gps: shot.gps)];
+    }
     final List<XFile> picked = switch (source) {
-      'camera' => [?await ImagePicker().pickImage(source: ImageSource.camera, preferredCameraDevice: CameraDevice.rear, maxWidth: 2400, maxHeight: 2400, imageQuality: 85)],
       'gallery' => await ImagePicker().pickMultiImage(maxWidth: 2400, maxHeight: 2400, imageQuality: 85),
       _ => await fs.openFiles(acceptedTypeGroups: const [fs.XTypeGroup(label: 'PDF', extensions: ['pdf'], mimeTypes: ['application/pdf'])]),
     };

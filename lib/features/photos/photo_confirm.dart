@@ -7,6 +7,7 @@ import 'package:image_picker/image_picker.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/app_file_row.dart';
 import '../../l10n/l10n.dart';
+import 'camera_gps.dart';
 import 'rear_camera.dart';
 
 /// What the person decided on the photo preview.
@@ -22,15 +23,20 @@ enum PhotoConfirmChoice { ok, retake }
 /// Nothing is saved or uploaded here: only the picture the person confirmed leaves this function. The caller owns the
 /// target (shop / board / angle) and must read it BEFORE calling, so a slow capture never lands on another board.
 /// [shooter] replaces the camera in tests.
+///
+/// [gps] (2026-12-15): the capture's own location request, started at the shutter and RESET for every retake, so a discarded
+/// picture's fix is never reused. After an OK the caller reads it with `gps.resolve(...)`.
 Future<XFile?> captureConfirmedSitePhoto(
   BuildContext context, {
   String? boardName,
   int maxWidth = 2048,
+  ShutterGps? gps,
   @visibleForTesting Future<XFile?> Function(BuildContext context)? shooter,
 }) async {
   while (true) {
     if (!context.mounted) return null;
-    final shot = await (shooter != null ? shooter(context) : captureSitePhoto(context, maxWidth: maxWidth));
+    gps?.reset();
+    final shot = await (shooter != null ? shooter(context) : captureSitePhoto(context, maxWidth: maxWidth, gps: gps));
     if (shot == null) return null; // camera closed
     if (!context.mounted) {
       _discardCandidate(shot.path);

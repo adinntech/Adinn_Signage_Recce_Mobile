@@ -8,7 +8,8 @@ import '../../core/theme/app_theme.dart';
 import '../../features/live_recce/data/live_services.dart';
 import '../../features/live_recce/data/sales_manager_controller.dart';
 import '../../l10n/l10n.dart';
-import '../photos/rear_camera.dart';
+import '../../data/services/location_service.dart';
+import '../photos/gps_camera.dart';
 
 /// Takes the visiting card picture with the camera only (2026-12-08: no gallery), the rear lens preferred; the system camera screen has
 /// its own Retake / OK. null = cancelled. The section always passes [ImageSource.camera].
@@ -49,7 +50,7 @@ const salesCardMaxBytes = 3 * 1024 * 1024;
 /// "Sales Manager Details" section of the board editor: four OPTIONAL, independent parts (name, email, phone, visiting card photo) kept
 /// once per shop of the project. Every media line and board of the shop shows the same record. Nothing here is a readiness item.
 class SalesManagerSection extends StatefulWidget {
-  const SalesManagerSection({super.key, required this.shopId, required this.enabled, this.picker});
+  const SalesManagerSection({super.key, required this.shopId, required this.enabled, this.picker, this.locationService});
 
   final String shopId;
   final bool enabled;
@@ -57,6 +58,10 @@ class SalesManagerSection extends StatefulWidget {
   /// Test / override hook. null (production) = the in-app rear-first camera (`captureSitePhoto`), because the system camera app
   /// behind `image_picker` ignores the rear hint on many phones and reopens the front lens.
   final CardPicker? picker;
+
+  /// Test hook for the phone's location. With a [picker] hook and no [locationService] the legacy test path skips GPS (the old tests
+  /// never had a location); production (both null) always reads a fresh fix at the shutter and refuses the card without one.
+  final LocationService? locationService;
 
   @override
   State<SalesManagerSection> createState() => _SalesManagerSectionState();
@@ -163,8 +168,16 @@ class _SalesManagerSectionState extends State<SalesManagerSection> {
     final Uint8List bytes;
     try {
       final custom = widget.picker;
-      x = custom != null ? await custom(ImageSource.camera) : await captureSitePhoto(context, maxWidth: 1600);
-      if (x == null || !mounted) return; // cancelled: the saved card stays
+      if (custom != null && widget.locationService == null) {
+        x = await custom(ImageSource.camera);
+      } else {
+        // 2026-12-15: a visiting-card photo is a camera capture, so it carries its own fresh GPS read at the shutter. No fix (denied /
+        // off / timeout) = no card (the saved one stays); the person sees why with Retry / Open settings. The fix is not sent: the
+        // card endpoint has no place for it (it is a supporting document, not site evidence).
+        final shot = await captureCameraWithGps(context, maxWidth: 1600, preview: false, service: widget.locationService, shooter: custom == null ? null : (ctx, g) => custom(ImageSource.camera));
+        x = shot?.file;
+      }
+      if (x == null || !mounted) return; // cancelled or no location: the saved card stays
       bytes = await x.readAsBytes();
     } on PlatformException catch (e) {
       if (!mounted) return;

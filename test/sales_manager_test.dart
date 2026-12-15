@@ -12,6 +12,8 @@ import 'package:signage_recce/core/network/token_manager.dart';
 import 'package:signage_recce/core/storage/session_store.dart';
 import 'package:signage_recce/core/theme/app_theme.dart';
 import 'package:signage_recce/data/catalog/signage_catalog.dart';
+import 'package:signage_recce/data/models/models.dart' show GeoFix;
+import 'package:signage_recce/data/services/location_service.dart';
 import 'package:signage_recce/data/storage/local_store.dart';
 import 'package:signage_recce/features/board/board_editor_screen.dart';
 import 'package:signage_recce/features/board/sales_manager_section.dart';
@@ -29,6 +31,22 @@ import 'package:signage_recce/state/app_controller.dart';
 
 /// Optional sales manager details of a shop (2026-12-07): the phone's controller and section against a fake server that behaves like the
 /// real one (one record per shop, omitted field kept, empty string clears). No backend, no network.
+
+class _CardLoc implements LocationService {
+  _CardLoc(List<Object> script) : script = [...script];
+  final List<Object> script;
+  int calls = 0;
+  @override
+  Future<GeoFix> currentFix({Duration timeout = const Duration(seconds: 20)}) async {
+    calls++;
+    final n = script.first;
+    if (n is GeoFix) return n;
+    throw n;
+  }
+
+  @override
+  Future<bool> openSettings({bool appSettings = false}) async => true;
+}
 
 class _Rec {
   String name = '', email = '', phone = '';
@@ -414,6 +432,30 @@ void main() {
       expect(r.api.server['s1']!.card, isNull);
       expect(r.api.server['s1']!.name, 'Arun');
       expect(find.text('Add Visiting Card Photo'), findsOneWidget);
+    });
+
+    testWidgets('visiting card is a camera capture: it needs its own fresh GPS fix; no location = no card (2026-12-15)', (t) async {
+      final r = _rig();
+      r.api.server['s1'] = _Rec()..name = 'Arun';
+      final loc = _CardLoc([const LocationException(LocationIssue.permissionDenied, 'Location permission is needed to capture GPS.')]);
+      Future<XFile?> picker(ImageSource s) async => XFile.fromData(_png, name: 'c.png');
+      await t.pumpWidget(_host(r.services, SalesManagerSection(shopId: 's1', enabled: true, picker: picker, locationService: loc)));
+      await _settle(t);
+      await t.tap(find.byKey(const Key('sm_card_add')));
+      await _settle(t);
+      expect(find.text('Location is needed'), findsOneWidget);
+      await t.tap(find.byKey(const Key('gps-cancel')));
+      await _settle(t);
+      expect(r.api.uploads, 0); // refused: nothing stored
+      expect(r.api.server['s1']!.card, isNull);
+      loc.script
+        ..clear()
+        ..add(GeoFix(latitude: 13.04, longitude: 80.23, accuracyM: 9, capturedAt: DateTime.now()));
+      await t.tap(find.byKey(const Key('sm_card_add')));
+      await _settle(t);
+      expect(r.api.uploads, 1); // a fresh fix was read for this capture
+      expect(loc.calls, 2);
+      expect(r.api.server['s1']!.card, _png);
     });
 
     testWidgets('visiting card: refused permission, a missing camera and a failed upload keep the saved card; Retry stores the new one', (t) async {

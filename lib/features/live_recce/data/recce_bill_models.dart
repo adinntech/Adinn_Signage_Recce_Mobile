@@ -4,6 +4,8 @@
 /// Operations approves a bill on the web, the server then moves its amount into `settled` and the outstanding drops.
 library;
 
+import '../../photos/camera_gps.dart' show CaptureGps;
+
 typedef BillJson = Map<String, dynamic>;
 
 int? _paiseOf(dynamic v) => v is num && v.isFinite ? (v * 100).round() : null;
@@ -186,9 +188,13 @@ class RecceBillList {
 
 /// A file picked on the phone, not yet uploaded.
 class LocalBillFile {
-  const LocalBillFile({required this.path, required this.name});
+  const LocalBillFile({required this.path, required this.name, this.gps});
   final String path;
   final String name;
+
+  /// The camera capture's own location (null for a gallery picture or a PDF: those never get one). Kept on the phone with the row;
+  /// the bill / return endpoints have no field for it yet, so it is not uploaded.
+  final CaptureGps? gps;
   String get extension {
     final i = name.lastIndexOf('.');
     return i < 0 ? '' : name.substring(i + 1).toLowerCase();

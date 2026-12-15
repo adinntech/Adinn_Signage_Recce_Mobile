@@ -18,6 +18,7 @@ import 'notifications_controller.dart';
 import 'recce_api.dart';
 import 'recce_controllers.dart';
 import 'project_lifecycle_controller.dart';
+import 'travel_controller.dart';
 import 'sales_manager_controller.dart';
 import 'push_registrar.dart';
 import 'tracking_controller.dart';
@@ -43,11 +44,13 @@ class LiveServices {
     required this.catalog,
     required this.marked,
     required this.lifecycle,
+    TravelController? travelPart,
     this.tracking,
     this.push,
   }) {
     // The thread read in a shop also reads that shop's message notifications; new "shops added" news reads the shop list again.
     salesManagers = SalesManagerHub(api);
+    travel = travelPart ?? TravelController(api, lifecycle);
     chat.onThreadRead ??= notifications.markSiteMessagesRead;
     notifications.onNewShops ??= () => shops.load(silent: true);
     notifications.onReviewed ??= () {
@@ -91,6 +94,7 @@ class LiveServices {
     ProjectLifecycleController? lifecycle,
     TrackingController? tracking,
     PushRegistrar? push,
+    TravelController? travel,
   }) : this._(
           auth: auth,
           api: api,
@@ -104,6 +108,7 @@ class LiveServices {
           tracking: tracking,
           push: push,
           lifecycle: lifecycle ?? ProjectLifecycleController(api, queue: queue, tracking: tracking),
+          travelPart: travel,
         );
 
   final LiveAuthController auth;
@@ -116,6 +121,9 @@ class LiveServices {
 
   /// Start / End / Complete & End of each project of this login (server state).
   final ProjectLifecycleController lifecycle;
+
+  /// In-house bike travel (odometer evidence) of each project; used by RECCE_EXECUTIVE logins only.
+  late final TravelController travel;
 
   /// The single device-level GPS tracking of every active project session (null in tests that do not need it).
   final TrackingController? tracking;
@@ -181,6 +189,7 @@ class LiveServices {
       unawaited(push?.register(tracking?.deviceId ?? ''));
       shops.load();
       lifecycle.loadAll();
+      if (auth.user?.role == LiveRole.recceExecutive) travel.loadPending();
     } // skipped when the person signed out while the queue was being cleared
   }
 
@@ -189,6 +198,7 @@ class LiveServices {
   void clearLive() {
     shops.reset();
     lifecycle.reset();
+    travel.reset();
     unawaited(tracking?.stopAll());
     salesManagers.reset();
     chat.reset();

@@ -115,6 +115,20 @@ class ProjectLifecycleController extends ChangeNotifier {
     }
   }
 
+  /// The lifecycle answer of a travel start / end (the travel endpoints return it too): stored exactly like a lifecycle answer.
+  void adopt(ProjectLifecycle p, {bool started = false}) {
+    _byProject[p.projectId] = p;
+    _errors.remove(p.projectId);
+    notifyListeners();
+    _syncTracking();
+    if (started) _queue?.retryWaitingForStart();
+  }
+
+  /// A fresh GPS reading for an End done through the travel endpoints (same rules as [end]).
+  Future<({Map<String, dynamic>? gps, Map<String, dynamic>? unavailable})> endLocationFor(LocationService? location) => _endLocation(location);
+
+  String? get deviceId => _tracking?.deviceId;
+
   Future<bool> end(String projectId, {LocationService? location}) => _act(projectId, 'end', () async {
         final l = await _endLocation(location);
         return _api.endProject(projectId, idempotencyKey: _key(projectId, 'end'), gps: l.gps, locationUnavailable: l.unavailable, deviceId: _tracking?.deviceId);

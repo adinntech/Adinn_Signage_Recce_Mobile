@@ -17,6 +17,7 @@ import 'features/live_recce/data/dashboard_controller.dart';
 import 'features/live_recce/data/live_services.dart';
 import 'features/live_recce/data/notifications_controller.dart';
 import 'features/live_recce/data/project_lifecycle_controller.dart';
+import 'features/live_recce/data/travel_controller.dart';
 import 'features/live_recce/data/tracking_controller.dart';
 import 'features/live_recce/data/recce_controllers.dart';
 import 'features/live_recce/data/upload_queue.dart';
@@ -97,6 +98,7 @@ class _AdinnRecceAppState extends State<AdinnRecceApp> {
           ChangeNotifierProvider<UploadQueue>.value(value: widget.live!.queue),
           ChangeNotifierProvider<ShopListController>.value(value: widget.live!.shops),
           ChangeNotifierProvider<ProjectLifecycleController>.value(value: widget.live!.lifecycle),
+          ChangeNotifierProvider<TravelController>.value(value: widget.live!.travel),
           if (widget.live!.tracking != null) ChangeNotifierProvider<TrackingController>.value(value: widget.live!.tracking!),
           ChangeNotifierProvider<ChatHub>.value(value: widget.live!.chat),
           ChangeNotifierProvider<FieldDashboardController>.value(value: widget.live!.dashboard),

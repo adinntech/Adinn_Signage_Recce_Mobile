@@ -328,6 +328,7 @@ class GeoFix {
     required this.longitude,
     required this.accuracyM,
     required this.capturedAt,
+    this.isMocked = false,
   });
 
   final double latitude;
@@ -336,6 +337,9 @@ class GeoFix {
   /// Horizontal accuracy radius in metres (68% confidence).
   final double accuracyM;
   final DateTime capturedAt;
+
+  /// The phone reported this position as coming from a mock (fake) location provider. Not part of [toJson] (not stored).
+  final bool isMocked;
 
   /// "10.86270" / "78.68970"
   String get latText => latitude.toStringAsFixed(5);

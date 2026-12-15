@@ -12,6 +12,9 @@ import '../data/chat_controller.dart';
 import '../data/dashboard_controller.dart';
 import '../data/notifications_controller.dart';
 import '../data/project_lifecycle_controller.dart';
+import '../data/travel_controller.dart';
+import '../data/travel_models.dart';
+import 'travel_screens.dart';
 import '../data/tracking_controller.dart';
 import 'tracking_status_screen.dart';
 import '../data/project_lifecycle_models.dart';
@@ -75,7 +78,11 @@ class _LiveShopsScreenState extends State<LiveShopsScreen> {
   Future<void> _loadLifecycle() async {
     final id = widget.projectId;
     if (!mounted || id == null || id.isEmpty) return;
-    await context.read<ProjectLifecycleController?>()?.load(id);
+    final travel = isInHouseTravelUser(context) ? context.read<TravelController>().load(id) : null;
+    await Future.wait([
+      ?context.read<ProjectLifecycleController?>()?.load(id),
+      ?travel,
+    ]);
   }
 
   /// In-house login on one project: its suspense is read when the screen opens and on pull-to-refresh (never on a rebuild).
@@ -180,9 +187,37 @@ class _LiveShopsScreenState extends State<LiveShopsScreen> {
       ..showSnackBar(SnackBar(content: Text(text), action: action));
   }
 
+  var _starting = false;
+
+  /// In-house login: the travel mode is asked first (Cancel starts nothing). A vendor keeps the plain Start below.
+  Future<void> _startInHouse(TravelController tc) async {
+    if (_starting) return; // double tap
+    _starting = true;
+    try {
+      final id = widget.projectId!;
+      final mode = await showTravelModeDialog(context);
+      if (mode == null || !mounted) return;
+      final location = context.read<LocationService>();
+      var ok = false;
+      if (mode == TravelMode.publicTransport) {
+        ok = await tc.start(id, mode, location);
+      } else {
+        ok = await openStartBikeTravel(context, tc, id, (ev) => tc.start(id, mode, location, evidence: ev));
+        if (!mounted) return;
+        if (!ok) return; // cancelled or still failing: the screen already showed why
+      }
+      if (!mounted || ok) return;
+      final msg = tc.error(id);
+      if (msg != null) _say(context.ui(msg));
+    } finally {
+      _starting = false;
+    }
+  }
+
   Future<void> _start() async {
     final lc = _lc(context);
     if (lc == null) return;
+    if (isInHouseTravelUser(context)) return _startInHouse(context.read<TravelController>());
     final ok = await lc.start(widget.projectId!, context.read<LocationService>());
     if (!mounted || ok) return;
     final msg = lc.error(widget.projectId!);
@@ -213,6 +248,17 @@ class _LiveShopsScreenState extends State<LiveShopsScreen> {
       _say(context.uf('{0} photo(s) are still uploading. Wait until they finish, then complete.', [waiting]));
       return;
     }
+    final tc = isInHouseTravelUser(context) ? context.read<TravelController>() : null;
+    final travel = tc?.of(widget.projectId!);
+    final viaTravel = tc != null && travel?.record != null;
+    if (viaTravel && complete) {
+      // Bike-capable record: Complete & End also asks whether return bike travel is still pending.
+      final r = await showCompleteEndDialog(context,
+          body: context.ui('All your shops are submitted. This closes the project for you; it cannot be started again.'), bikeCapable: travel!.record!.bikeCapable);
+      if (!r.ok || !mounted) return;
+      await _endThroughTravel(tc, travel, complete: true, returnPending: travel.record!.bikeCapable ? r.returnPending : null);
+      return;
+    }
     final ok = await _confirm(
       context.ui(complete ? 'Complete & End' : 'End'),
       complete
@@ -223,10 +269,31 @@ class _LiveShopsScreenState extends State<LiveShopsScreen> {
       context.ui(complete ? 'Complete & End' : 'End'),
     );
     if (!ok || !mounted) return;
+    if (viaTravel) {
+      await _endThroughTravel(tc, travel!, complete: false);
+      return;
+    }
     final done = complete ? await lc.completeAndEnd(widget.projectId!, location: context.read<LocationService>()) : await lc.end(widget.projectId!, location: context.read<LocationService>());
     if (!mounted || done) return;
     final msg = lc.error(widget.projectId!);
     if (msg != null) _say(msg);
+  }
+
+  /// End / Complete & End of an in-house session that has a travel record: an open bike journey needs the End Bike Travel evidence.
+  Future<void> _endThroughTravel(TravelController tc, TravelState travel, {required bool complete, bool? returnPending}) async {
+    final id = widget.projectId!;
+    final location = context.read<LocationService>();
+    final open = travel.activeJourney;
+    var ok = false;
+    if (open != null) {
+      ok = await openEndBikeTravel(context, tc, id, open, (ev) => tc.end(id, location, evidence: ev, complete: complete, returnTravelPending: returnPending), action: complete ? 'complete-end' : 'end');
+      if (!mounted || ok) return;
+    } else {
+      ok = await tc.end(id, location, complete: complete, returnTravelPending: returnPending);
+    }
+    if (!mounted || ok) return;
+    final msg = tc.error(id);
+    if (msg != null) _say(context.ui(msg));
   }
 
   /// Top of the shop list: the project state of this login and the Start button (filled while it can be started, an outlined
@@ -361,7 +428,8 @@ class _LiveShopsScreenState extends State<LiveShopsScreen> {
     if (!list.loaded && list.error != null) return ErrorRetry(message: list.error!, onRetry: list.load);
     final suspense = _suspenseHeader(context);
     final start = _startBar(context);
-    final tops = <Widget>[?start, ?suspense];
+    final travelCard = widget.projectId != null && isInHouseTravelUser(context) ? TravelCard(projectId: widget.projectId!) : null;
+    final tops = <Widget>[?start, ?travelCard, ?suspense];
     final header = tops.isEmpty ? null : (tops.length == 1 ? tops.first : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: tops));
     final skip = header == null ? 0 : 1;
     return RefreshIndicator(

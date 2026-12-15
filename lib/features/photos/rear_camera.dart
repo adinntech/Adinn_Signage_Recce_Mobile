@@ -4,19 +4,27 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
+import 'camera_gps.dart';
+
 /// Site-photo capture that always STARTS on the rear camera. The system camera app that `image_picker` opens ignores the
 /// "rear" hint on many phones and reopens the last used (front) lens, so this screen opens the rear lens itself. The person can
 /// still flip to the front lens with the button.
 ///
 /// Returns the photo, or null when the person closes the screen. When this camera cannot start (no camera, permission, web)
 /// it falls back to the system camera app, so capture never stops working because of this screen.
-Future<XFile?> captureSitePhoto(BuildContext context, {int maxWidth = 2048, int imageQuality = 85}) async {
+///
+/// [gps] (2026-12-15): the capture's own location request. This screen starts it AT the shutter tap, in parallel with the exposure
+/// (one fresh one-shot read, never while the preview is only open). The system-camera fallback cannot report its shutter, so the
+/// request starts the moment the picture comes back. The caller then reads it with `gps.resolve(...)`.
+Future<XFile?> captureSitePhoto(BuildContext context, {int maxWidth = 2048, int imageQuality = 85, ShutterGps? gps}) async {
   if (!kIsWeb) {
-    final result = await Navigator.of(context).push<Object?>(MaterialPageRoute(fullscreenDialog: true, builder: (_) => const RearCameraScreen()));
+    final result = await Navigator.of(context).push<Object?>(MaterialPageRoute(fullscreenDialog: true, builder: (_) => RearCameraScreen(gps: gps)));
     if (result is XFile) return result;
     if (result is! _CameraUnavailable) return null; // closed by the person
   }
-  return ImagePicker().pickImage(source: ImageSource.camera, preferredCameraDevice: CameraDevice.rear, maxWidth: maxWidth.toDouble(), maxHeight: maxWidth.toDouble(), imageQuality: imageQuality);
+  final shot = await ImagePicker().pickImage(source: ImageSource.camera, preferredCameraDevice: CameraDevice.rear, maxWidth: maxWidth.toDouble(), maxHeight: maxWidth.toDouble(), imageQuality: imageQuality);
+  if (shot != null) gps?.begin(); // the system camera has no shutter callback: the fix is read as it returns
+  return shot;
 }
 
 class _CameraUnavailable {
@@ -34,7 +42,10 @@ CameraDescription? pickStartCamera(List<CameraDescription> all) {
 }
 
 class RearCameraScreen extends StatefulWidget {
-  const RearCameraScreen({super.key});
+  const RearCameraScreen({super.key, this.gps});
+
+  /// Started at the shutter tap (see [captureSitePhoto]).
+  final ShutterGps? gps;
 
   @override
   State<RearCameraScreen> createState() => _RearCameraScreenState();
@@ -123,6 +134,8 @@ class _RearCameraScreenState extends State<RearCameraScreen> with WidgetsBinding
     setState(() => _taking = true);
     try {
       HapticFeedback.selectionClick();
+      widget.gps?.reset(); // every shutter press is a new capture: a failed earlier press leaves nothing behind
+      widget.gps?.begin(); // the capture's own fresh fix, requested at the shutter and read in parallel with the exposure
       final shot = await c.takePicture();
       if (mounted) Navigator.of(context).pop(shot);
     } catch (_) {

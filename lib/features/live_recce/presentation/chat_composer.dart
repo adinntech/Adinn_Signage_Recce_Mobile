@@ -9,6 +9,8 @@ import '../data/chat_controller.dart';
 import '../data/recce_controllers.dart';
 import '../data/recce_models.dart';
 import 'chat_bubbles.dart';
+import '../../../data/services/location_service.dart';
+import '../../photos/gps_camera.dart';
 import 'chat_ref_picker.dart';
 
 /// Picks ONE picture from the camera or the gallery. Tests give a fake one (no camera, no gallery).
@@ -19,11 +21,15 @@ Future<XFile?> pickChatImage(ImageSource source) => ImagePicker().pickImage(sour
 /// The box under the thread: text (2000 characters at most), one picture, and the references. The draft lives in the
 /// [ShopChatController], so it is still there after a change of tab. Send is only active when the message is allowed.
 class ChatComposer extends StatefulWidget {
-  const ChatComposer({super.key, required this.chat, required this.shop, this.picker = pickChatImage});
+  const ChatComposer({super.key, required this.chat, required this.shop, this.picker = pickChatImage, this.locationService});
 
   final ShopChatController chat;
   final ShopDetailController shop;
   final ChatImagePicker picker;
+
+  /// Test hook for the phone's location. A camera photo is read together with a fresh GPS fix when [picker] is the real one (or this
+  /// is given); a test picker without a location service keeps the old path.
+  final LocationService? locationService;
 
   @override
   State<ChatComposer> createState() => _ChatComposerState();
@@ -65,7 +71,15 @@ class _ChatComposerState extends State<ChatComposer> {
     );
     if (source == null || !mounted) return;
     try {
-      final file = await widget.picker(source);
+      final XFile? file;
+      if (source == ImageSource.camera && (widget.picker == pickChatImage || widget.locationService != null)) {
+        // 2026-12-15: a chat CAMERA photo carries its own fresh GPS read when accepted and is refused without one. A gallery picture
+        // gets no location. The chat message endpoint has no field for it, so it is not uploaded.
+        final shot = await captureCameraWithGps(context, systemCamera: true, service: widget.locationService, shooter: widget.picker == pickChatImage ? null : (ctx, g) => widget.picker(ImageSource.camera));
+        file = shot?.file;
+      } else {
+        file = await widget.picker(source);
+      }
       if (file == null || !mounted) return;
       chat.setDraftImage(file.path, file.name, await file.length());
     } on PlatformException {

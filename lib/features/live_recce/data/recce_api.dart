@@ -17,6 +17,7 @@ import 'recce_bill_models.dart';
 import 'recce_return_models.dart' show RecceReturn, RecceReturnList;
 import 'project_lifecycle_models.dart';
 import 'recce_models.dart';
+import 'travel_models.dart';
 
 String newClientId() => 'c${DateTime.now().microsecondsSinceEpoch}${Random().nextInt(1 << 31)}';
 
@@ -482,6 +483,73 @@ class RecceApi {
       _run(() async => ProjectLifecycle.fromJson(_data(await _dio.post<dynamic>('/recce/projects/$projectId/lifecycle/end', data: _endBody(idempotencyKey, gps, locationUnavailable, deviceId)))));
   Future<ProjectLifecycle> completeProject(String projectId, {required String idempotencyKey, Map<String, dynamic>? gps, Map<String, dynamic>? locationUnavailable, String? deviceId}) =>
       _run(() async => ProjectLifecycle.fromJson(_data(await _dio.post<dynamic>('/recce/projects/$projectId/lifecycle/complete-end', data: _endBody(idempotencyKey, gps, locationUnavailable, deviceId)))));
+
+  /* ---- in-house bike travel (RECCE_EXECUTIVE only; odometer evidence) ---- */
+  String _travel(String projectId) => '/recce/travel/projects/${Uri.encodeComponent(projectId)}';
+
+  Future<TravelState> travelState(String projectId) => _run(() async => TravelState.fromJson(_data(await _dio.get<dynamic>(_travel(projectId))), projectId: projectId));
+
+  Future<List<TravelPendingItem>> travelPending() => _run(() async {
+        final d = _data(await _dio.get<dynamic>('/recce/travel/pending'));
+        return [for (final e in (d['items'] is List ? d['items'] as List : const [])) if (e is Map) TravelPendingItem.fromJson(Map<String, dynamic>.from(e))];
+      });
+
+  /// Multipart `meta` (JSON) + optional `odometer` photo. The same idempotency key inside [meta] returns the first result on a retry.
+  Future<Json> _travelForm(String path, Map<String, dynamic> meta, {String? photoPath}) => _run(() async {
+        final form = FormData();
+        form.fields.add(MapEntry('meta', jsonEncode(meta)));
+        if (photoPath != null) {
+          final ext = photoPath.toLowerCase().endsWith('.png') ? 'png' : 'jpg';
+          form.files.add(MapEntry('odometer', await MultipartFile.fromFile(photoPath, filename: 'odometer.$ext', contentType: DioMediaType('image', ext == 'png' ? 'png' : 'jpeg'))));
+        }
+        return _data(await _dio.post<dynamic>(path, data: form));
+      });
+
+  TravelState _travelOnly(Json d, String projectId) => TravelState.fromJson(d['travel'] is Map ? Map<String, dynamic>.from(d['travel'] as Map) : d, projectId: projectId);
+  TravelResult _travelResult(Json d, String projectId) => TravelResult(d['lifecycle'] is Map ? ProjectLifecycle.fromJson(Map<String, dynamic>.from(d['lifecycle'] as Map)) : null, _travelOnly(d, projectId));
+
+  Future<TravelResult> travelStart(String projectId, {required String idempotencyKey, required String mode, required double lat, required double lng, required double accuracy, DateTime? deviceTime, String? deviceId, OdometerEvidence? odometer}) async => _travelResult(
+        await _travelForm('${_travel(projectId)}/start', {
+          'idempotencyKey': idempotencyKey,
+          'mode': mode,
+          'gps': {'lat': lat, 'lng': lng, 'accuracy': accuracy, if (deviceTime != null) 'deviceTime': deviceTime.toUtc().toIso8601String()},
+          'deviceId': ?deviceId,
+          if (odometer != null) 'odometer': odometer.toMeta(),
+        }, photoPath: odometer?.path),
+        projectId,
+      );
+
+  /// End or Complete & End through the travel record ([complete] picks `/complete-end`).
+  Future<TravelResult> travelEnd(String projectId, {required String idempotencyKey, required bool complete, Map<String, dynamic>? gps, Map<String, dynamic>? locationUnavailable, String? deviceId, OdometerEvidence? odometer, bool? returnTravelPending}) async => _travelResult(
+        await _travelForm('${_travel(projectId)}/${complete ? 'complete-end' : 'end'}', {
+          ..._endBody(idempotencyKey, gps, locationUnavailable, deviceId),
+          if (odometer != null) 'odometer': odometer.toMeta(),
+          'returnTravelPending': ?returnTravelPending,
+        }, photoPath: odometer?.path),
+        projectId,
+      );
+
+  Future<TravelState> travelJourneyStart(String projectId, {required String idempotencyKey, required String kind, required OdometerEvidence odometer}) async =>
+      _travelOnly(await _travelForm('${_travel(projectId)}/journeys/start', {'idempotencyKey': idempotencyKey, 'kind': kind, 'odometer': odometer.toMeta()}, photoPath: odometer.path), projectId);
+
+  Future<TravelState> travelJourneyEnd(String projectId, String journeyId, {required String idempotencyKey, required OdometerEvidence odometer}) async =>
+      _travelOnly(await _travelForm('${_travel(projectId)}/journeys/${Uri.encodeComponent(journeyId)}/end', {'idempotencyKey': idempotencyKey, 'odometer': odometer.toMeta()}, photoPath: odometer.path), projectId);
+
+  Future<TravelState> travelCorrection(String projectId, String journeyId, {required String idempotencyKey, required int expectedRev, required String side, required OdometerEvidence odometer}) async => _travelOnly(
+        await _travelForm('${_travel(projectId)}/journeys/${Uri.encodeComponent(journeyId)}/correction', {'idempotencyKey': idempotencyKey, 'expectedRev': expectedRev, 'side': side, 'odometer': odometer.toMeta()}, photoPath: odometer.path),
+        projectId,
+      );
+
+  Future<TravelState> travelDeclareReturn(String projectId) => _run(() async => _travelOnly(_data(await _dio.post<dynamic>('${_travel(projectId)}/return-travel/declare', data: <String, dynamic>{})), projectId));
+
+  Future<TravelState> travelFinish(String projectId, {required bool noFurtherReturnTravel}) =>
+      _run(() async => _travelOnly(_data(await _dio.post<dynamic>('${_travel(projectId)}/return-travel/finish', data: {'noFurtherReturnTravel': noFurtherReturnTravel})), projectId));
+
+  /// An odometer photo of this person's own travel record (authorised download).
+  Future<Uint8List> travelFile(String projectId, String fileId) => _run(() async {
+        final r = await _dio.get<List<int>>('${_travel(projectId)}/files/${Uri.encodeComponent(fileId)}', options: Options(responseType: ResponseType.bytes));
+        return Uint8List.fromList(r.data ?? const []);
+      });
 
   /// One batch of periodic GPS fixes (and tracking faults) saved on the phone. The answer names what the server took and which sessions are
   /// still active, so the phone can stop tracking a session Recce Operations ended.

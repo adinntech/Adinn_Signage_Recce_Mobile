@@ -6,6 +6,8 @@ import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/common_widgets.dart';
 import '../data/recce_controllers.dart';
 import '../data/recce_models.dart';
+import '../data/travel_controller.dart';
+import 'travel_screens.dart';
 import 'live_shops_screen.dart';
 import 'live_widgets.dart';
 import 'notifications_screen.dart';
@@ -25,7 +27,10 @@ class LiveProjectsScreen extends StatelessWidget {
           : !list.loaded && list.error != null
               ? ErrorRetry(message: list.error!, onRetry: list.load)
               : RefreshIndicator(
-                  onRefresh: list.load,
+                  onRefresh: () async {
+                    await list.load();
+                    if (context.mounted && isInHouseTravelUser(context)) await context.read<TravelController>().loadPending();
+                  },
                   color: AdinnColors.red,
                   child: projects.isEmpty
                       ? ListView(children: const [
@@ -34,9 +39,13 @@ class LiveProjectsScreen extends StatelessWidget {
                         ])
                       : ListView.separated(
                           padding: const EdgeInsets.all(16),
-                          itemCount: projects.length,
+                          itemCount: projects.length + 1,
                           separatorBuilder: (_, _) => const SizedBox(height: 10),
-                          itemBuilder: (_, i) => _ProjectCard(projects[i]),
+                          itemBuilder: (_, i) => i == 0
+                              ? PendingTravelBanner(
+                                  onOpen: (t) => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => LiveShopsScreen(projectId: t.projectId, title: t.code.isEmpty ? t.name : t.code))),
+                                )
+                              : _ProjectCard(projects[i - 1]),
                         ),
                 ),
     );

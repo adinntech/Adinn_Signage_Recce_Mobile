@@ -11,7 +11,6 @@ import '../../core/utils/formatters.dart';
 import '../../core/widgets/common_widgets.dart';
 import '../../data/catalog/signage_catalog.dart';
 import '../../data/models/models.dart';
-import '../../data/services/location_service.dart';
 import '../../data/storage/web_media.dart';
 import '../../state/app_controller.dart';
 import '../annotation/annotation_editor_screen.dart';
@@ -27,6 +26,7 @@ import '../survey/site_markup_controller.dart';
 import 'annotation_apply.dart';
 import '../../data/models/photo_requirement.dart';
 import 'photo_meta.dart';
+import 'camera_gps.dart';
 import 'photo_confirm.dart';
 import 'photo_workspace_screen.dart';
 import 'site_photo_view.dart';
@@ -243,15 +243,6 @@ class _PhotoSectionState extends State<PhotoSection> {
   /// guessed, which used to label a photo "Right angle" behind the user's back).
   Future<String?> _labelForNewPhoto() => _pickLabel();
 
-  /// GPS fix for a photo geotag, or null (never throws, never blocks long).
-  Future<GeoFix?> _tryFix(LocationService location) async {
-    try {
-      return await location.currentFix(timeout: const Duration(seconds: 12));
-    } catch (_) {
-      return null;
-    }
-  }
-
   /// Rejected photos the server lets this login replace now although the shop is under review (everything else stays locked).
   Set<String> get _fixes => context.read<AppController>().correctionIdsOf(widget.shopId);
   bool get _inFix => context.read<AppController>().inCorrection(widget.shopId);
@@ -365,14 +356,15 @@ class _PhotoSectionState extends State<PhotoSection> {
     try {
       // Our own camera screen that starts on the REAR lens (the phone's camera app ignores the rear hint on many devices); it falls
       // back to the system camera (still a camera, never the gallery) when it cannot start.
-      final picked = await captureConfirmedSitePhoto(context, boardName: widget.board.name);
-      if (picked == null) return;
-      // Geotag camera shots: read GPS while the photo is being saved.
-      // A gallery image carries no location of its own. On a live shop it is tagged with where the person stands now (at the shop);
-      // the tag is checked against the shop's map location below. Device-only demo shops keep gallery images untagged.
-      final geoFuture = source == ImageSource.camera || _isLive
-          ? _tryFix(location)
-          : Future<GeoFix?>.value();
+      // 2026-12-15: the capture's own FRESH one-shot GPS read starts at the shutter (and again for every Retake); never a cached or
+      // shop position. A live recce asks the person to fix location problems (Retry / Open settings) or the picture is dropped.
+      final gps = ShutterGps(location);
+      final picked = await captureConfirmedSitePhoto(context, boardName: widget.board.name, gps: gps);
+      if (picked == null || !mounted) return;
+      final captured = await gps.resolve(context, interactive: _isLive);
+      if (!mounted) return;
+      final shutterAt = gps.shutterAt ?? DateTime.now();
+      final fix = captured == null ? null : GeoFix(latitude: captured.lat, longitude: captured.lng, accuracyM: captured.accuracy, capturedAt: captured.fixAt, isMocked: captured.mocked);
       final bytes = await picked.readAsBytes();
       final decoded = await decodeImageFromList(bytes);
       final ext = picked.name.toLowerCase().endsWith('.png') ? 'png' : 'jpg';
@@ -397,7 +389,7 @@ class _PhotoSectionState extends State<PhotoSection> {
         if (mounted) showSnack(context, context.ui('Photo not added. Pick the angle to save it.'));
         return;
       }
-      final geo = await geoFuture;
+      final geo = fix;
       if (_isLive && geo == null) {
         // A live recce can only be submitted when EVERY photo carries its latitude and longitude: no GPS, no photo.
         if (!kIsWeb) {
@@ -420,7 +412,7 @@ class _PhotoSectionState extends State<PhotoSection> {
         id: newId('ph'),
         path: path,
         label: label,
-        capturedAt: DateTime.now(),
+        capturedAt: shutterAt,
         width: width,
         height: height,
         geo: geo,

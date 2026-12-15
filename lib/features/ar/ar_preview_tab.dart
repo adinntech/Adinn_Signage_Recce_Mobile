@@ -20,6 +20,8 @@ import '../gsb/gsb_board.dart';
 import '../gsb/gsb_comparison_pdf.dart';
 import '../gsb/gsb_comparison_service.dart';
 import '../gsb/gsb_rules.dart';
+import '../location/gps_widgets.dart' show locationServiceOf;
+import '../photos/camera_gps.dart';
 import '../preview_live/capture_utils.dart';
 import '../preview_live/live_preview_tab.dart' show PngWriter;
 import '../preview_live/preview_gallery.dart';
@@ -323,6 +325,9 @@ class _ArPreviewTabState extends State<ArPreviewTab> {
     }
     setState(() => _saving = true);
     final gsb = GsbBoard.isGsb(b);
+    // 2026-12-15: a real AR camera capture carries its own fresh one-shot GPS read, requested at the shutter (not while the AR view is
+    // only open). Best effort: an AR preview is not site evidence, so a missing location never blocks it; it is recorded as unavailable.
+    final gps = ShutterGps(locationServiceOf(context))..begin();
     try {
       // GSB: one camera frame rendered as original / day / night so the
       // comparison shares the exact same pose and placement.
@@ -336,6 +341,7 @@ class _ArPreviewTabState extends State<ArPreviewTab> {
         return;
       }
       final path = await writer(result.png, 'ar');
+      final here = await gps.read().timeout(const Duration(seconds: 20), onTimeout: () => null); // never holds the AR capture longer
       final capture = PreviewCapture(
         id: newId('ar'),
         kind: CaptureKind.ar,
@@ -360,6 +366,14 @@ class _ArPreviewTabState extends State<ArPreviewTab> {
           if (gsb) 'boardVariant': GsbBoard.variantOf(b)!.key,
           if (gsb) 'renderMode': ar.nightMode ? 'night' : 'day',
           'arTracking': 'world-tracked (ARCore anchors)',
+          if (here != null) ...{
+            'gpsLat': '${here.lat}',
+            'gpsLng': '${here.lng}',
+            'gpsAccuracyM': here.accuracy.toStringAsFixed(1),
+            'gpsFixAt': here.fixAt.toIso8601String(),
+            if (here.flags.isNotEmpty) 'gpsFlags': here.flags.join(','),
+          } else
+            'gpsUnavailable': 'true',
         },
         layoutId: scene.layoutId,
         visibleUnitIds: shown.map((p) => p.unitId).toSet().toList(),

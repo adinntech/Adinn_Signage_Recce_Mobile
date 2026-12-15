@@ -9,7 +9,9 @@ import 'package:provider/provider.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/common_widgets.dart';
+import '../../../data/services/location_service.dart';
 import '../../../l10n/l10n.dart';
+import '../../photos/gps_camera.dart';
 import '../data/dashboard_controller.dart';
 import '../data/live_services.dart';
 import '../data/recce_models.dart' show formatInr;
@@ -33,7 +35,10 @@ Future<void> openProjectReturns(BuildContext context, String projectId, String p
 /* ================================================================== picker (pictures only) */
 
 /// Picks payment screenshots: Camera = one photo, Gallery = several pictures. No PDFs.
-Future<List<LocalBillFile>> pickReturnScreenshots(BuildContext context) async {
+///
+/// A CAMERA photo carries its own fresh GPS read when it is accepted (2026-12-15) and is refused without one; gallery pictures get no
+/// location. [service] / [shooter] are test hooks.
+Future<List<LocalBillFile>> pickReturnScreenshots(BuildContext context, {LocationService? service, CameraShooter? shooter}) async {
   final source = await showModalBottomSheet<String>(
     context: context,
     builder: (ctx) => SafeArea(
@@ -43,11 +48,13 @@ Future<List<LocalBillFile>> pickReturnScreenshots(BuildContext context) async {
       ]),
     ),
   );
-  if (source == null) return const [];
+  if (source == null || !context.mounted) return const [];
   try {
-    final List<XFile> picked = source == 'camera'
-        ? [?await ImagePicker().pickImage(source: ImageSource.camera, preferredCameraDevice: CameraDevice.rear, maxWidth: 2400, maxHeight: 2400, imageQuality: 85)]
-        : await ImagePicker().pickMultiImage(maxWidth: 2400, maxHeight: 2400, imageQuality: 85);
+    if (source == 'camera') {
+      final shot = await captureCameraWithGps(context, systemCamera: true, service: service, shooter: shooter);
+      return shot == null ? const [] : [LocalBillFile(path: shot.file.path, name: _nameOf(shot.file), gps: shot.gps)];
+    }
+    final List<XFile> picked = await ImagePicker().pickMultiImage(maxWidth: 2400, maxHeight: 2400, imageQuality: 85);
     return [
       for (final x in picked) LocalBillFile(path: x.path, name: _nameOf(x)),
     ];

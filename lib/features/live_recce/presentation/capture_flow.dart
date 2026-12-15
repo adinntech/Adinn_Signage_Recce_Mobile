@@ -11,16 +11,15 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/app_file_row.dart';
 import '../../../core/widgets/common_widgets.dart' show showSnack;
-import '../../../data/models/models.dart' show GeoFix;
-import '../../../data/services/location_service.dart';
 import '../../../l10n/l10n.dart';
 import '../../location/gps_widgets.dart' show locationServiceOf;
+import '../../photos/camera_gps.dart';
 import '../../photos/rear_camera.dart';
 import '../data/recce_models.dart';
 
 /// A photo taken with the camera together with the GPS fix read just before the shutter.
 class CapturedPhoto {
-  const CapturedPhoto({required this.path, required this.lat, required this.lng, required this.accuracy, required this.capturedAt, this.width, this.height, this.alsoFor = const [], this.gpsAt});
+  const CapturedPhoto({required this.path, required this.lat, required this.lng, required this.accuracy, required this.capturedAt, this.width, this.height, this.alsoFor = const [], this.gpsAt, this.gps});
 
   final String path;
   final double lat;
@@ -30,20 +29,24 @@ class CapturedPhoto {
 
   /// When the GPS fix was read (null = not known: older callers). The shop refusal sends it as the proof's GPS time.
   final DateTime? gpsAt;
+
+  /// The capture's own location record (fix time, shutter time, flags). Null only for hand-built test photos.
+  final CaptureGps? gps;
   final int? width;
   final int? height;
 
   /// Photo categories (of the same board) the person chose to use this same picture for as well. Empty = this angle only.
   final List<String> alsoFor;
 
-  CapturedPhoto withAlsoFor(List<String> categories) => CapturedPhoto(path: path, lat: lat, lng: lng, accuracy: accuracy, capturedAt: capturedAt, width: width, height: height, alsoFor: categories, gpsAt: gpsAt);
+  CapturedPhoto withAlsoFor(List<String> categories) => CapturedPhoto(path: path, lat: lat, lng: lng, accuracy: accuracy, capturedAt: capturedAt, width: width, height: height, alsoFor: categories, gpsAt: gpsAt, gps: gps);
 
   /// Accuracy worse than 50 m: shown as "location unverified" (still uploaded; the server flags it too).
   bool get unverified => accuracy > gpsAccuracyLimitM;
 }
 
-/// Gets a FRESH GPS fix first (clear message + Retry when permission is denied, location is off or no fresh fix arrives),
-/// then opens the camera, then shows a preview with lat/lng/accuracy/time. Returns null when the person cancels.
+/// Opens the camera, reads a FRESH one-shot GPS fix at the shutter (see [ShutterGps]: never a cached or shop position), then shows a
+/// preview with lat/lng/accuracy/time. Returns null when the person cancels. Without a fix the picture is not kept: a clear message
+/// with Retry / Open settings / Cancel is shown (the picture waits while the person fixes it). Retake = a new capture with a NEW fix.
 /// A camera error (permission denied) is explained with Try again / Open settings, never thrown at the caller.
 ///
 /// [otherAngles] are the other photo places of the same board that are still empty. The preview then offers "Use this photo for
@@ -51,47 +54,55 @@ class CapturedPhoto {
 /// than one angle, so the same picture is allowed for them).
 Future<CapturedPhoto?> captureGeoPhoto(BuildContext context, {required String label, List<PhotoCategoryDef> otherAngles = const []}) async {
   var recovered = await _recoverLostShot();
+  if (!context.mounted) {
+    if (recovered != null) _discard(recovered.path);
+    return null;
+  }
+  final gps = ShutterGps(locationServiceOf(context));
   while (true) {
     if (!context.mounted) {
       if (recovered != null) _discard(recovered.path);
       return null;
     }
-    final fix = await _fixWithRetry(context);
-    if (fix == null || !context.mounted) {
-      if (recovered != null) {
-        // A picture can only carry a location read now; without one it is not kept.
-        _discard(recovered.path);
-        if (context.mounted) showSnack(context, 'The photo taken before the app closed was not kept: no GPS location.', error: true);
-      }
-      return null;
-    }
-
+    gps.reset(); // every capture (and every Retake) reads its own location
     final bool wasRecovered;
     final XFile? shot;
     if (recovered != null) {
       shot = recovered;
       recovered = null;
       wasRecovered = true;
+      gps.begin(); // a recovered picture can only carry a location read now
     } else {
-      final taken = await _takeShot(context);
-      if (taken.retry) continue; // read the GPS again: the dialogs may have taken a while
+      final taken = await _takeShot(context, gps);
+      if (taken.retry) continue;
       shot = taken.shot;
       wasRecovered = false;
     }
     if (shot == null || !context.mounted) return null;
 
-    final takenAt = wasRecovered ? await _shotTime(shot) : DateTime.now().toUtc();
+    final fix = await gps.resolve(context);
+    if (fix == null) {
+      // No valid location: the picture is not GPS evidence and is not kept.
+      _discard(shot.path);
+      if (context.mounted) {
+        showSnack(context, context.ui(wasRecovered ? 'The photo taken before the app closed was not kept: no GPS location.' : 'Photo not added: GPS location is not available. Turn on location, move to an open area and take it again.'), error: true);
+      }
+      return null;
+    }
+
+    final takenAt = wasRecovered ? await _shotTime(shot) : (gps.shutterAt ?? DateTime.now()).toUtc();
     final path = await keepPhotoCopy(shot.path);
     final size = await _imageSize(path);
     final photo = CapturedPhoto(
       path: path,
-      lat: fix.latitude,
-      lng: fix.longitude,
-      accuracy: fix.accuracyM,
+      lat: fix.lat,
+      lng: fix.lng,
+      accuracy: fix.accuracy,
       capturedAt: takenAt,
       width: size?.$1,
       height: size?.$2,
-      gpsAt: fix.capturedAt.toUtc(),
+      gpsAt: fix.fixAt,
+      gps: fix,
     );
     if (!context.mounted) return null;
     final pick = await Navigator.of(context).push<_PreviewPick>(
@@ -133,9 +144,9 @@ Future<DateTime> _shotTime(XFile shot) async {
 
 /// Opens the camera. `shot` is null when the person cancels. When the camera cannot open (permission denied, no camera) the
 /// reason is shown and the person can try again (`retry: true`), open the app settings, or cancel.
-Future<({XFile? shot, bool retry})> _takeShot(BuildContext context) async {
+Future<({XFile? shot, bool retry})> _takeShot(BuildContext context, ShutterGps gps) async {
   try {
-    final shot = await captureSitePhoto(context, maxWidth: 2400);
+    final shot = await captureSitePhoto(context, maxWidth: 2400, gps: gps);
     return (shot: shot, retry: false);
   } catch (e) {
     if (!context.mounted) return (shot: null, retry: false);
@@ -143,7 +154,7 @@ Future<({XFile? shot, bool retry})> _takeShot(BuildContext context) async {
     final service = locationServiceOf(context);
     var action = await _askCameraAction(context, denied: denied);
     while (action == _CameraAction.settings) {
-      await _openSettingsSafely(service, appSettings: true);
+      await openLocationSettingsSafely(service, appSettings: true);
       if (!context.mounted) return (shot: null, retry: false);
       action = await _askCameraAction(context, denied: denied); // shown again for when the person comes back
     }
@@ -169,85 +180,6 @@ Future<_CameraAction?> _askCameraAction(BuildContext context, {required bool den
         TextButton(onPressed: () => Navigator.pop(ctx, _CameraAction.cancel), child: const Text('Cancel')),
         if (denied && !kIsWeb) TextButton(onPressed: () => Navigator.pop(ctx, _CameraAction.settings), child: const Text('Open settings')),
         FilledButton(onPressed: () => Navigator.pop(ctx, _CameraAction.retry), child: const Text('Try again')),
-      ],
-    ),
-  );
-}
-
-/// Opens the system or app settings. A browser cannot (geolocator_web throws UnsupportedError) and a phone may refuse:
-/// either way nothing escapes, the person simply stays in the flow.
-Future<void> _openSettingsSafely(LocationService service, {required bool appSettings}) async {
-  if (kIsWeb) return;
-  try {
-    await service.openSettings(appSettings: appSettings);
-  } on UnsupportedError {
-    // not supported on this platform
-  } catch (_) {
-    // settings page could not be opened
-  }
-}
-
-/// Reads the GPS fix. On failure the person sees the reason and can retry, open settings, or cancel (null).
-Future<GeoFix?> _fixWithRetry(BuildContext context) async {
-  final service = locationServiceOf(context);
-  while (true) {
-    if (!context.mounted) return null;
-    final navigator = Navigator.of(context, rootNavigator: true);
-    showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => const PopScope(
-        canPop: false,
-        child: AlertDialog(
-          content: Row(children: [
-            SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 3)),
-            SizedBox(width: 16),
-            Expanded(child: Text('Getting your location...')),
-          ]),
-        ),
-      ),
-    );
-    try {
-      // Strict: this position becomes the photo's own, so a fresh reading or nothing (never a stale cached one).
-      final fix = await freshFixOf(service);
-      navigator.pop();
-      return fix;
-    } on LocationException catch (e) {
-      navigator.pop();
-      if (!context.mounted) return null;
-      final action = await _askLocationAction(context, e);
-      if (action == _LocationAction.cancel || action == null) return null;
-      if (action == _LocationAction.settings) {
-        await _openSettingsSafely(service, appSettings: e.issue == LocationIssue.permissionDeniedForever);
-      }
-    } catch (_) {
-      navigator.pop();
-      if (!context.mounted) return null;
-      final again = await _askLocationAction(context, const LocationException(LocationIssue.unavailable, 'Could not read your location.'));
-      if (again != _LocationAction.retry) return null;
-    }
-  }
-}
-
-enum _LocationAction { retry, settings, cancel }
-
-Future<_LocationAction?> _askLocationAction(BuildContext context, LocationException e) {
-  // A browser cannot open the phone's settings, so it only offers Retry.
-  final canOpen = !kIsWeb &&
-      (e.issue == LocationIssue.serviceDisabled ||
-          e.issue == LocationIssue.permissionDenied ||
-          e.issue == LocationIssue.permissionDeniedForever);
-  return showDialog<_LocationAction>(
-    context: context,
-    barrierDismissible: false,
-    builder: (ctx) => AlertDialog(
-      icon: const Icon(Icons.location_off_outlined, color: AdinnColors.red, size: 32),
-      title: const Text('Location is needed'),
-      content: Text('${e.message}\n\nEvery recce photo must carry the GPS location where it was taken.'),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx, _LocationAction.cancel), child: const Text('Cancel')),
-        if (canOpen) TextButton(onPressed: () => Navigator.pop(ctx, _LocationAction.settings), child: const Text('Open settings')),
-        FilledButton(onPressed: () => Navigator.pop(ctx, _LocationAction.retry), child: const Text('Retry')),
       ],
     ),
   );
@@ -423,6 +355,14 @@ class _PhotoPreviewState extends State<_PhotoPreview> {
                       padding: const EdgeInsets.only(top: 6),
                       child: Text(
                         'Recovered: this photo was taken before the app closed. The location above was read just now. Use it only if it is the $label photo, otherwise tap Retake.',
+                        style: const TextStyle(color: AdinnColors.warning, fontSize: 12, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  if (photo.gps?.stale == true || photo.gps?.mocked == true)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(
+                        photo.gps?.mocked == true ? context.ui('The phone reports this location as simulated. The reviewer will see a warning.') : context.ui('This location reading is older than the photo. The reviewer will see a warning. Retake for a fresh reading.'),
                         style: const TextStyle(color: AdinnColors.warning, fontSize: 12, fontWeight: FontWeight.w600),
                       ),
                     ),
