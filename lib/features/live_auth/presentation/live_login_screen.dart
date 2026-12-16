@@ -81,6 +81,7 @@ class _LiveLoginScreenState extends State<LiveLoginScreen> {
     final busy = auth.busy;
     final error = auth.error;
     return LiveAuthScaffold(
+      showServer: true,
       title: 'Welcome back',
       subtitle: _isVendor
           ? 'Enter the last 4 digits of your vendor ID'

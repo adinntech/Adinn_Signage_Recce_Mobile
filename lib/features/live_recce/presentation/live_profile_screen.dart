@@ -1,14 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import '../../../core/network/api_config.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/common_widgets.dart';
 import '../../../core/widgets/input_formats.dart';
 import '../../live_auth/presentation/live_auth_controller.dart';
 import '../../../l10n/l10n.dart';
 import '../data/live_services.dart';
-import '../data/upload_queue.dart';
+import 'change_server_sheet.dart';
 import 'notifications_screen.dart';
 
 /// Profile: who is signed in, waiting uploads, sign out.
@@ -54,10 +53,9 @@ class LiveProfileScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final auth = context.watch<LiveAuthController>();
-    final queue = context.watch<UploadQueue>();
     final u = auth.user;
     return Scaffold(
-      appBar: AppBar(title: const Text('Profile'), actions: const [NotificationBell()]),
+      appBar: AppBar(title: const Text('Profile'), actions: const [ServerIconButton(), NotificationBell()]),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -87,18 +85,6 @@ class LiveProfileScreen extends StatelessWidget {
                 if ((u?.email ?? '').isNotEmpty) InfoRow('Email', u!.email, icon: Icons.mail_outline),
                 if ((u?.phone ?? '').isNotEmpty) InfoRow('Phone', showMobile(u!.phone), icon: Icons.phone_outlined),
                 if (u?.vendorName != null) InfoRow('Vendor', u!.vendorName!, icon: Icons.storefront_outlined),
-              ],
-            ),
-          ),
-          const SizedBox(height: 12),
-          SectionCard(
-            title: 'Connection',
-            icon: Icons.cloud_outlined,
-            child: Column(
-              children: [
-                InfoRow('Server', ApiConfig.baseUrl, icon: Icons.dns_outlined),
-                InfoRow('Waiting uploads', '${queue.totalPending}', icon: Icons.cloud_upload_outlined),
-                if (auth.offlineSession) const InfoRow('Mode', 'Offline session (server not reached)', icon: Icons.cloud_off_outlined),
               ],
             ),
           ),

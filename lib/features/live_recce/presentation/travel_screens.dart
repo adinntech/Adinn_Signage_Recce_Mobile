@@ -53,11 +53,7 @@ typedef TravelStartChoice = ({String mode, bool odometer});
 /// With Bike / Public Transport / Both. Both asks how the person starts (bike or public transport). Null = cancelled at any step:
 /// nothing is started, no GPS is read, no bike journey is created.
 Future<TravelStartChoice?> showTravelModeDialog(BuildContext context) async {
-  final mode = await _pickDialog(context, 'How are you travelling?', 'travel-mode-cancel', const [
-    (TravelMode.withBike, Icons.two_wheeler, 'With Bike', 'Capture odometer and GPS.'),
-    (TravelMode.publicTransport, Icons.directions_bus, 'Public Transport', 'Bus, train or other. No odometer.'),
-    (TravelMode.both, Icons.commute, 'Both', 'Bike + Public Transport. Record each bike journey.'),
-  ]);
+  final mode = await _travelSheet(context);
   if (mode == null) return null;
   if (mode == TravelMode.withBike) return (mode: mode, odometer: true);
   if (mode == TravelMode.publicTransport) return (mode: mode, odometer: false);
@@ -68,6 +64,110 @@ Future<TravelStartChoice?> showTravelModeDialog(BuildContext context) async {
   ]);
   if (first == null) return null;
   return (mode: TravelMode.both, odometer: first == 'travel-both-bike');
+}
+
+/// Bottom-attached travel mode sheet: one radio card per mode, Continue stays disabled until one is chosen. Cancel, the Android Back
+/// button and a tap on the dimmed background all return null (nothing is started).
+Future<String?> _travelSheet(BuildContext context) => showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: false,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      builder: (ctx) => const _TravelSheet(),
+    );
+
+class _TravelSheet extends StatefulWidget {
+  const _TravelSheet();
+  @override
+  State<_TravelSheet> createState() => _TravelSheetState();
+}
+
+class _TravelSheetState extends State<_TravelSheet> {
+  String? _selected;
+
+  static const _options = <(String, IconData, String, String)>[
+    (TravelMode.withBike, Icons.two_wheeler, 'With Bike', 'Capture odometer and GPS.'),
+    (TravelMode.publicTransport, Icons.directions_bus, 'Public Transport', 'Bus, train or other. No odometer.'),
+    (TravelMode.both, Icons.commute, 'Both', 'Bike + Public Transport. Record each bike journey.'),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final primary = Theme.of(context).colorScheme.primary;
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Center(child: Container(width: 40, height: 4, decoration: BoxDecoration(color: Colors.black26, borderRadius: BorderRadius.circular(2)))),
+          const SizedBox(height: 16),
+          Text(context.ui('How are you travelling?'), textAlign: TextAlign.center, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 4),
+          Text(context.ui('Select your mode of travel for this recce.'), textAlign: TextAlign.center, style: const TextStyle(fontSize: 13.5, color: Colors.black54)),
+          const SizedBox(height: 14),
+          for (final o in _options)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Semantics(
+                inMutuallyExclusiveGroup: true,
+                selected: _selected == o.$1,
+                button: true,
+                label: context.ui(o.$3),
+                child: Material(
+                  color: _selected == o.$1 ? primary.withValues(alpha: 0.06) : Colors.white,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: _selected == o.$1 ? primary : Colors.black12, width: _selected == o.$1 ? 1.6 : 1)),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    key: ValueKey('travel-mode-${o.$1}'),
+                    onTap: () => setState(() => _selected = o.$1),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                      child: Row(children: [
+                        Container(width: 44, height: 44, decoration: BoxDecoration(color: primary.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(12)), child: Icon(o.$2, color: primary, size: 24)),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                            Text(context.ui(o.$3), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15.5)),
+                            const SizedBox(height: 2),
+                            Text(context.ui(o.$4), style: const TextStyle(fontSize: 12.5, color: Colors.black54)),
+                          ]),
+                        ),
+                        const SizedBox(width: 8),
+                        _selected == o.$1 ? Icon(Icons.check_circle, color: primary, size: 26) : const Icon(Icons.radio_button_unchecked, color: Colors.black38, size: 26),
+                      ]),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          const SizedBox(height: 6),
+          Row(children: [
+            Expanded(
+              child: OutlinedButton(
+                key: const ValueKey('travel-mode-cancel'),
+                style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(50), foregroundColor: Colors.black87),
+                onPressed: () => Navigator.pop(context),
+                child: Text(context.ui('Cancel')),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              flex: 2,
+              child: FilledButton.icon(
+                key: const ValueKey('travel-mode-continue'),
+                style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(50)),
+                onPressed: _selected == null ? null : () => Navigator.pop(context, _selected),
+                label: Text(context.ui('Continue')),
+                icon: const Icon(Icons.arrow_forward),
+                iconAlignment: IconAlignment.end,
+              ),
+            ),
+          ]),
+        ]),
+      ),
+    );
+  }
 }
 
 /// One compact choice dialog. Option keys: `travel-mode-` + value for travel modes, the value itself for the Both follow-up.

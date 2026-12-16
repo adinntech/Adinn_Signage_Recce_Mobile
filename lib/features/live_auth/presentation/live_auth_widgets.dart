@@ -5,11 +5,13 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/common_widgets.dart';
 import '../domain/auth_models.dart';
 import '../domain/auth_rules.dart';
+import '../../live_recce/presentation/change_server_sheet.dart';
 
 /// Page frame for every sign-in screen: logo, title, one white card (same look as the other Adinn screens).
 class LiveAuthScaffold extends StatelessWidget {
-  const LiveAuthScaffold({super.key, required this.title, this.subtitle, required this.child, this.showBack = false});
+  const LiveAuthScaffold({super.key, required this.title, this.subtitle, required this.child, this.showBack = false, this.showServer = false});
 
+  final bool showServer;
   final String title;
   final String? subtitle;
   final Widget child;
@@ -21,7 +23,8 @@ class LiveAuthScaffold extends StatelessWidget {
       backgroundColor: AdinnColors.canvas,
       appBar: showBack ? AppBar(backgroundColor: AdinnColors.canvas, scrolledUnderElevation: 0) : null,
       body: SafeArea(
-        child: Center(
+        child: Stack(children: [
+         Center(
           child: SingleChildScrollView(
             padding: const EdgeInsets.all(20),
             child: ConstrainedBox(
@@ -57,6 +60,8 @@ class LiveAuthScaffold extends StatelessWidget {
             ),
           ),
         ),
+         if (showServer) const Positioned(top: 4, right: 8, child: ServerIconButton()),
+        ]),
       ),
     );
   }

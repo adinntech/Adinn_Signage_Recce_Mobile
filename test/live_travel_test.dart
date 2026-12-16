@@ -425,11 +425,35 @@ void main() {
       expect(find.byKey(const ValueKey('project-start')), findsOneWidget);
     });
 
+    testWidgets('bottom sheet: attached to the bottom, Continue disabled until one mode, one selection at a time, Back starts nothing', (t) async {
+      final rig = await _open(t);
+      await t.tap(find.byKey(const ValueKey('project-start')));
+      await t.pumpAndSettle();
+      final size = t.getSize(find.byType(MaterialApp));
+      expect(t.getBottomLeft(find.byKey(const ValueKey('travel-mode-continue'))).dy, greaterThan(size.height * 0.7));
+      FilledButton cont() => t.widget<FilledButton>(find.byKey(const ValueKey('travel-mode-continue')));
+      expect(cont().onPressed, isNull);
+      await t.tap(find.byKey(const ValueKey('travel-mode-BOTH')));
+      await t.pump();
+      expect(cont().onPressed, isNotNull);
+      await t.tap(find.byKey(const ValueKey('travel-mode-WITH_BIKE')));
+      await t.pump();
+      expect(find.byIcon(Icons.check_circle), findsOneWidget);
+      expect(find.byIcon(Icons.radio_button_unchecked), findsNWidgets(2));
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+      expect(find.text('How are you travelling?'), findsNothing);
+      expect(rig.api.calls, isEmpty);
+      expect(rig.gps.reads, 0);
+    });
+
     testWidgets('Public Transport sends PUBLIC_TRANSPORT with no odometer and shows NO Bike Travel card at all', (t) async {
       final rig = await _open(t);
       await t.tap(find.byKey(const ValueKey('project-start')));
       await t.pumpAndSettle();
       await t.tap(find.byKey(const ValueKey('travel-mode-PUBLIC_TRANSPORT')));
+      await t.pump();
+      await t.tap(find.byKey(const ValueKey('travel-mode-continue')));
       await t.pumpAndSettle();
       expect(rig.api.calls, ['start:PUBLIC_TRANSPORT:no-odometer']);
       expect(rig.api.lastEvidence, isNull);
@@ -448,6 +472,8 @@ void main() {
       await t.tap(find.byKey(const ValueKey('project-start')));
       await t.pumpAndSettle();
       await t.tap(find.byKey(const ValueKey('travel-mode-BOTH')));
+      await t.pump();
+      await t.tap(find.byKey(const ValueKey('travel-mode-continue')));
       await t.pumpAndSettle();
       expect(find.text('How are you starting now?'), findsOneWidget);
       expect(rig.api.calls, isEmpty);
@@ -465,6 +491,8 @@ void main() {
       await t.tap(find.byKey(const ValueKey('project-start')));
       await t.pumpAndSettle();
       await t.tap(find.byKey(const ValueKey('travel-mode-BOTH')));
+      await t.pump();
+      await t.tap(find.byKey(const ValueKey('travel-mode-continue')));
       await t.pumpAndSettle();
       await t.tap(find.byKey(const ValueKey('travel-both-cancel')));
       await t.pumpAndSettle();
@@ -474,6 +502,8 @@ void main() {
       await t.tap(find.byKey(const ValueKey('project-start')));
       await t.pumpAndSettle();
       await t.tap(find.byKey(const ValueKey('travel-mode-BOTH')));
+      await t.pump();
+      await t.tap(find.byKey(const ValueKey('travel-mode-continue')));
       await t.pumpAndSettle();
       await t.tap(find.byKey(const ValueKey('travel-both-bike')));
       await t.pumpAndSettle();
@@ -491,6 +521,8 @@ void main() {
       await t.tap(find.byKey(const ValueKey('project-start')));
       await t.pumpAndSettle();
       await t.tap(find.byKey(const ValueKey('travel-mode-WITH_BIKE')));
+      await t.pump();
+      await t.tap(find.byKey(const ValueKey('travel-mode-continue')));
       await t.pumpAndSettle();
       expect(find.text('Start Bike Travel'), findsOneWidget);
       expect(_submitEnabled(t), isFalse);
@@ -524,6 +556,8 @@ void main() {
       await t.tap(find.byKey(const ValueKey('project-start')));
       await t.pumpAndSettle();
       await t.tap(find.byKey(const ValueKey('travel-mode-WITH_BIKE')));
+      await t.pump();
+      await t.tap(find.byKey(const ValueKey('travel-mode-continue')));
       await t.pumpAndSettle();
       await _type(t, 'abc');
       expect(t.widget<TextField>(find.byKey(const ValueKey('odometer-km'))).controller!.text, '');
@@ -540,6 +574,8 @@ void main() {
       await t.tap(find.byKey(const ValueKey('project-start')));
       await t.pumpAndSettle();
       await t.tap(find.byKey(const ValueKey('travel-mode-WITH_BIKE')));
+      await t.pump();
+      await t.tap(find.byKey(const ValueKey('travel-mode-continue')));
       await t.pumpAndSettle();
       await _capture(t);
       await _type(t, '25');
@@ -562,6 +598,8 @@ void main() {
       await t.tap(find.byKey(const ValueKey('project-start')));
       await t.pumpAndSettle();
       await t.tap(find.byKey(const ValueKey('travel-mode-WITH_BIKE')));
+      await t.pump();
+      await t.tap(find.byKey(const ValueKey('travel-mode-continue')));
       await t.pumpAndSettle();
       await _capture(t);
       await _type(t, '25');
@@ -872,6 +910,8 @@ void main() {
       await t.tap(find.byKey(const ValueKey('project-start')));
       await t.pumpAndSettle();
       await t.tap(find.byKey(const ValueKey('travel-mode-BOTH')));
+      await t.pump();
+      await t.tap(find.byKey(const ValueKey('travel-mode-continue')));
       await t.pumpAndSettle();
       await t.tap(find.byKey(const ValueKey('travel-both-transport')));
       await t.pumpAndSettle();
@@ -912,6 +952,8 @@ void main() {
       await t.tap(find.byKey(const ValueKey('project-start')));
       await t.pumpAndSettle();
       await t.tap(find.byKey(const ValueKey('travel-mode-WITH_BIKE')));
+      await t.pump();
+      await t.tap(find.byKey(const ValueKey('travel-mode-continue')));
       await t.pumpAndSettle();
       await _capture(t);
       await _type(t, '25');

@@ -21,6 +21,15 @@ BaseOptions baseOptions() => BaseOptions(
 /// upload timeout for multipart, the short one for JSON.
 Duration? sendTimeoutFor(Object? body) => body == null ? null : (body is FormData ? uploadSendTimeout : jsonSendTimeout);
 
+/// Every request goes to the server chosen in the app (Change Server), also from clients created before it changed.
+class BaseUrlInterceptor extends Interceptor {
+  @override
+  void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
+    if (!options.path.startsWith('http')) options.baseUrl = ApiConfig.baseUrl;
+    handler.next(options);
+  }
+}
+
 /// Sets [sendTimeoutFor] on every request that does not set its own.
 class SendTimeoutInterceptor extends Interceptor {
   @override
@@ -31,11 +40,11 @@ class SendTimeoutInterceptor extends Interceptor {
 }
 
 /// Dio without the auth interceptor; used for refresh and unauthenticated calls.
-Dio createPlainDio() => Dio(baseOptions())..interceptors.add(SendTimeoutInterceptor());
+Dio createPlainDio() => Dio(baseOptions())..interceptors.addAll([BaseUrlInterceptor(), SendTimeoutInterceptor()]);
 
 /// Dio with Bearer attach + one-shot refresh-and-retry on 401.
 Dio createAuthedDio(TokenManager tokens) {
-  final dio = Dio(baseOptions())..interceptors.add(SendTimeoutInterceptor());
+  final dio = Dio(baseOptions())..interceptors.addAll([BaseUrlInterceptor(), SendTimeoutInterceptor()]);
   dio.interceptors.add(AuthInterceptor(dio, tokens));
   return dio;
 }

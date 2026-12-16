@@ -304,4 +304,8 @@ class _Src implements PushTokenSource {
   Stream<String> get refreshes => const Stream.empty();
   @override
   Future<void> deleteToken() async {}
+  @override
+  Stream<String> get taps => const Stream<String>.empty();
+  @override
+  Future<String?> launchTap() async => null;
 }
