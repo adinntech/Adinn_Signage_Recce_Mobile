@@ -9,6 +9,7 @@ import '../data/recce_controllers.dart';
 import '../data/recce_models.dart';
 import '../bridge/live_saran_shop_screen.dart';
 import 'live_shop_screen.dart';
+import 'live_shops_screen.dart';
 import 'tracking_status_screen.dart';
 import 'live_widgets.dart';
 
@@ -38,6 +39,8 @@ Color notificationColor(NotificationType t) => switch (t) {
       NotificationType.recceMessage => AdinnColors.red,
       NotificationType.shopsAdded => AdinnColors.success,
       NotificationType.trackingAlert => AdinnColors.red,
+      NotificationType.startReminder => AdinnColors.red,
+      NotificationType.sessionAutoEnded => AdinnColors.info,
       NotificationType.other => AdinnColors.muted,
     };
 
@@ -57,6 +60,12 @@ class NotificationsScreen extends StatelessWidget {
     notes.markRead(n.id); // the badge drops at once; the call goes on in the background
     if (n.isTrackingAlert) {
       navigator.push(MaterialPageRoute<void>(builder: (_) => const TrackingStatusScreen()));
+      return;
+    }
+    if (n.opensProject) {
+      // The shop list is read again from the server before the screen opens, so a reassigned / cancelled project is never shown from stale data.
+      shops.load(silent: true);
+      navigator.push(MaterialPageRoute<void>(builder: (_) => LiveShopsScreen(projectId: n.projectId, title: n.projectCode.isEmpty ? 'Project' : n.projectCode)));
       return;
     }
     final siteId = n.siteId;

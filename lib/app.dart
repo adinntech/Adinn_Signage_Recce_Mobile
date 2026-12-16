@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'l10n/l10n.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -22,6 +23,7 @@ import 'features/live_recce/data/tracking_controller.dart';
 import 'features/live_recce/data/recce_controllers.dart';
 import 'features/live_recce/data/upload_queue.dart';
 import 'features/live_recce/presentation/live_home_shell.dart';
+import 'features/live_recce/presentation/notifications_screen.dart';
 import 'features/live_recce/presentation/tracking_status_screen.dart';
 import 'state/app_controller.dart';
 
@@ -50,9 +52,49 @@ class _AdinnRecceAppState extends State<AdinnRecceApp> {
     if (!widget.controller.isReady) widget.controller.init();
     widget.live?.init();
     _listenForTrackingRoute();
+    _listenForPushTaps();
   }
 
   final _navKey = GlobalKey<NavigatorState>();
+
+  @override
+  void dispose() {
+    _pushTaps?.cancel();
+    super.dispose();
+  }
+
+  /// A tap on a push notification for a Start reminder / automatic End opens the person's own notification list (never starts a project;
+  /// the list is read from the server for the signed-in person, so another person's project is never shown).
+  StreamSubscription<String>? _pushTaps;
+  void _listenForPushTaps() {
+    final live = widget.live;
+    final push = live?.push;
+    if (live == null || push == null) return;
+    void open(String route) {
+      if (route != 'project') return;
+      void go() {
+        final user = live.auth.user;
+        final nav = _navKey.currentState;
+        if (user == null || user.isAdmin || nav == null) return;
+        nav.push(MaterialPageRoute<void>(builder: (_) => const NotificationsScreen()));
+      }
+      if (live.auth.ready) {
+        go();
+      } else {
+        void once() {
+          if (!live.auth.ready) return;
+          live.auth.removeListener(once);
+          go();
+        }
+        live.auth.addListener(once);
+      }
+    }
+    _pushTaps = push.taps.listen(open);
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final r = await push.launchTap();
+      if (r != null) open(r);
+    });
+  }
 
   /// A tap on the native "Location Not Updated" notification opens the tracking status screen (never a new session). Only for a
   /// signed-in field person; before sign in the route is dropped, so nothing is shown to the wrong person.

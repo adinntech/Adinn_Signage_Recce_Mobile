@@ -12,6 +12,10 @@ abstract class PushTokenSource {
   Future<String?> token();
   Stream<String> get refreshes;
   Future<void> deleteToken();
+
+  /// Routes of push notifications the person TAPPED (app in background) or that launched the app from closed. Only the route name; no content.
+  Stream<String> get taps => const Stream<String>.empty();
+  Future<String?> launchTap() async => null;
 }
 
 /// Firebase, guarded: a build without Firebase configuration (no google-services.json) never throws; push is simply unavailable
@@ -53,6 +57,26 @@ class FirebasePushTokenSource implements PushTokenSource {
   }
 
   @override
+  Stream<String> get taps {
+    final c = StreamController<String>.broadcast();
+    _init().then((ok) {
+      if (ok) c.addStream(FirebaseMessaging.onMessageOpenedApp.map((m) => (m.data['route'] ?? '').toString()));
+    });
+    return c.stream;
+  }
+
+  @override
+  Future<String?> launchTap() async {
+    if (!await _init()) return null;
+    try {
+      final m = await FirebaseMessaging.instance.getInitialMessage();
+      return m == null ? null : (m.data['route'] ?? '').toString();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
   Future<void> deleteToken() async {
     if (!await _init()) return;
     try {
@@ -90,6 +114,10 @@ class PushRegistrar {
       });
     } catch (_) {/* offline / refused: tried again at the next sign in */}
   }
+
+  /// Routes of tapped push notifications (see [PushTokenSource.taps]).
+  Stream<String> get taps => _source.taps;
+  Future<String?> launchTap() => _source.launchTap();
 
   /// Sign out: this phone stops receiving this person's pushes (the server only removes the caller's own token).
   Future<void> unregister() async {

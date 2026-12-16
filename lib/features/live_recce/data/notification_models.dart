@@ -10,6 +10,8 @@ enum NotificationType {
   recceMessage('RECCE_MESSAGE', Icons.chat_bubble_outline),
   shopsAdded('SHOPS_ADDED', Icons.add_business_outlined),
   trackingAlert('TRACKING_ALERT', Icons.location_off_outlined),
+  startReminder('START_REMINDER', Icons.alarm),
+  sessionAutoEnded('SESSION_AUTO_ENDED', Icons.timer_off_outlined),
   other('', Icons.notifications_none);
 
   const NotificationType(this.code, this.icon);
@@ -57,6 +59,9 @@ class AppNotification {
 
   /// "Location Not Updated": opens the tracking status screen (the real cause and what to do), never a shop.
   bool get isTrackingAlert => kind == NotificationType.trackingAlert;
+
+  /// Daily Start reminder / automatic End: opens that project's shop list (where the normal Start button is). A tap never starts anything.
+  bool get opensProject => (kind == NotificationType.startReminder || kind == NotificationType.sessionAutoEnded) && projectId.isNotEmpty;
 
   /// A review that sent the shop back (the server titles it "Rework required"): it opens the exact flagged photo, like the
   /// "Reviewer asked for changes" line of the shop list.
