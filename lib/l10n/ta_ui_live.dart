@@ -371,6 +371,7 @@ const taUiLive = <String, String>{
   'Revert reason': 'திரும்பப் பெற்ற காரணம்',
   'SHOP REFUSED': 'கடை மறுத்தது',
   'Shop Refused': 'கடை மறுத்தது',
+  'Shop refusal is unavailable because signage media has already been added.': 'Signage media ஏற்கனவே சேர்க்கப்பட்டுள்ளதால் Shop Refused செய்ய முடியாது.',
   'Shop visit proof': 'கடை வருகைச் சான்று',
   'Submit shop refusal?': 'கடை மறுப்பைச் சமர்ப்பிக்கவா?',
   'The recce of this shop stops here. Client Servicing or Recce Operations will verify the visit proof.':

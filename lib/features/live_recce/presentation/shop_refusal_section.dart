@@ -216,6 +216,26 @@ class _ShopRefusalScreenState extends State<ShopRefusalScreen> {
 
 /// Refusal status of the shop below the shop details: pending review / approved / not accepted (with the reviewer's reason), or the
 /// reverted note. Nothing is shown for a shop that was never refused.
+/// Shown instead of the "Shop Refused" button once signage media was saved for the shop (the server decides: `blockedReason`).
+class RefusalUnavailableNote extends StatelessWidget {
+  const RefusalUnavailableNote({super.key, required this.state});
+  final ShopRefusalState? state;
+
+  @override
+  Widget build(BuildContext context) {
+    if (state?.blockedReason != 'MEDIA_ADDED') return const SizedBox.shrink();
+    return Padding(
+      key: const Key('refusal_unavailable_note'),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Icon(Icons.info_outline, size: 16, color: AdinnColors.warning),
+        const SizedBox(width: 6),
+        Expanded(child: Text(context.ui('Shop refusal is unavailable because signage media has already been added.'), style: const TextStyle(fontSize: 12.5))),
+      ]),
+    );
+  }
+}
+
 class RefusalStatusCard extends StatelessWidget {
   const RefusalStatusCard({super.key, required this.state});
   final ShopRefusalState? state;

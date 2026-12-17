@@ -221,6 +221,7 @@ class _LiveSaranShopScreenState extends State<LiveSaranShopScreen> with WidgetsB
               afterDetails: [
                 if (detail != null) ShopDirectionsCard(detail: detail),
                 if (detail?.refusal?.status != null) RefusalStatusCard(state: detail!.refusal),
+                if (detail != null) RefusalUnavailableNote(state: detail.refusal),
                 if (_contact.history.isNotEmpty) ContactHistoryCard(contact: _contact),
               ],
               bottomExtra: detail != null && detail.canRefuse ? ShopRefusedButton(onPressed: () => unawaited(_openRefusal(context))) : null,
