@@ -230,7 +230,7 @@ class RefusalUnavailableNote extends StatelessWidget {
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         const Icon(Icons.info_outline, size: 16, color: AdinnColors.warning),
         const SizedBox(width: 6),
-        Expanded(child: Text(context.ui('Shop refusal is unavailable because signage media has already been added.'), style: const TextStyle(fontSize: 12.5))),
+        Expanded(child: Text(context.ui('Shop refusal is unavailable while active signage media exists.'), style: const TextStyle(fontSize: 12.5))),
       ]),
     );
   }

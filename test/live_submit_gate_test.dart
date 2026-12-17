@@ -60,11 +60,11 @@ void _complete(AppController c, Board b) {
 }
 
 void main() {
-  testWidgets('no board yet: disabled; an incomplete board: disabled; every board complete: enabled', (t) async {
+  testWidgets('no board yet: hidden; an incomplete board: disabled; every board complete: enabled', (t) async {
     final c = await _vendor();
     await _show(t, c);
-    final screen = _enabled(t);
-    expect(screen, isFalse); // opening the shop / answering the call questions does not enable it
+    // Zero active media types: Review & Submit is not offered at all (the live shop shows Shop Refused instead).
+    expect(find.byKey(const Key('open_submit')), findsNothing);
 
     final b1 = c.addBoard(_shopId)..mediaCode = SignageCatalog.gsb;
     c.touchBoard(_shopId, b1);

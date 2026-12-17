@@ -224,7 +224,8 @@ class _LiveSaranShopScreenState extends State<LiveSaranShopScreen> with WidgetsB
                 if (detail != null) RefusalUnavailableNote(state: detail.refusal),
                 if (_contact.history.isNotEmpty) ContactHistoryCard(contact: _contact),
               ],
-              bottomExtra: detail != null && detail.canRefuse ? ShopRefusedButton(onPressed: () => unawaited(_openRefusal(context))) : null,
+              // Server says no active media AND nothing is waiting on the phone (a pending add / delete never re-opens refusal early).
+              bottomExtra: detail != null && detail.canRefuse && (_app.shop(widget.siteId)?.boards.isEmpty ?? true) ? ShopRefusedButton(onPressed: () => unawaited(_openRefusal(context))) : null,
             ),
             if (err != null)
               Positioned(

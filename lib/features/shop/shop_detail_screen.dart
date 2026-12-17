@@ -896,7 +896,10 @@ class _BottomAction extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.watch<AppController>();
     Widget? button;
-    if (c.canEdit(shop)) {
+    // Zero active media types: no Review & Submit (the live shop offers Shop Refused instead); it appears with the first media type.
+    if (c.canEdit(shop) && shop.boards.isEmpty) {
+      button = null;
+    } else if (c.canEdit(shop)) {
       final next = shop.submissions.length + 1;
       // Enabled only when EVERY board passes the existing board validation (the same rule the Submit screen and the server use);
       // answering the call questions alone never enables it. Shop-level items (GPS, GST) are still checked on the Submit screen.
