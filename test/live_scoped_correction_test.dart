@@ -596,6 +596,24 @@ void boardReworkUxTests() {
     _close(r);
   });
 
+  testWidgets('editor: measurement-only rework opens at Board Details with Submit Rework only (no Next / Back)', (t) async {
+    final r = await _rig();
+    r.api
+      ..realUnits = true
+      ..measure = true
+      ..measureOnly = true
+      ..withDraft = true;
+    await reload(r);
+    await openEditor(t, r, null);
+    expect(inStepper(find.byKey(const Key('board_correction_b1_u1'))), findsOneWidget);
+    expect(find.byKey(const Key('rework_next')), findsNothing);
+    for (var i = 0; i < BoardEditorScreen.stepCount; i++) {
+      expect(find.byKey(Key('step_next_$i')), findsNothing);
+      expect(find.byKey(Key('step_back_$i')), findsNothing);
+    }
+    _close(r);
+  });
+
   testWidgets('editor: photo-only rework opens at the replacement photo with Submit Rework only (no Next / Back)', (t) async {
     final r = await _rig();
     r.api
