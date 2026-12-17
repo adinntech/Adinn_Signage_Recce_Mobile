@@ -215,7 +215,20 @@ class _BoardEditorScreenState extends State<BoardEditorScreen> {
       _unitId =
           b.unitById(widget.initialUnitId)?.id ??
           b.unitById(_ctl.editorUnit[b.id])?.id;
+      _openReworkSection(b);
     }
+  }
+
+  /// A media group with an open server correction opens straight at what the reviewer asked for (derived from the server's correction
+  /// targets, never from a label): Board Details when a measurement is named, else the replacement photo. An explicit target (a tapped
+  /// notification / photo) is kept. Normal recce boards are untouched.
+  void _openReworkSection(Board b) {
+    if (widget.initialStep != null || widget.initialPhotoId != null) return;
+    final mine = [for (final t in _ctl.correctionTargetsOf(widget.shopId)) if (t.mediaKey == b.id) t];
+    if (mine.isEmpty) return;
+    final first = mine.firstWhere((t) => t.isMeasurement, orElse: () => mine.first);
+    _unitId = b.unitById(first.unitKey)?.id ?? _unitId;
+    _step = first.isMeasurement ? BoardEditorScreen.boardDetailsStep : BoardEditorScreen.photosStep;
   }
 
   /// Physical boards of [b] that carry a photo the reviewers flagged (by the photo's stable id; a photo not linked to one board
@@ -1588,7 +1601,27 @@ class _BoardEditorScreenState extends State<BoardEditorScreen> {
                       _sectionCollapsed = false;
                       _step--;
                     }),
-              controlsBuilder: (context, details) => _sectionCollapsed
+              controlsBuilder: (context, details) {
+                // Rework of this physical board (server correction scope, shop locked): no normal wizard buttons. Board Details of a
+                // measurement + photo rework shows Next only (after the correction is saved); every other step shows none, the
+                // Submit Rework button lives in the correction bar. Normal recce keeps Next / Back.
+                final fix = !editable && unit != null ? c.correctionOf(widget.shopId, unit.id) : const <CorrectionTarget>[];
+                if (fix.isNotEmpty) {
+                  final needsPhotos = fix.any((t) => t.photos.isNotEmpty);
+                  final measurement = fix.any((t) => t.isMeasurement);
+                  if (_sectionCollapsed || !(details.stepIndex == BoardEditorScreen.boardDetailsStep && measurement && needsPhotos)) return const SizedBox.shrink();
+                  final saved = c.correctionProgressOf(widget.shopId, unit!.id).measurementSaved;
+                  return Padding(
+                    padding: const EdgeInsets.only(top: 12, bottom: 4),
+                    child: FilledButton(
+                      key: const Key('rework_next'),
+                      style: FilledButton.styleFrom(minimumSize: const Size(72, 46)),
+                      onPressed: saved ? () => setState(() { _sectionCollapsed = false; _step = BoardEditorScreen.photosStep; }) : null,
+                      child: Text(context.t.next),
+                    ),
+                  );
+                }
+                return _sectionCollapsed
                   // Collapsed: heading + summary + status only (no floating
                   // Next / Back buttons or empty gap).
                   ? const SizedBox.shrink()
@@ -1621,7 +1654,8 @@ class _BoardEditorScreenState extends State<BoardEditorScreen> {
                       ),
                   ],
                 ),
-              ),
+              );
+              },
             ),
           ),
         ],
@@ -2778,8 +2812,8 @@ class _BoardCorrectionBarState extends State<BoardCorrectionBar> {
     final deco = BoxDecoration(color: AdinnColors.red.withValues(alpha: 0.05), borderRadius: BorderRadius.circular(10), border: Border.all(color: AdinnColors.red.withValues(alpha: 0.4)));
 
     if (widget.place == CorrectionPlace.sitePhotos) {
-      // A board with a measurement item too sends from Board Details (one Submit Rework per board).
-      final sendHere = ms.isEmpty;
+      // Measurement + photo rework: Board Details only saves and goes Next; the one Submit Rework per board is here, at the photos.
+      const sendHere = true;
       final left = _left(context, p, measurementDirty: false);
       return Container(
         key: Key('board_correction_photos_${widget.unitKey}'),
@@ -2854,7 +2888,7 @@ class _BoardCorrectionBarState extends State<BoardCorrectionBar> {
         if (p.measurementSaved && !dirty) Text(context.ui('Correction saved on the server. Rework is still required until you submit.'), key: const Key('corr_saved_note'), style: const TextStyle(fontSize: 12, color: AdinnColors.success)),
         for (final l in left) Text('• $l', style: const TextStyle(fontSize: 12.5)),
         const SizedBox(height: 6),
-        if (canSend)
+        if (canSend && !hasPhotos)
           FilledButton.icon(
             key: const Key('board_submit_rework'),
             style: FilledButton.styleFrom(backgroundColor: AdinnColors.red),
@@ -2869,10 +2903,10 @@ class _BoardCorrectionBarState extends State<BoardCorrectionBar> {
             icon: const Icon(Icons.save_outlined),
             label: Text(context.ui('Save Correction')),
           ),
-        if (hasPhotos && !canSend)
+        if (hasPhotos)
           Padding(
             padding: const EdgeInsets.only(top: 4),
-            child: Text(context.ui('This board also has rejected photos: replace them in Site Photos, then Submit Rework here.'), style: const TextStyle(fontSize: 12, color: AdinnColors.muted)),
+            child: Text(context.ui('This board also has rejected photos: save this correction, then tap Next to replace them and Submit Rework.'), style: const TextStyle(fontSize: 12, color: AdinnColors.muted)),
           ),
       ]),
     );

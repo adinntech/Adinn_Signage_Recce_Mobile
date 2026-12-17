@@ -47,6 +47,7 @@ const taUiLive = <String, String>{
   'Corrected height': 'திருத்திய உயரம்',
   'Correction saved on the server. Rework is still required until you submit.': 'திருத்தம் சர்வரில் சேமிக்கப்பட்டது. சமர்ப்பிக்கும் வரை மறுபணி தேவை.',
   'Save Correction': 'திருத்தத்தைச் சேமி',
+  'This board also has rejected photos: save this correction, then tap Next to replace them and Submit Rework.': 'இந்தப் பலகையில் நிராகரிக்கப்பட்ட புகைப்படங்களும் உள்ளன: இந்தத் திருத்தத்தைச் சேமித்து, அடுத்து அழுத்தி புகைப்படங்களை மாற்றி திருத்தத்தைச் சமர்ப்பிக்கவும்.',
   'This board also has rejected photos: replace them in Site Photos, then Submit Rework here.': 'இந்தப் பலகையில் நிராகரிக்கப்பட்ட புகைப்படங்களும் உள்ளன: தளப் புகைப்படங்களில் மாற்றி, பின்னர் இங்கே மறுபணியைச் சமர்ப்பிக்கவும்.',
   'Rework required — photo and measurement': 'மறுபணி தேவை — புகைப்படம் மற்றும் அளவீடு',
   'Rework required — correct the measurement': 'மறுபணி தேவை — அளவீட்டைச் சரிசெய்யவும்',

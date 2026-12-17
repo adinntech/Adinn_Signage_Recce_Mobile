@@ -468,23 +468,28 @@ void boardReworkUxTests() {
     _close(r);
   });
 
-  testWidgets('Case B photo + measurement: Site Photos points to Board Details; Board Details sends once both are done', (t) async {
+  testWidgets('Case B photo + measurement: Board Details only saves (Next), Submit Rework is at the photos once both are done', (t) async {
     final r = await _rig();
     r.api.measure = true;
     await reload(r);
+    // Photos step: the one Submit Rework, disabled while the measurement and the photo are open.
     await pumpBar(t, r, 'b1-u1');
-    expect(find.byKey(const Key('board_submit_rework')), findsNothing);
-    expect(find.byKey(const Key('corr_submit_in_details')), findsOneWidget);
+    expect(t.widget<FilledButton>(find.byKey(const Key('board_submit_rework'))).onPressed, isNull);
+    expect(find.byKey(const Key('corr_submit_in_details')), findsNothing);
+    // Board Details: save only, never a Submit Rework.
     await pumpBar(t, r, 'b1-u1', place: CorrectionPlace.boardDetails);
     await t.pump();
     await t.enterText(find.byKey(const Key('corr_width')), '7');
     await t.tap(find.byKey(const Key('corr_save_measure')));
     await t.pumpAndSettle();
-    expect(find.byKey(const Key('board_submit_rework')), findsNothing); // the photo is still open
+    expect(find.byKey(const Key('board_submit_rework')), findsNothing);
     r.api.withDraft = true;
     await reload(r);
     await t.pumpAndSettle();
-    expect(find.byKey(const Key('board_submit_rework')), findsOneWidget);
+    expect(find.byKey(const Key('board_submit_rework')), findsNothing); // still not in Board Details
+    await pumpBar(t, r, 'b1-u1');
+    await t.pumpAndSettle();
+    expect(t.widget<FilledButton>(find.byKey(const Key('board_submit_rework'))).onPressed, isNotNull);
     _close(r);
   });
 
@@ -552,7 +557,7 @@ void boardReworkUxTests() {
     _close(r);
   });
 
-  Future<void> openEditor(WidgetTester t, _Rig r, int step) async {
+  Future<void> openEditor(WidgetTester t, _Rig r, int? step) async {
     t.view.physicalSize = const Size(1080, 4200);
     t.view.devicePixelRatio = 3;
     addTearDown(t.view.reset);
@@ -588,6 +593,54 @@ void boardReworkUxTests() {
     expect(find.byKey(const Key('unit_bar_rework_b1_u1')), findsOneWidget);
     expect(find.byKey(const Key('unit_bar_rework_b1_u2')), findsNothing);
     expect(find.byKey(const Key('media_tab_rework_label_b1')), findsOneWidget);
+    _close(r);
+  });
+
+  testWidgets('editor: photo-only rework opens at the replacement photo with Submit Rework only (no Next / Back)', (t) async {
+    final r = await _rig();
+    r.api
+      ..realUnits = true
+      ..withDraft = true;
+    await reload(r);
+    await openEditor(t, r, null); // the media card tap: the server decides the section
+    expect(inStepper(find.byKey(const Key('board_correction_photos_b1_u1'))), findsOneWidget);
+    expect(find.byKey(const Key('board_submit_rework')), findsOneWidget);
+    expect(find.byKey(const Key('rework_next')), findsNothing);
+    expect(find.byKey(const Key('step_next_${BoardEditorScreen.photosStep}')), findsNothing);
+    expect(find.byKey(const Key('step_back_${BoardEditorScreen.photosStep}')), findsNothing);
+    _close(r);
+  });
+
+  testWidgets('editor: measurement + photo rework opens at Board Details (Next only, after the save), then photos with Submit Rework only', (t) async {
+    final r = await _rig();
+    r.api
+      ..realUnits = true
+      ..measure = true;
+    await reload(r);
+    await openEditor(t, r, null);
+    expect(inStepper(find.byKey(const Key('board_correction_b1_u1'))), findsOneWidget); // Board Details opened by itself
+    expect(find.byKey(const Key('board_submit_rework')), findsNothing);
+    expect(find.byKey(const Key('step_back_${BoardEditorScreen.boardDetailsStep}')), findsNothing);
+    expect(find.byKey(const Key('step_next_${BoardEditorScreen.boardDetailsStep}')), findsNothing);
+    expect(t.widget<FilledButton>(find.byKey(const Key('rework_next'))).onPressed, isNull); // measurement not saved yet
+    await t.ensureVisible(find.byKey(const Key('corr_width')));
+    await t.enterText(find.byKey(const Key('corr_width')), '7');
+    await t.ensureVisible(find.byKey(const Key('corr_save_measure')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('corr_save_measure')));
+    await t.pumpAndSettle();
+    expect(r.api.saved, isNotNull);
+    r.api.withDraft = true;
+    await reload(r);
+    await t.pumpAndSettle();
+    await t.ensureVisible(find.byKey(const Key('rework_next')));
+    expect(t.widget<FilledButton>(find.byKey(const Key('rework_next'))).onPressed, isNotNull);
+    await t.tap(find.byKey(const Key('rework_next')));
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('rework_next')), findsNothing);
+    expect(find.byKey(const Key('step_back_${BoardEditorScreen.photosStep}')), findsNothing);
+    expect(find.byKey(const Key('step_next_${BoardEditorScreen.photosStep}')), findsNothing);
+    expect(find.byKey(const Key('board_submit_rework')), findsOneWidget);
     _close(r);
   });
 
