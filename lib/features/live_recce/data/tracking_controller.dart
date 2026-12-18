@@ -340,9 +340,10 @@ class TrackingController extends ChangeNotifier with WidgetsBindingObserver {
       } else {
         final at = DateTime.tryParse(e['capturedAt']?.toString() ?? '');
         if (at == null) continue;
-        if (newestFix == null || at.isAfter(newestFix)) newestFix = at;
-        lastFault = null;
-        await _store.add({'eventId': e['eventId'], 'capturedAt': e['capturedAt'], 'lat': e['lat'], 'lng': e['lng'], 'accuracy': e['accuracy'], 'source': 'PERIODIC', 'sessionIds': e['sessionIds'] ?? []});
+        final manual = e['source'] == 'ON_DEMAND'; // a manual reading is not a scheduled one: it never moves the periodic bookkeeping
+        if (!manual && (newestFix == null || at.isAfter(newestFix))) newestFix = at;
+        if (!manual) lastFault = null;
+        await _store.add({'eventId': e['eventId'], 'capturedAt': e['capturedAt'], 'lat': e['lat'], 'lng': e['lng'], 'accuracy': e['accuracy'], 'source': manual ? 'ON_DEMAND' : 'PERIODIC', if (manual) 'captureRequestId': e['captureRequestId'], 'sessionIds': e['sessionIds'] ?? []});
       }
     }
     await native.ack(user); // only after they are saved in the Flutter queue
@@ -482,7 +483,7 @@ class TrackingController extends ChangeNotifier with WidgetsBindingObserver {
       final shop = batch.where((e) => e['kind'] == 'shop').toList();
       final res = await _api.postTrackingFixes({
         if (deviceId.isNotEmpty) 'deviceId': deviceId,
-        'fixes': fixes.map((e) => {'eventId': e['eventId'], 'capturedAt': e['capturedAt'], 'lat': e['lat'], 'lng': e['lng'], 'accuracy': e['accuracy'], 'source': 'PERIODIC', 'sessionIds': e['sessionIds'], 'elapsedMs': e['elapsedMs']}).toList(),
+        'fixes': fixes.map((e) => {'eventId': e['eventId'], 'capturedAt': e['capturedAt'], 'lat': e['lat'], 'lng': e['lng'], 'accuracy': e['accuracy'], 'source': e['source'] == 'ON_DEMAND' ? 'ON_DEMAND' : 'PERIODIC', if (e['source'] == 'ON_DEMAND') 'captureRequestId': e['captureRequestId'], 'sessionIds': e['sessionIds'], 'elapsedMs': e['elapsedMs']}).toList(),
         'faults': faults.map((e) => {'eventId': e['eventId'], 'at': e['at'], 'reason': e['reason'], 'sessionIds': e['sessionIds']}).toList(),
         'shopEvents': shop.map((e) => {'eventId': e['eventId'], 'at': e['at'], 'kind': e['type'], 'reason': e['reason'], 'siteId': e['siteId'], 'sessionIds': e['sessionIds']}).toList(),
       });

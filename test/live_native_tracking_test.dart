@@ -179,6 +179,24 @@ void main() {
     c.dispose();
   });
 
+  test('a manual (Current Location) reading handed over from the service keeps its source and request id, and is never sent as PERIODIC', () async {
+    final api = _Api(), n = _Native(), s = _Source();
+    n.inbox['u1'] = [
+      _fix('d-n-1', ['s1']),
+      {..._fix('ondemand:6b2527b580c64bfb07209548', ['s1']), 'source': 'ON_DEMAND', 'captureRequestId': '6b2527b580c64bfb07209548'},
+    ];
+    final c = make(api, n, s);
+    await c.bind('u1');
+    await c.sync({'s1': 'p1'});
+    await _until(() => api.bodies.isNotEmpty);
+    final fixes = (api.bodies.first['fixes'] as List).cast<Map<String, dynamic>>();
+    expect(fixes.map((f) => f['source']), ['PERIODIC', 'ON_DEMAND']);
+    expect(fixes.last['eventId'], 'ondemand:6b2527b580c64bfb07209548');
+    expect(fixes.last['captureRequestId'], '6b2527b580c64bfb07209548');
+    expect(fixes.first.containsKey('captureRequestId'), isFalse);
+    c.dispose();
+  });
+
   test('points taken under the old session set are drained before a new set is handed over', () async {
     final api = _Api(), n = _Native(), s = _Source();
     final c = make(api, n, s);

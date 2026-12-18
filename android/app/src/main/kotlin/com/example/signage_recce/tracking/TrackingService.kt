@@ -93,11 +93,28 @@ class TrackingService : Service(), TrackingUploader.Listener {
 
     private val retry = Runnable { upload() }
 
+    /** Operations "Current Location": polls for a manual request and answers it through the same queue. Independent of the periodic tick. */
+    private lateinit var onDemand: OnDemandCapture
+    private val capturePoll = object : Runnable {
+        override fun run() {
+            onDemand.poll()
+            handler.postDelayed(this, OnDemandCapture.POLL_MS)
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         running = true
         lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
         uploader = TrackingUploader(applicationContext, this)
+        onDemand = OnDemandCapture(applicationContext, object : OnDemandCapture.Host {
+            override fun user() = user
+            override fun baseUrl() = baseUrl
+            override fun grant() = grant
+            override fun deviceId() = deviceId
+            override fun sessions() = sessions
+            override fun enqueue(line: String) { handler.post { TrackingInbox.append(this@TrackingService, user, line); upload() } }
+        })
         channels()
     }
 
@@ -158,6 +175,8 @@ class TrackingService : Service(), TrackingUploader.Listener {
             handler.postDelayed(watchdog, 60_000L)
             scheduleAlarm()
             listenNetwork()
+            handler.removeCallbacks(capturePoll)
+            handler.postDelayed(capturePoll, OnDemandCapture.POLL_MS)
             TrackingWatchdogJob.schedule(this) // brings the service back if Android ends the process while sessions are active
         }
         upload()
@@ -448,6 +467,7 @@ class TrackingService : Service(), TrackingUploader.Listener {
         handler.removeCallbacks(watchdog)
         handler.removeCallbacks(finishAcq)
         handler.removeCallbacks(retry)
+        handler.removeCallbacks(capturePoll)
         if (acquiring) { try { lm.removeUpdates(acqListener) } catch (_: Exception) {} ; acquiring = false }
         release()
         try { (getSystemService(ALARM_SERVICE) as AlarmManager).cancel(alarmIntent()) } catch (_: Exception) {}
@@ -472,6 +492,7 @@ class TrackingService : Service(), TrackingUploader.Listener {
         running = false
         teardown()
         uploader.shutdown()
+        onDemand.stop()
         super.onDestroy()
     }
 
