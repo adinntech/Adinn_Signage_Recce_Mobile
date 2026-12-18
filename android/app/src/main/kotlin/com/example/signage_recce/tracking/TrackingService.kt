@@ -95,6 +95,7 @@ class TrackingService : Service(), TrackingUploader.Listener {
 
     override fun onCreate() {
         super.onCreate()
+        running = true
         lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
         uploader = TrackingUploader(applicationContext, this)
         channels()
@@ -104,6 +105,10 @@ class TrackingService : Service(), TrackingUploader.Listener {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        // State of the previous run, read BEFORE a Start command overwrites it: used to report an interruption honestly.
+        val wasActive = prefs.getBoolean("active", false)
+        val prevUser = prefs.getString("user", "") ?: ""
+        val prevTick = prefs.getLong("tickAt", 0L)
         when (intent?.action) {
             ACTION_STOP -> { stopTracking(); return START_NOT_STICKY }
             ACTION_TICK -> if (user.isNotEmpty()) {
@@ -146,12 +151,14 @@ class TrackingService : Service(), TrackingUploader.Listener {
         startForegroundNow()
         if (startedAt == 0L) { startedAt = System.currentTimeMillis(); lastFixAt = prefs.getLong("lastFixAt", 0L) }
         if (firstRun) {
+            reportInterruption(wasActive && prevUser == user, prevTick)
             handler.removeCallbacks(tick)
             handler.post(tick) // first reading at once, then every interval
             handler.removeCallbacks(watchdog)
             handler.postDelayed(watchdog, 60_000L)
             scheduleAlarm()
             listenNetwork()
+            TrackingWatchdogJob.schedule(this) // brings the service back if Android ends the process while sessions are active
         }
         upload()
         return START_STICKY
@@ -172,6 +179,8 @@ class TrackingService : Service(), TrackingUploader.Listener {
     private fun acquire() {
         if (acquiring) return
         lastAcqAt = SystemClock.elapsedRealtime()
+        // Wall-clock heartbeat of the capture loop (survives process death): a long silence is reported when the service runs again.
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putLong("tickAt", System.currentTimeMillis()).apply()
         if (!hasPermission()) { fault("PERMISSION_DENIED"); return }
         if (!gpsOn() && !netOn()) { fault("GPS_DISABLED"); return }
         acquiring = true
@@ -255,18 +264,34 @@ class TrackingService : Service(), TrackingUploader.Listener {
         upload()
     }
 
-    private fun fault(reason: String) {
+    private fun fault(reason: String, atMs: Long = System.currentTimeMillis()) {
         getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("fault", reason).apply()
         if (faultReason == reason) return
         faultReason = reason
         val o = JSONObject()
             .put("kind", "fault")
             .put("eventId", "$deviceId-nf-${UUID.randomUUID()}")
-            .put("at", java.time.Instant.now().toString())
+            .put("at", java.time.Instant.ofEpochMilli(atMs).toString())
             .put("reason", reason)
             .put("sessionIds", sessions)
         TrackingInbox.append(this, user, o.toString())
         upload()
+    }
+
+    /**
+     * The capture loop of the SAME person was silent for much longer than its interval (the process or the service was stopped by
+     * Android / the phone maker, and nothing ran): one SERVICE_INTERRUPTED fault is stored, dated when the first capture was missed.
+     * No location is made up for the silent period. The interruption is remembered for the status screen until a new point arrives.
+     */
+    private fun reportInterruption(sameRun: Boolean, prevTick: Long) {
+        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        if (!sameRun || prevTick <= 0L) { prefs.edit().putLong("tickAt", System.currentTimeMillis()).apply(); return }
+        val now = System.currentTimeMillis()
+        val gap = now - prevTick
+        if (gap <= intervalMs * 2 + ACQ_MS) return
+        prefs.edit().putLong("interruptedFrom", prevTick + intervalMs).putLong("interruptedTo", now).apply()
+        fault("SERVICE_INTERRUPTED", prevTick + intervalMs)
+        faultReason = null // the capture restarts now; a later real fault must still be reported
     }
 
     /* ------------------------------------------------ upload ------------------------------------------------ */
@@ -397,8 +422,16 @@ class TrackingService : Service(), TrackingUploader.Listener {
             .setOngoing(true)
             .setContentIntent(openApp(null))
             .build()
-        if (Build.VERSION.SDK_INT >= 29) startForeground(SERVICE_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
-        else startForeground(SERVICE_ID, n)
+        // Android 12+ refuses a foreground start from the background (e.g. an alarm after the process was killed) and Android 14+ refuses
+        // the location type without location permission: that must never crash the service (it would stay dead until the app is opened).
+        // The failure is stored so the app can tell the person why capture stopped; the next tick / app open starts it again.
+        try {
+            if (Build.VERSION.SDK_INT >= 29) startForeground(SERVICE_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+            else startForeground(SERVICE_ID, n)
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit().remove("fgError").apply()
+        } catch (e: Exception) {
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("fgError", e.javaClass.simpleName).apply()
+        }
     }
 
     private fun alarmIntent() = PendingIntent.getService(this, 9, Intent(this, TrackingService::class.java).setAction(ACTION_TICK), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
@@ -424,7 +457,8 @@ class TrackingService : Service(), TrackingUploader.Listener {
 
     private fun stopTracking() {
         // The upload permission ends with tracking; points still waiting stay in the queue for the app to take over.
-        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("active", false).putString("grant", "").apply()
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("active", false).putString("grant", "").remove("tickAt").remove("interruptedFrom").remove("interruptedTo").apply()
+        TrackingWatchdogJob.cancel(this)
         teardown()
         try {
             val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
@@ -435,12 +469,15 @@ class TrackingService : Service(), TrackingUploader.Listener {
     }
 
     override fun onDestroy() {
+        running = false
         teardown()
         uploader.shutdown()
         super.onDestroy()
     }
 
     companion object {
+        /** True while this service object exists in this process (false after process death: a fresh process starts with false). */
+        @Volatile @JvmStatic var running = false
         const val PREFS = "tracking_native"
         const val ACTION_START = "com.example.signage_recce.TRACK_START"
         const val ACTION_STOP = "com.example.signage_recce.TRACK_STOP"
@@ -472,6 +509,16 @@ class TrackingService : Service(), TrackingUploader.Listener {
             ctx.startService(Intent(ctx, TrackingService::class.java).setAction(ACTION_STOP))
         }
 
+        /** Reason Android gave for the last end of this app's process (API 30+): e.g. USER_REQUESTED = swiped / force stopped, LOW_MEMORY, OTHER = vendor cleaner. */
+        private fun lastExit(ctx: Context): Map<String, Any>? {
+            if (Build.VERSION.SDK_INT < 30) return null
+            return try {
+                val am = ctx.getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager
+                val e = am.getHistoricalProcessExitReasons(ctx.packageName, 0, 1).firstOrNull() ?: return null
+                mapOf("reason" to e.reason, "at" to e.timestamp, "description" to (e.description ?: ""))
+            } catch (_: Exception) { null }
+        }
+
         fun status(ctx: Context, user: String): Map<String, Any?> {
             val p = ctx.getSharedPreferences(PREFS, MODE_PRIVATE)
             val lm = ctx.getSystemService(LOCATION_SERVICE) as LocationManager
@@ -489,6 +536,15 @@ class TrackingService : Service(), TrackingUploader.Listener {
                 "pending" to TrackingInbox.count(ctx, user),
                 "gpsOn" to try { lm.isProviderEnabled(LocationManager.GPS_PROVIDER) } catch (_: Exception) { false },
                 "permission" to perm,
+                // Diagnostics only (never coordinates / tokens): why Android may have stopped the service.
+                "fgError" to (if (mine) p.getString("fgError", null) else null),
+                "interruptedFrom" to (if (mine) p.getLong("interruptedFrom", 0L) else 0L),
+                "interruptedTo" to (if (mine) p.getLong("interruptedTo", 0L) else 0L),
+                "running" to running,
+                "batteryRestricted" to try { !(ctx.getSystemService(POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(ctx.packageName) } catch (_: Exception) { null },
+                "lastExit" to lastExit(ctx),
+                "sdk" to Build.VERSION.SDK_INT,
+                "maker" to Build.MANUFACTURER,
             )
         }
     }

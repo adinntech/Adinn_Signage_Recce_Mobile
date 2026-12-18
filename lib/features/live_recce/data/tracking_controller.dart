@@ -120,6 +120,20 @@ class TrackingController extends ChangeNotifier with WidgetsBindingObserver {
   Set<String> get activeProjectIds => _sessions.values.toSet();
   String? get fault => _fault;
 
+  /// Android diagnostics from the service (no coordinates, no tokens). [batteryRestricted] true = the phone may stop the service in the
+  /// background (battery optimisation); [lastExitReason] = the code Android gave when it last ended this app's process (API 30+).
+  bool? get batteryRestricted => _batteryRestricted;
+  int? get lastExitReason => _lastExitReason;
+  String? get serviceStartError => _fgError;
+  /// The last time the phone stopped the tracking service while a project was started (start of the silent period, and when the
+  /// service ran again). Reported by the service itself from its own heartbeat; null when no such stop is known.
+  DateTime? get interruptedFrom => _interruptedFrom;
+  DateTime? get interruptedTo => _interruptedTo;
+  DateTime? _interruptedFrom, _interruptedTo;
+  bool? _batteryRestricted;
+  int? _lastExitReason;
+  String? _fgError;
+
   /// ON while fresh points arrive; Interrupted once no point was taken for [alertAfter] since the last one (or since tracking
   /// started), or a fault was reported. An interruption never ends the work session.
   bool get interrupted {
@@ -257,8 +271,13 @@ class TrackingController extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> pollNative() async {
     final native = _native;
     if (native == null || !_nativeOn || _disposed || _user.isEmpty) return;
-    if (!_nativeUploads) return drainNative();
     final user = _user;
+    if (!_nativeUploads) {
+      // Hand-over mode: the queue comes through drain, but the service diagnostics (interruption, battery, foreground refusal) are still read.
+      final st = await native.status(user);
+      if (user == _user && st.isNotEmpty && _readDiagnostics(st)) notifyListeners();
+      return drainNative();
+    }
     final st = await native.status(user);
     if (user != _user || st.isEmpty) return;
     if (st['needsGrant'] == true || st['uploading'] == false) {
@@ -280,7 +299,27 @@ class TrackingController extends ChangeNotifier with WidgetsBindingObserver {
     final f = st['fault'];
     _fault = f is String && f.isNotEmpty ? f : null;
     _nativePending = st['pending'] is int ? st['pending'] as int : 0;
+    _readDiagnostics(st);
+    if (_fgError != null && _fault == null) _fault = 'SERVICE_INTERRUPTED'; // the service could not go foreground: shown, never hidden
     notifyListeners();
+  }
+
+  /// Service diagnostics shown on the status screen; returns true when something changed.
+  bool _readDiagnostics(Map<String, dynamic> st) {
+    DateTime? at(Object? v) => v is int && v > 0 ? DateTime.fromMillisecondsSinceEpoch(v) : null;
+    final before = [_batteryRestricted, _lastExitReason, _interruptedFrom, _interruptedTo, _fgError];
+    _batteryRestricted = st['batteryRestricted'] is bool ? st['batteryRestricted'] as bool : null;
+    final exit = st['lastExit'];
+    _lastExitReason = exit is Map && exit['reason'] is int ? exit['reason'] as int : null;
+    _interruptedFrom = at(st['interruptedFrom']);
+    _interruptedTo = at(st['interruptedTo']);
+    final fg = st['fgError'];
+    _fgError = fg is String && fg.isNotEmpty ? fg : null;
+    final after = [_batteryRestricted, _lastExitReason, _interruptedFrom, _interruptedTo, _fgError];
+    for (var i = 0; i < before.length; i++) {
+      if (before[i] != after[i]) return true;
+    }
+    return false;
   }
 
   /// Takes what the service saved (also while the app was closed) into this person's queue, then uploads it.

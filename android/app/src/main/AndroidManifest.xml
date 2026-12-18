@@ -50,6 +50,12 @@
             android:name=".tracking.TrackingService"
             android:exported="false"
             android:foregroundServiceType="location" />
+        <!-- Watchdog run by JobScheduler (~15 min) while sessions are active: restarts the tracking service on Android 10 and lower,
+             otherwise asks the person to open the app. Not exported; only the system may bind it. -->
+        <service
+            android:name=".tracking.TrackingWatchdogJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
         <!-- "AR Optional" app: Camera AR only where ARCore is available. -->
         <meta-data android:name="com.google.ar.core" android:value="optional" />
         <!-- Don't delete the meta-data below.

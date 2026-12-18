@@ -85,6 +85,13 @@ class _TrackingStatusScreenState extends State<TrackingStatusScreen> with Widget
     if (resume && t != null && t.tracking && on == true && _allowed(perm) && (t.interrupted || t.fault != null)) await t.restart();
   }
 
+  static String _fmt(DateTime d) {
+    final l = d.toLocal();
+    String two(int n) => n.toString().padLeft(2, '0');
+    final h = l.hour % 12 == 0 ? 12 : l.hour % 12;
+    return '${two(l.day)}/${two(l.month)} $h:${two(l.minute)} ${l.hour < 12 ? 'AM' : 'PM'}';
+  }
+
   static bool _allowed(LocationPermission? p) => p == LocationPermission.always || p == LocationPermission.whileInUse;
 
   Future<void> _allow() async {
@@ -148,6 +155,20 @@ class _TrackingStatusScreenState extends State<TrackingStatusScreen> with Widget
           const SizedBox(height: 12),
           Text(message, key: const ValueKey('tracking-cause'), style: style),
           if (action != null) ...[const SizedBox(height: 16), action],
+          if (t != null && projects.isNotEmpty && t.interruptedFrom != null && t.interruptedTo != null) ...[
+            const SizedBox(height: 16),
+            Text(
+              key: const ValueKey('tracking-interrupted'),
+              context.uf('The phone stopped live tracking from {0} to {1}. No location was recorded in that time.', [_fmt(t.interruptedFrom!), _fmt(t.interruptedTo!)]),
+              style: style,
+            ),
+          ],
+          if (t != null && projects.isNotEmpty && t.batteryRestricted == true) ...[
+            const SizedBox(height: 16),
+            Text(key: const ValueKey('tracking-battery-tip'), context.ui('This phone may stop location tracking in the background to save battery. Open App settings, choose Battery and set it to Unrestricted (or "Don\'t optimise").'), style: style),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(key: const ValueKey('tracking-battery-settings'), onPressed: () => widget.probe.openAppSettings(), icon: const Icon(Icons.battery_alert_outlined), label: Text(context.ui('Open App settings'))),
+          ],
           const SizedBox(height: 16),
           Text(context.ui('An interruption does not end your project. Press End on the project when you finish.'), style: muted),
         ],

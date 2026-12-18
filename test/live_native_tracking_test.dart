@@ -2,7 +2,15 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:provider/provider.dart';
+import 'package:signage_recce/core/theme/app_theme.dart';
+import 'package:signage_recce/features/live_recce/data/project_lifecycle_controller.dart';
+import 'package:signage_recce/features/live_recce/data/project_lifecycle_models.dart';
+import 'package:signage_recce/features/live_recce/presentation/tracking_status_screen.dart';
+import 'package:signage_recce/l10n/app_localizations.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:signage_recce/data/models/models.dart' show GeoFix;
 import 'package:signage_recce/features/live_recce/data/native_tracking.dart';
@@ -89,6 +97,30 @@ class _Api extends RecceApi {
   Future<void> registerDeviceToken(String token, {required String deviceId, String appVersion = ''}) async => registered.add(token);
   @override
   Future<void> removeDeviceToken(String token) async => removed.add(token);
+}
+
+class _LcApi extends _Api {
+  @override
+  Future<List<ProjectLifecycle>> projectLifecycles() async => [
+        ProjectLifecycle.fromJson({'projectId': 'p1', 'sessionState': 'IN_PROGRESS', 'activeSession': {'id': 's1', 'projectCode': 'PRJ-4', 'tracking': {}}}),
+      ];
+}
+
+class _Probe implements LocationProbe {
+  var openedApp = 0;
+  @override
+  Future<bool> serviceEnabled() async => true;
+  @override
+  Future<LocationPermission> permission() async => LocationPermission.whileInUse;
+  @override
+  Future<LocationPermission> requestPermission() async => LocationPermission.whileInUse;
+  @override
+  Future<bool> openLocationSettings() async => true;
+  @override
+  Future<bool> openAppSettings() async {
+    openedApp++;
+    return true;
+  }
 }
 
 Future<void> _until(bool Function() ok) async {
@@ -202,6 +234,89 @@ void main() {
     final c = make(_Api(), n, _Source());
     expect(await c.takeLaunchRoute(), 'tracking_status');
     expect(await c.takeLaunchRoute(), isNull);
+    c.dispose();
+  });
+
+  group('service interruption diagnostics (Android 10 Deva case)', () {
+    final from = DateTime(2026, 12, 17, 19, 17), to = DateTime(2026, 12, 18, 10, 32);
+    Map<String, dynamic> diag() => {
+          'active': true,
+          'interruptedFrom': from.millisecondsSinceEpoch,
+          'interruptedTo': to.millisecondsSinceEpoch,
+          'batteryRestricted': true,
+          'sdk': 29,
+        };
+
+    test('hand-over mode (no grant): the interruption window and battery state still reach the screen', () async {
+      final api = _Api(), n = _Native(), s = _Source();
+      final c = make(api, n, s);
+      await c.bind('u1');
+      await c.sync({'s1': 'p1'});
+      await _until(() => n.starts.isNotEmpty);
+      n.st = diag();
+      await c.pollNative();
+      expect(c.interruptedFrom, from);
+      expect(c.interruptedTo, to);
+      expect(c.batteryRestricted, isTrue);
+      expect(c.serviceStartError, isNull);
+      c.dispose();
+    });
+
+    test('upload mode: same diagnostics; a refused foreground start is shown as an interruption, never hidden', () async {
+      final api = _Api(grant: 'trk_${'b' * 40}'), n = _Native(), s = _Source();
+      final c = make(api, n, s);
+      await c.bind('u1');
+      n.st = {'active': true, 'uploading': true, 'needsGrant': false};
+      await c.sync({'s1': 'p1'});
+      await _until(() => n.starts.isNotEmpty);
+      n.st = {...n.st, ...diag(), 'fgError': 'ForegroundServiceStartNotAllowedException'};
+      await c.pollNative();
+      expect(c.interruptedFrom, from);
+      expect(c.batteryRestricted, isTrue);
+      expect(c.serviceStartError, 'ForegroundServiceStartNotAllowedException');
+      n.st = {'active': true, 'uploading': true, 'needsGrant': false, 'batteryRestricted': false};
+      await c.pollNative();
+      expect(c.interruptedFrom, isNull); // the service no longer reports one
+      expect(c.batteryRestricted, isFalse);
+      c.dispose();
+    });
+  });
+
+  testWidgets('status screen: tells the stop window and the battery restriction, and opens app settings only on tap', (tester) async {
+    final api = _LcApi(), n = _Native(), s = _Source(), probe = _Probe();
+    late TrackingController c;
+    late ProjectLifecycleController lc;
+    await tester.runAsync(() async {
+      c = make(api, n, s);
+      await c.bind('u1');
+      lc = ProjectLifecycleController(api, tracking: c);
+      await lc.loadAll();
+      await _until(() => n.starts.isNotEmpty);
+      n.st = {'active': true, 'interruptedFrom': DateTime(2026, 12, 17, 19, 17).millisecondsSinceEpoch, 'interruptedTo': DateTime(2026, 12, 18, 10, 32).millisecondsSinceEpoch, 'batteryRestricted': true};
+      await c.pollNative();
+    });
+    await tester.pumpWidget(MultiProvider(
+      providers: [
+        ChangeNotifierProvider<TrackingController>.value(value: c),
+        ChangeNotifierProvider<ProjectLifecycleController>.value(value: lc),
+      ],
+      child: MaterialApp(
+        theme: AppTheme.light(),
+        supportedLocales: AppLocalizations.supportedLocales,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        home: TrackingStatusScreen(probe: probe),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('tracking-interrupted')), findsOneWidget);
+    expect(find.textContaining('17/12 7:17 PM'), findsOneWidget);
+    expect(find.textContaining('18/12 10:32 AM'), findsOneWidget);
+    expect(find.byKey(const ValueKey('tracking-battery-tip')), findsOneWidget);
+    expect(probe.openedApp, 0); // never opened by itself
+    await tester.ensureVisible(find.byKey(const ValueKey('tracking-battery-settings')));
+    await tester.tap(find.byKey(const ValueKey('tracking-battery-settings')));
+    await tester.pump();
+    expect(probe.openedApp, 1);
     c.dispose();
   });
 
