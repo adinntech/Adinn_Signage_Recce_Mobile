@@ -8,6 +8,7 @@ import '../../../core/widgets/common_widgets.dart';
 import '../../../l10n/l10n.dart';
 import '../../live_auth/domain/auth_models.dart' show LiveRole;
 import '../../live_auth/presentation/live_auth_controller.dart';
+import 'battery_prompt.dart';
 import '../data/chat_controller.dart';
 import '../data/dashboard_controller.dart';
 import '../data/notifications_controller.dart';
@@ -218,6 +219,12 @@ class _LiveShopsScreenState extends State<LiveShopsScreen> {
   Future<void> _start() async {
     final lc = _lc(context);
     if (lc == null) return;
+    final batteryOk = await ensureBatteryUnrestricted(context);
+    if (!mounted) return;
+    if (!batteryOk) {
+      _say(context.ui('Allow unrestricted battery use to start the project.'));
+      return;
+    }
     if (isInHouseTravelUser(context)) return _startInHouse(context.read<TravelController>());
     final ok = await lc.start(widget.projectId!, context.read<LocationService>());
     if (!mounted || ok) return;
