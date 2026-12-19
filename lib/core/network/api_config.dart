@@ -15,7 +15,7 @@ class ApiConfig {
     final c = _custom;
     if (c != null) return c;
     if (_override.isNotEmpty) return _override;
-    return 'https://adinn-signage-backend.onrender.com$apiPath';
+    return 'https://adinn-signage-backends.onrender.com$apiPath';
   }
 
   /// True while a server chosen in the app is in use.
