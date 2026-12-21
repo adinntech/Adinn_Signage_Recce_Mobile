@@ -5,5 +5,12 @@
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
     <!-- Dev backend runs on http:// (LAN); Android blocks cleartext by default. Debug/profile only. -->
-    <application android:usesCleartextTraffic="true"/>
+    <application android:usesCleartextTraffic="true">
+        <!-- PHASE 2 GPS PROOF OF CONCEPT (test only). Declared in the DEBUG build only, so a release APK cannot start it. Exported so
+             `adb shell am start-foreground-service` can launch it. No network code, no upload, no link to project tracking. -->
+        <service
+            android:name=".tracking.poc.GpsPocService"
+            android:exported="true"
+            android:foregroundServiceType="location" />
+    </application>
 </manifest>

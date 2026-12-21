@@ -55,4 +55,7 @@ dependencies {
     // the app; availability is checked at runtime). 1.54.0: minSdk 23,
     // targetSdk 36 – matches the installed Android platform (≤ 36.1).
     implementation("com.google.ar:core:1.54.0")
+
+    // Test-only: JVM unit tests for the Phase 2 GPS proof-of-concept state machine (no effect on the shipped app).
+    testImplementation("junit:junit:4.13.2")
 }
