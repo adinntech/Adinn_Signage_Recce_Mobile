@@ -66,7 +66,7 @@ enum TrackingCause { none, gpsDisabled, permissionDenied, offline, syncPending, 
 /// Live GPS tracking of every ACTIVE project session of this login: one device service, one saved queue per person,
 /// server-validated sessions. Lives in [LiveServices] (not in a widget), so moving between screens never stops it.
 class TrackingController extends ChangeNotifier with WidgetsBindingObserver {
-  TrackingController(this._api, {PositionSource? source, NativeTracking? native, TrackingStore? store, this.captureInterval = const Duration(minutes: 10), this.alertAfter = const Duration(minutes: 15), DateTime Function()? clock, this.batchSize = 100})
+  TrackingController(this._api, {PositionSource? source, NativeTracking? native, TrackingStore? store, this.captureInterval = const Duration(minutes: 10), this.alertAfter = const Duration(minutes: 15), DateTime Function()? clock, this.batchSize = 100, this.captureMode = TrackingCaptureMode.interval})
       : _source = source ?? GeolocatorPositionSource(),
         // The Android service is used only with the real source (an injected fake source means a test or another platform).
         _native = native ?? (source == null && MethodChannelNativeTracking.supported ? MethodChannelNativeTracking() : null),
@@ -86,6 +86,16 @@ class TrackingController extends ChangeNotifier with WidgetsBindingObserver {
   final DateTime Function() _now;
   final Duration captureInterval, alertAfter;
   final int batchSize;
+
+  /// Capture mode forced by the caller (tests / staging). [TrackingCaptureMode.interval] = let the server decide: MOTION is used only
+  /// when the tracking grant says so; without a grant (older server, refused, offline) the service keeps INTERVAL.
+  /// The in-app fallback source always works by interval.
+  final TrackingCaptureMode captureMode;
+  TrackingCaptureMode _grantMode = TrackingCaptureMode.interval;
+
+  /// The mode actually handed to the service.
+  TrackingCaptureMode get effectiveCaptureMode =>
+      captureMode == TrackingCaptureMode.motion ? TrackingCaptureMode.motion : (_grant.isNotEmpty ? _grantMode : TrackingCaptureMode.interval);
 
   /// Called with the ids of sessions the server says are no longer active (ended by Operations or on another device).
   void Function(Set<String> endedSessionIds)? onSessionsEnded;
@@ -139,9 +149,28 @@ class TrackingController extends ChangeNotifier with WidgetsBindingObserver {
   bool get interrupted {
     if (!_tracking) return false;
     if (_fault != null) return true;
-    final ref = _lastFixAt ?? _since;
+    final ref = _evidenceAt();
     return ref != null && _now().difference(ref) > alertAfter;
   }
+
+  /// INTERVAL: the last stored point (or tracking start), unchanged. MOTION (reported by the service): no point is stored while the
+  /// person stays in one place, so the newest of point / usable reading / stationary heartbeat counts.
+  DateTime? _evidenceAt() {
+    final base = _lastFixAt ?? _since;
+    if (_serviceMode != TrackingCaptureMode.motion) return base;
+    DateTime? best = base;
+    for (final d in [_lastFixAt, _lastObservedAt, _lastHeartbeatAt]) {
+      if (d != null && (best == null || d.isAfter(best))) best = d;
+    }
+    return best;
+  }
+
+  /// The mode the running service reports (null = unknown / older service: treated as INTERVAL).
+  TrackingCaptureMode? get serviceMode => _serviceMode;
+  DateTime? get lastObservedAt => _lastObservedAt;
+  DateTime? get lastHeartbeatAt => _lastHeartbeatAt;
+  TrackingCaptureMode? _serviceMode;
+  DateTime? _lastObservedAt, _lastHeartbeatAt;
 
   /// The best known cause, in this order: a reported GPS fault, no internet for the upload, points still waiting, no point at all.
   TrackingCause get cause {
@@ -213,7 +242,7 @@ class TrackingController extends ChangeNotifier with WidgetsBindingObserver {
       await _stopService();
     } else if (changed && _nativeOn) {
       // The service stamps every later point with the NEW set; earlier points keep theirs (already in the queue).
-      await _native!.start(userId: _user, deviceId: deviceId, interval: captureInterval, sessionIds: _sessions.keys.toList(), baseUrl: ApiConfig.baseUrl, grant: _grant);
+      await _native!.start(userId: _user, deviceId: deviceId, interval: captureInterval, sessionIds: _sessions.keys.toList(), baseUrl: ApiConfig.baseUrl, grant: _grant, captureMode: effectiveCaptureMode);
     }
     notifyListeners();
     if (!_store.isEmpty) unawaited(flush());
@@ -236,7 +265,7 @@ class TrackingController extends ChangeNotifier with WidgetsBindingObserver {
     final gen = _generation;
     _grant = await _fetchGrant();
     if (gen != _generation || !_tracking) return;
-    final ok = await native.start(userId: _user, deviceId: deviceId, interval: captureInterval, sessionIds: _sessions.keys.toList(), baseUrl: ApiConfig.baseUrl, grant: _grant);
+    final ok = await native.start(userId: _user, deviceId: deviceId, interval: captureInterval, sessionIds: _sessions.keys.toList(), baseUrl: ApiConfig.baseUrl, grant: _grant, captureMode: effectiveCaptureMode);
     if (gen != _generation || !_tracking) {
       if (ok && !_tracking) await native.stop();
       return;
@@ -260,8 +289,11 @@ class TrackingController extends ChangeNotifier with WidgetsBindingObserver {
     if (_user.isEmpty) return '';
     await _ensureDeviceId();
     try {
-      return (await _api.trackingGrant(deviceId)) ?? '';
+      final g = (await _api.trackingGrant(deviceId)) ?? '';
+      _grantMode = g.isEmpty ? TrackingCaptureMode.interval : TrackingCaptureMode.parse(_api.lastGrantCaptureMode);
+      return g;
     } catch (_) {
+      _grantMode = TrackingCaptureMode.interval;
       return '';
     }
   }
@@ -275,7 +307,10 @@ class TrackingController extends ChangeNotifier with WidgetsBindingObserver {
     if (!_nativeUploads) {
       // Hand-over mode: the queue comes through drain, but the service diagnostics (interruption, battery, foreground refusal) are still read.
       final st = await native.status(user);
-      if (user == _user && st.isNotEmpty && _readDiagnostics(st)) notifyListeners();
+      if (user == _user && st.isNotEmpty) {
+        final m = _readMotion(st);
+        if (_readDiagnostics(st) || m) notifyListeners();
+      }
       return drainNative();
     }
     final st = await native.status(user);
@@ -285,16 +320,21 @@ class TrackingController extends ChangeNotifier with WidgetsBindingObserver {
       if (user != _user) return;
       if (g.isNotEmpty) {
         _grant = g;
-        await native.start(userId: user, deviceId: deviceId, interval: captureInterval, sessionIds: _sessions.keys.toList(), baseUrl: ApiConfig.baseUrl, grant: g);
+        await native.start(userId: user, deviceId: deviceId, interval: captureInterval, sessionIds: _sessions.keys.toList(), baseUrl: ApiConfig.baseUrl, grant: g, captureMode: effectiveCaptureMode);
       } else {
         _nativeUploads = false;
         _grant = '';
+        // MOTION is tied to the grant: without one the service falls back to the legacy INTERVAL capture (Flutter uploads its queue).
+        if (TrackingCaptureMode.parse(st['captureMode']) != effectiveCaptureMode) {
+          await native.start(userId: user, deviceId: deviceId, interval: captureInterval, sessionIds: _sessions.keys.toList(), baseUrl: ApiConfig.baseUrl, grant: '', captureMode: effectiveCaptureMode);
+        }
         return drainNative();
       }
     }
     DateTime? at(Object? v) => v is int && v > 0 ? DateTime.fromMillisecondsSinceEpoch(v) : null;
     _lastFixAt = at(st['lastFixAt']) ?? _lastFixAt;
     _lastSyncAt = at(st['lastSyncAt']) ?? _lastSyncAt;
+    _readMotion(st);
     _offline = st['uploadError'] == 'NETWORK';
     final f = st['fault'];
     _fault = f is String && f.isNotEmpty ? f : null;
@@ -302,6 +342,20 @@ class TrackingController extends ChangeNotifier with WidgetsBindingObserver {
     _readDiagnostics(st);
     if (_fgError != null && _fault == null) _fault = 'SERVICE_INTERRUPTED'; // the service could not go foreground: shown, never hidden
     notifyListeners();
+  }
+
+  /// MOTION evidence from the service status (status only, no coordinates); returns true when something changed.
+  bool _readMotion(Map<String, dynamic> st) {
+    DateTime? at(Object? v) => v is int && v > 0 ? DateTime.fromMillisecondsSinceEpoch(v) : null;
+    final before = [_serviceMode, _lastObservedAt, _lastHeartbeatAt];
+    _serviceMode = st.containsKey('captureMode') ? TrackingCaptureMode.parse(st['captureMode']) : null;
+    _lastObservedAt = at(st['lastObservedAt']) ?? _lastObservedAt;
+    _lastHeartbeatAt = at(st['lastHeartbeatAt']) ?? _lastHeartbeatAt;
+    final after = [_serviceMode, _lastObservedAt, _lastHeartbeatAt];
+    for (var i = 0; i < before.length; i++) {
+      if (before[i] != after[i]) return true;
+    }
+    return false;
   }
 
   /// Service diagnostics shown on the status screen; returns true when something changed.
@@ -387,6 +441,9 @@ class TrackingController extends ChangeNotifier with WidgetsBindingObserver {
     _lastFixAt = null;
     _since = null;
     _fault = null;
+    _serviceMode = null;
+    _lastObservedAt = null;
+    _lastHeartbeatAt = null;
     _drainTimer?.cancel();
     if (_nativeOn) {
       _nativeOn = false;

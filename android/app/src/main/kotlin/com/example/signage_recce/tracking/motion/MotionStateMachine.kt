@@ -1,4 +1,4 @@
-package com.example.signage_recce.tracking.poc
+package com.example.signage_recce.tracking.motion
 
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -8,7 +8,15 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /*
- * PHASE 2 PROOF OF CONCEPT (test only). Nothing in the production tracking flow references this package.
+ * Movement-based capture engine (Phase 3; promoted from the Phase 2 proof of concept, rules unchanged). Not yet wired into
+ * TrackingService: the 10-minute INTERVAL capture stays the behaviour until a later phase switches a session to MOTION mode.
+ *
+ * Two separate ideas:
+ *  - a VALID reading (verdict ACCEPTED) drives the motion state (moving / stationary evidence, `lastAccepted`);
+ *  - a RECORDED point (`Outcome.record`) is what the service may store and upload: the first reading after start / resume, then
+ *    only a valid reading at least `movementThresholdM` from the LAST RECORDED point. Rejected, suspect and short-move readings
+ *    never move that reference.
+ * Production uses the moving / low-power intervals only; `Outcome.fastSampling` belongs to the proof-of-concept service.
  *
  * Pure Kotlin (no Android classes) so the rules can be replayed in JVM unit tests. It never invents, moves or rewrites a coordinate:
  * every observation it is given is judged and either accepted, held as a suspect, or rejected with a reason; the caller logs the
@@ -31,8 +39,8 @@ enum class Verdict {
     IGNORED_NO_MONITORING,
 }
 
-/** All thresholds are constants of the experiment so 20 m vs 25 m (and the rest) can be judged from device evidence. */
-data class PocConfig(
+/** Approved Phase 3 values: 30 s moving, 50 m, 25 m / 2 min stationary (3 supporting readings), 60 s low power, 5 min heartbeat. */
+data class MotionConfig(
     val movingIntervalMs: Long = 30_000L,
     val movementThresholdM: Double = 50.0,
     /** Stationary confirmation area. Approved range 20-25 m; the movement threshold is a different number (hysteresis band between). */
@@ -49,9 +57,19 @@ data class PocConfig(
     /** A suspect that is not confirmed within this time is dropped. */
     val suspectWindowMs: Long = 120_000L,
     val lowPowerIntervalMs: Long = 60_000L,
+    /** While STATIONARY_CONFIRMED: a status-only "still here" signal this often. Never a GPS point, never a coordinate. */
+    val heartbeatIntervalMs: Long = 300_000L,
+    /**
+     * Leaving a stop at 30 s sampling (faster than ~1.7 m/s): the confirming reading is more than 50 m past the suspect. It still
+     * confirms when the outward gain from the anchor is at least this share of the suspect->current displacement (a straight
+     * departure gives 1.0; drift that jumps sideways around the stop gives far less).
+     */
+    val departureProgressRatio: Double = 0.5,
 ) {
     init {
         require(stationaryRadiusM in 5.0..movementThresholdM) { "stationary radius must not exceed the movement threshold" }
+        require(heartbeatIntervalMs > 0) { "heartbeat interval must be positive" }
+        require(departureProgressRatio in 0.1..1.0) { "departure progress ratio must be between 0.1 and 1" }
     }
 }
 
@@ -79,9 +97,13 @@ data class Outcome(
     val fastSampling: Boolean,
     val stationarySinceElapsedMs: Long?,
     val suspectEventId: String?,
+    /** True only for a point to store / upload (first reading, or >= movementThresholdM from the last recorded point). */
+    val record: Boolean = false,
+    /** Distance from the last RECORDED point (before this reading), when there is one. */
+    val distFromRecordedM: Double? = null,
 )
 
-class MotionStateMachine(val cfg: PocConfig = PocConfig()) {
+class MotionStateMachine(val cfg: MotionConfig = MotionConfig()) {
     var state: MotionState = MotionState.INITIALIZING
         private set
     private var lastAccepted: Observation? = null
@@ -97,6 +119,13 @@ class MotionStateMachine(val cfg: PocConfig = PocConfig()) {
         private set
     var movementFirstEvidenceAtElapsedMs: Long? = null
         private set
+    /** The last point handed out for storage (Outcome.record). Only a recorded reading replaces it. */
+    var lastRecorded: Observation? = null
+        private set
+    var recordedCount: Int = 0
+        private set
+    /** Heartbeat clock base: the elapsed time of the stop confirmation, then of the last heartbeat. Null when not stationary. */
+    private var heartbeatBaseMs: Long? = null
 
     val monitoring: Monitoring
         get() = when (state) {
@@ -108,7 +137,42 @@ class MotionStateMachine(val cfg: PocConfig = PocConfig()) {
     val stationarySinceElapsedMs: Long?
         get() = if (state == MotionState.STATIONARY_CANDIDATE || state == MotionState.STATIONARY_CONFIRMED) candidateSince else null
 
+    /** Judges one reading (motion rules unchanged), then decides whether it is a point to record. */
     fun onObservation(o: Observation): Outcome {
+        val r = judge(o)
+        syncHeartbeat(o.elapsedMs)
+        if (r.verdict != Verdict.ACCEPTED && r.verdict != Verdict.SUSPECT_CONFIRMED && r.verdict != Verdict.SUSPECT_DISCARDED) return r
+        val ref = lastRecorded
+        val d = if (ref == null) null else distance(ref, o)
+        if (d != null && d < cfg.movementThresholdM) return r.copy(distFromRecordedM = d)
+        lastRecorded = o
+        recordedCount++
+        return r.copy(record = true, distFromRecordedM = d)
+    }
+
+    /**
+     * Heartbeat (status only): true when the person has been confirmed stationary and `heartbeatIntervalMs` has passed since the
+     * confirmation or the last [markHeartbeat]. Reads no GPS, returns no coordinate and changes no point or state.
+     */
+    fun heartbeatDue(nowElapsedMs: Long): Boolean {
+        val base = heartbeatBaseMs ?: return false
+        return state == MotionState.STATIONARY_CONFIRMED && nowElapsedMs - base >= cfg.heartbeatIntervalMs
+    }
+
+    /** The service sent a heartbeat: the next one is due a full interval later. Ignored when none is due. */
+    fun markHeartbeat(nowElapsedMs: Long): Boolean {
+        if (!heartbeatDue(nowElapsedMs)) return false
+        heartbeatBaseMs = nowElapsedMs
+        return true
+    }
+
+    /** Starts the heartbeat clock when a stop is confirmed; clears it when the person is no longer confirmed stationary. */
+    private fun syncHeartbeat(atElapsedMs: Long) {
+        if (state != MotionState.STATIONARY_CONFIRMED) heartbeatBaseMs = null
+        else if (heartbeatBaseMs == null) heartbeatBaseMs = atElapsedMs
+    }
+
+    private fun judge(o: Observation): Outcome {
         val before = state
         fun out(v: Verdict, reason: String, transition: String? = null, dAcc: Double? = null, dAnc: Double? = null) = Outcome(
             v, state, before, transition, reason, dAcc, dAnc, monitoring, state == MotionState.STATIONARY_CONFIRMED && suspect != null,
@@ -140,8 +204,13 @@ class MotionStateMachine(val cfg: PocConfig = PocConfig()) {
         if (pending != null) {
             suspect = null
             val expired = o.elapsedMs - pending.elapsedMs > cfg.suspectWindowMs
-            val consistent = !expired && distance(pending, o) <= cfg.movementThresholdM &&
-                (state != MotionState.STATIONARY_CONFIRMED || farFromAnchor(o))
+            val departing = state == MotionState.STATIONARY_CONFIRMED
+            // Original rule (unchanged): the second reading lies close to the suspect. Leaving a stop may also be confirmed by a
+            // genuine outward progression from the stationary anchor (outwardDeparture), which faster departures need at 30 s.
+            val consistent = !expired && (
+                (distance(pending, o) <= cfg.movementThresholdM && (!departing || farFromAnchor(o))) ||
+                    (departing && outwardDeparture(prev, pending, o))
+                )
             if (consistent) {
                 val wasStop = state == MotionState.STATIONARY_CONFIRMED
                 val first = evaluate(pending)
@@ -185,6 +254,7 @@ class MotionStateMachine(val cfg: PocConfig = PocConfig()) {
         if (distance(a, last) > cfg.stationaryRadiusM) return null
         if (nowElapsedMs - candidateSince < cfg.stationaryConfirmMs || support < cfg.minSupportPoints) return null
         state = MotionState.STATIONARY_CONFIRMED
+        syncHeartbeat(nowElapsedMs)
         return "STATIONARY_CANDIDATE->STATIONARY_CONFIRMED(TIMER)"
     }
 
@@ -192,7 +262,7 @@ class MotionStateMachine(val cfg: PocConfig = PocConfig()) {
         require(kind == MotionState.INTERRUPTED || kind == MotionState.GPS_UNAVAILABLE || kind == MotionState.PERMISSION_DENIED)
         val t = "${state}->${kind}($reason)"
         state = kind
-        anchor = null; suspect = null; support = 0; bandStrikes = 0
+        anchor = null; suspect = null; support = 0; bandStrikes = 0; heartbeatBaseMs = null
         return t
     }
 
@@ -200,7 +270,8 @@ class MotionStateMachine(val cfg: PocConfig = PocConfig()) {
     fun resume(): String {
         val t = "${state}->RESUMED"
         state = MotionState.RESUMED
-        lastAccepted = null; anchor = null; suspect = null; support = 0; bandStrikes = 0
+        lastAccepted = null; anchor = null; suspect = null; support = 0; bandStrikes = 0; heartbeatBaseMs = null
+        lastRecorded = null // the first reading after a gap is recorded fresh, never measured across the gap
         return t
     }
 
@@ -262,6 +333,32 @@ class MotionStateMachine(val cfg: PocConfig = PocConfig()) {
         return distance(a, p) > max(cfg.movementThresholdM, p.accuracy)
     }
 
+    /**
+     * Departure from a confirmed stop with the suspect -> current reading farther apart than the movement threshold. Every check uses
+     * the existing anchor, accuracy and jump rules; none of them is relaxed:
+     *  - current reading is itself far from the anchor (threshold AND its own accuracy, as [farFromAnchor]);
+     *  - time moves forward from the suspect;
+     *  - suspect -> current displacement and the outward gain from the anchor both exceed the noise margin
+     *    (stationary radius, or the larger reported accuracy of the two readings);
+     *  - the gain is at least [MotionConfig.departureProgressRatio] of the displacement (moving away, not around the stop);
+     *  - neither last accepted -> suspect nor suspect -> current implies more than [MotionConfig.jumpSpeedMps].
+     * Being farther from the anchor alone is never enough.
+     */
+    private fun outwardDeparture(prev: Observation, pending: Observation, o: Observation): Boolean {
+        val a = anchor ?: return false
+        if (!farFromAnchor(o)) return false
+        val dtSec = (o.elapsedMs - pending.elapsedMs) / 1000.0
+        if (dtSec <= 0.0) return false
+        val disp = distance(pending, o)
+        val gain = distance(a, o) - distance(a, pending)
+        val margin = max(cfg.stationaryRadiusM, max(pending.accuracy, o.accuracy))
+        if (disp < margin || gain < margin) return false
+        if (gain < disp * cfg.departureProgressRatio) return false
+        if (disp / dtSec > cfg.jumpSpeedMps) return false
+        val dtPrev = max(1.0, (pending.elapsedMs - prev.elapsedMs) / 1000.0)
+        return distance(prev, pending) / dtPrev <= cfg.jumpSpeedMps
+    }
+
     private fun suspicious(o: Observation, prev: Observation): Boolean {
         val d = distance(prev, o)
         val dt = max(1.0, (o.elapsedMs - prev.elapsedMs) / 1000.0)
@@ -293,7 +390,7 @@ class MotionStateMachine(val cfg: PocConfig = PocConfig()) {
 }
 
 /** Interval statistics for the device evidence (nearest-rank percentiles on actual capture deltas). */
-object PocStats {
+object MotionStats {
     data class Summary(val count: Int, val medianMs: Long?, val p90Ms: Long?, val maxMs: Long?)
 
     fun intervals(elapsedMs: List<Long>): List<Long> = elapsedMs.sorted().zipWithNext { a, b -> b - a }

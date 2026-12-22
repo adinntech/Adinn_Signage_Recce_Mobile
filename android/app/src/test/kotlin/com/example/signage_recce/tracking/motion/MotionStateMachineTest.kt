@@ -1,4 +1,4 @@
-package com.example.signage_recce.tracking.poc
+package com.example.signage_recce.tracking.motion
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -25,7 +25,7 @@ class MotionStateMachineTest {
         )
     }
 
-    private fun machine(cfg: PocConfig = PocConfig()) = MotionStateMachine(cfg)
+    private fun machine(cfg: MotionConfig = MotionConfig()) = MotionStateMachine(cfg)
 
     /** Drives the machine to STATIONARY_CONFIRMED at (0,0) and returns the elapsed second at which it confirmed. */
     private fun confirmedAtOrigin(m: MotionStateMachine): Long {
@@ -48,7 +48,7 @@ class MotionStateMachineTest {
             assertEquals(Verdict.ACCEPTED, r.verdict)
         }
         assertEquals(MotionState.MOVING, m.state)
-        val s = PocStats.summarize(PocStats.intervals(elapsed))
+        val s = MotionStats.summarize(MotionStats.intervals(elapsed))
         assertEquals(9, s.count); assertEquals(30_000L, s.medianMs); assertEquals(30_000L, s.p90Ms)
     }
 
@@ -193,21 +193,21 @@ class MotionStateMachineTest {
     }
 
     @Test fun stationaryRadiusAndMovementThresholdAreNotInterchangeable() {
-        try { PocConfig(stationaryRadiusM = 60.0, movementThresholdM = 50.0); fail("radius above threshold must be refused") } catch (_: IllegalArgumentException) {}
+        try { MotionConfig(stationaryRadiusM = 60.0, movementThresholdM = 50.0); fail("radius above threshold must be refused") } catch (_: IllegalArgumentException) {}
         for (radius in listOf(20.0, 25.0)) {
-            val m = machine(PocConfig(stationaryRadiusM = radius))
+            val m = machine(MotionConfig(stationaryRadiusM = radius))
             m.onObservation(p(0)); m.onObservation(p(30, north = radius - 1))
             assertEquals(MotionState.STATIONARY_CANDIDATE, m.state)
-            val m2 = machine(PocConfig(stationaryRadiusM = radius))
+            val m2 = machine(MotionConfig(stationaryRadiusM = radius))
             m2.onObservation(p(0)); m2.onObservation(p(30, north = radius + 2))
             assertEquals(MotionState.MOVING, m2.state)
         }
     }
 
     @Test fun percentileSummaryUsesNearestRank() {
-        val s = PocStats.summarize(listOf(30_000L, 30_000L, 31_000L, 32_000L, 120_000L, 30_500L, 30_100L, 30_200L, 30_300L, 30_400L))
+        val s = MotionStats.summarize(listOf(30_000L, 30_000L, 31_000L, 32_000L, 120_000L, 30_500L, 30_100L, 30_200L, 30_300L, 30_400L))
         assertEquals(10, s.count); assertEquals(30_300L, s.medianMs); assertEquals(32_000L, s.p90Ms); assertEquals(120_000L, s.maxMs)
-        assertEquals(PocStats.Summary(0, null, null, null), PocStats.summarize(emptyList()))
-        assertFalse(PocStats.intervals(listOf(5L, 1L, 3L)).any { it < 0 })
+        assertEquals(MotionStats.Summary(0, null, null, null), MotionStats.summarize(emptyList()))
+        assertFalse(MotionStats.intervals(listOf(5L, 1L, 3L)).any { it < 0 })
     }
 }

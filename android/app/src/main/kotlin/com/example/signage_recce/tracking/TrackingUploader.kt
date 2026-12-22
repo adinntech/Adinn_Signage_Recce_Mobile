@@ -32,7 +32,16 @@ class TrackingUploader(private val ctx: Context, private val listener: Listener)
             try {
                 while (true) {
                     val lines = TrackingInbox.take(ctx, user, BATCH)
-                    if (lines.isEmpty()) break
+                    // Heartbeats (status only) ride along with the last, partly filled batch: GPS points always go first.
+                    val hbLines = if (lines.size < BATCH) TrackingHeartbeats.take(ctx, user, HB_BATCH) else emptyList()
+                    if (lines.isEmpty() && hbLines.isEmpty()) break
+                    val heartbeats = JSONArray()
+                    val hbIds = mutableSetOf<String>()
+                    for (l in hbLines) {
+                        val o = try { JSONObject(l) } catch (_: Exception) { null } ?: continue
+                        hbIds += o.optString("eventId")
+                        heartbeats.put(JSONObject().put("eventId", o.getString("eventId")).put("at", o.getString("at")).put("motionState", o.getString("motionState")).put("sessionIds", o.getJSONArray("sessionIds")))
+                    }
                     val fixes = JSONArray()
                     val faults = JSONArray()
                     for (l in lines) {
@@ -48,15 +57,19 @@ class TrackingUploader(private val ctx: Context, private val listener: Listener)
                             for (k in listOf("speed", "bearing")) if (o.has(k)) f.put(k, o.getDouble(k))
                             if (o.has("fixAgeMs")) f.put("fixAgeMs", o.getLong("fixAgeMs"))
                             if (o.has("mock")) f.put("mock", o.getBoolean("mock"))
+                            // MOTION only (the service writes them only under a MOTION grant, so the server knows these fields).
+                            for (k in listOf("captureMode", "motionState")) if (o.has(k)) f.put(k, o.getString(k))
                             fixes.put(f)
                         }
                     }
                     val body = JSONObject().put("fixes", fixes).put("faults", faults).put("deviceId", deviceId)
+                    if (heartbeats.length() > 0) body.put("heartbeats", heartbeats)
                     val (code, text) = post("${baseUrl.trimEnd('/')}/recce/tracking/device-fixes", grant, body.toString())
                     when {
                         code in 200..299 -> {
                             // Everything in a 200 answer is final for the server (taken, repeated, or refused one by one).
                             TrackingInbox.remove(ctx, user, lines.mapNotNull { try { JSONObject(it).optString("eventId") } catch (_: Exception) { null } }.toSet())
+                            TrackingHeartbeats.remove(ctx, user, hbIds)
                             val ended = mutableSetOf<String>()
                             try {
                                 val list = JSONObject(text).getJSONObject("data").optJSONArray("sessions") ?: JSONArray()
@@ -64,7 +77,11 @@ class TrackingUploader(private val ctx: Context, private val listener: Listener)
                             } catch (_: Exception) {}
                             listener.onUploaded(ended)
                         }
-                        code == 400 || code == 422 -> { TrackingInbox.hold(ctx, user, lines, "REFUSED_$code"); listener.onFailed("REFUSED") }
+                        code == 400 || code == 422 -> {
+                            if (lines.isNotEmpty()) TrackingInbox.hold(ctx, user, lines, "REFUSED_$code")
+                            TrackingHeartbeats.remove(ctx, user, hbIds) // status only: a refused heartbeat is dropped, never retried forever
+                            listener.onFailed("REFUSED")
+                        }
                         code == 401 -> { listener.onFailed(if (text.contains("GRANT_EXPIRED")) "AUTH_EXPIRED" else "AUTH_REVOKED"); break }
                         code == 403 -> { listener.onFailed("ACCOUNT_INACTIVE"); break }
                         else -> { listener.onFailed("SERVER"); break }
@@ -100,5 +117,5 @@ class TrackingUploader(private val ctx: Context, private val listener: Listener)
 
     fun shutdown() = exec.shutdown()
 
-    companion object { const val BATCH = 100 }
+    companion object { const val BATCH = 100; const val HB_BATCH = 50 }
 }

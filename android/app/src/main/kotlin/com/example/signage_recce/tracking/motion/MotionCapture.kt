@@ -1,0 +1,143 @@
+package com.example.signage_recce.tracking.motion
+
+/**
+ * Capture mode of the ONE tracking service. INTERVAL is the default and keeps the 10-minute window capture exactly as before; MOTION
+ * monitors continuously (30 s while moving, 60 s low-power while stationary) and records a point only through the [MotionStateMachine]
+ * recording gate. Pure Kotlin (no Android types), so every rule here is unit tested on the JVM.
+ */
+enum class CaptureMode {
+    INTERVAL, MOTION;
+
+    companion object {
+        /** Unknown / missing values (older app builds, older saved preferences) are INTERVAL: nothing changes for them. */
+        fun parse(v: String?): CaptureMode = values().firstOrNull { it.name == v?.trim()?.uppercase() } ?: INTERVAL
+    }
+}
+
+/** Timing rules per mode. INTERVAL values are the ones the service used before MOTION existed (unchanged). */
+object CaptureTiming {
+    /** INTERVAL: the 60 s floor the service always applied (protects the 60 s acquisition window). */
+    const val INTERVAL_FLOOR_MS = 60_000L
+    /** One INTERVAL acquisition window (same value as TrackingService.ACQ_MS). */
+    const val INTERVAL_ACQ_MS = 60_000L
+    /** Android may hold Handler / alarm work (Doze, maker battery managers) for several minutes even for a foreground service. */
+    const val SCHEDULING_SLACK_MS = 60_000L
+    /** Same 15-minute rule for both modes; only the evidence it is measured from differs (see [captureAlertDue]). */
+    const val ALERT_AFTER_MS = 15 * 60_000L
+
+    /**
+     * The capture interval the service runs with. INTERVAL keeps the old clamp (requested, at least 60 s). MOTION ignores the requested
+     * value: its moving target is the engine's 30 s (the 60 s floor would make 30 s impossible, so it is not applied to MOTION).
+     */
+    fun intervalMs(mode: CaptureMode, requestedMs: Long, cfg: MotionConfig = MotionConfig()): Long = when (mode) {
+        CaptureMode.INTERVAL -> requestedMs.coerceAtLeast(INTERVAL_FLOOR_MS)
+        CaptureMode.MOTION -> cfg.movingIntervalMs
+    }
+
+    /** Location request interval per monitoring level in MOTION (never the PoC 1 s fast sampling). 0 = no request. */
+    fun monitoringIntervalMs(m: Monitoring, cfg: MotionConfig = MotionConfig()): Long = when (m) {
+        Monitoring.HIGH_ACCURACY -> cfg.movingIntervalMs
+        Monitoring.LOW_POWER -> cfg.lowPowerIntervalMs
+        Monitoring.NONE -> 0L
+    }
+
+    /**
+     * How long the capture loop of the previous run may have been silent before one SERVICE_INTERRUPTED fault is reported.
+     * INTERVAL: two intervals + one window (unchanged). MOTION: the loop writes its own tick every 60 s (moving and stationary), but a
+     * stationary phone in Doze may only get the 5-minute heartbeat / alarm backstop: two heartbeats plus slack, so a normal stationary
+     * period (or a held Handler) is never reported as an interruption.
+     */
+    fun interruptionThresholdMs(mode: CaptureMode, intervalMs: Long, cfg: MotionConfig = MotionConfig()): Long = when (mode) {
+        CaptureMode.INTERVAL -> intervalMs * 2 + INTERVAL_ACQ_MS
+        CaptureMode.MOTION -> cfg.heartbeatIntervalMs * 2 + SCHEDULING_SLACK_MS
+    }
+
+    /** When the first capture was really missed (start of the reported silent period). */
+    fun missedFromMs(mode: CaptureMode, prevTickMs: Long, intervalMs: Long, cfg: MotionConfig = MotionConfig()): Long = when (mode) {
+        CaptureMode.INTERVAL -> prevTickMs + intervalMs
+        CaptureMode.MOTION -> prevTickMs + cfg.lowPowerIntervalMs // the slowest loop step: never earlier than a step could be late
+    }
+
+    fun interrupted(mode: CaptureMode, prevTickMs: Long, nowMs: Long, intervalMs: Long, cfg: MotionConfig = MotionConfig()): Boolean =
+        prevTickMs > 0 && nowMs - prevTickMs > interruptionThresholdMs(mode, intervalMs, cfg)
+
+    /** Alarm backstop delay: INTERVAL = its interval (unchanged); MOTION = one heartbeat (wakes a stationary phone at least that often). */
+    fun alarmDelayMs(mode: CaptureMode, intervalMs: Long, cfg: MotionConfig = MotionConfig()): Long = when (mode) {
+        CaptureMode.INTERVAL -> intervalMs
+        CaptureMode.MOTION -> cfg.heartbeatIntervalMs
+    }
+
+    /**
+     * "Location Not Updated" alert. INTERVAL measures from the last stored point (unchanged). MOTION stores no point while the person
+     * stays in one place (drift is never recorded), so it measures from the last VALID reading or heartbeat: a stationary person with
+     * working GPS is never alerted, a phone with no usable reading for 15 minutes still is.
+     */
+    fun captureAlertDue(mode: CaptureMode, nowMs: Long, startedMs: Long, lastFixMs: Long, lastObservedMs: Long, lastHeartbeatMs: Long): Boolean {
+        val evidence = when (mode) {
+            CaptureMode.INTERVAL -> lastFixMs
+            CaptureMode.MOTION -> maxOf(lastFixMs, lastObservedMs, lastHeartbeatMs)
+        }
+        val ref = if (evidence > 0) evidence else startedMs
+        return ref > 0 && nowMs - ref > ALERT_AFTER_MS
+    }
+}
+
+/**
+ * The MOTION loop decisions (no Android): every reading goes through the engine; only a recording outcome becomes a point. The timer
+ * confirms a stop and produces the status-only heartbeat. A heartbeat is a Boolean decision here: it never carries or creates a
+ * coordinate and never becomes a GPS fix.
+ */
+class MotionCapture(val cfg: MotionConfig = MotionConfig()) {
+    val machine = MotionStateMachine(cfg)
+    private var resumed = false
+
+    data class Step(
+        /** True only when this reading must be stored and uploaded as a point. */
+        val record: Boolean,
+        /** Backend enum value for the stored point (SCHEDULED | RESUMED), null when nothing is recorded. */
+        val captureReason: String?,
+        /** True for a usable reading (location evidence for the status screen / alerts), even when it is not recorded. */
+        val valid: Boolean,
+        val monitoring: Monitoring,
+        val intervalMs: Long,
+        val outcome: Outcome,
+    )
+
+    data class Tick(val heartbeat: Boolean, val transition: String?, val monitoring: Monitoring, val intervalMs: Long)
+
+    val monitoring: Monitoring get() = machine.monitoring
+    val intervalMs: Long get() = CaptureTiming.monitoringIntervalMs(machine.monitoring, cfg)
+
+    fun onReading(o: Observation): Step {
+        val r = machine.onObservation(o)
+        val valid = r.verdict == Verdict.ACCEPTED || r.verdict == Verdict.SUSPECT_CONFIRMED || r.verdict == Verdict.SUSPECT_DISCARDED
+        val reason = if (!r.record) null else if (resumed) "RESUMED" else "SCHEDULED"
+        if (r.record) resumed = false
+        // fastSampling (PoC 1 s) is deliberately ignored: a suspected departure is checked at the normal 30 s HIGH_ACCURACY rate.
+        return Step(r.record, reason, valid, r.monitoring, CaptureTiming.monitoringIntervalMs(r.monitoring, cfg), r)
+    }
+
+    /** Timer hook (service health tick). The heartbeat is marked here so a due heartbeat is reported exactly once per interval. */
+    fun onTick(nowElapsedMs: Long): Tick {
+        val t = machine.onTick(nowElapsedMs)
+        val hb = machine.markHeartbeat(nowElapsedMs)
+        return Tick(hb, t, machine.monitoring, intervalMs)
+    }
+
+    fun interrupt(kind: MotionState, reason: String): String = machine.interrupt(kind, reason)
+
+    /** Monitoring possible again: the next recorded point is labelled RESUMED and measured fresh (never across the gap). */
+    fun resume(): String {
+        resumed = true
+        return machine.resume()
+    }
+
+    /** Backend motionState vocabulary (informational; not sent in this phase). */
+    fun backendState(): String = when (machine.state) {
+        MotionState.INITIALIZING, MotionState.RESUMED -> "INITIALIZING"
+        MotionState.MOVING -> "MOVING"
+        MotionState.STATIONARY_CANDIDATE -> "STATIONARY_CANDIDATE"
+        MotionState.STATIONARY_CONFIRMED -> "STATIONARY"
+        else -> "UNKNOWN"
+    }
+}

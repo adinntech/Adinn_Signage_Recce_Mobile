@@ -1,0 +1,68 @@
+package com.example.signage_recce.tracking
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+/**
+ * Stationary heartbeats of MOTION mode, kept apart from the GPS queue ([TrackingInbox]) on purpose: a heartbeat is a status-only
+ * "the service is alive and the person is still stationary" note. It carries NO coordinate, is never a LocationFix and is never read
+ * as a fix. Stored per person, bounded; [TrackingUploader] sends them in the `heartbeats` list of the same upload request (only for a
+ * MOTION grant, which the server issues only when it understands heartbeats) and removes them after the server answered.
+ */
+object TrackingHeartbeats {
+    private val lock = Any()
+    private val safe = Regex("[^A-Za-z0-9_-]")
+    const val MAX_KEPT = 500
+
+    private fun file(ctx: Context, user: String): File =
+        File(File(ctx.filesDir, "tracking_native").also { it.mkdirs() }, "heartbeat_${user.replace(safe, "_")}.jsonl")
+
+    fun append(ctx: Context, user: String, eventId: String, atMs: Long, sessions: JSONArray, motionState: String) {
+        if (user.isEmpty()) return
+        synchronized(lock) { write(ctx, user, eventId, atMs, sessions, motionState) }
+    }
+
+    private fun write(ctx: Context, user: String, eventId: String, atMs: Long, sessions: JSONArray, motionState: String) {
+        try {
+            val line = JSONObject()
+                .put("kind", "heartbeat")
+                .put("eventId", eventId)
+                .put("at", java.time.Instant.ofEpochMilli(atMs).toString())
+                .put("motionState", motionState)
+                .put("sessionIds", sessions)
+                .toString()
+            val f = file(ctx, user)
+            val old = if (f.exists()) f.readLines().filter { it.isNotBlank() } else emptyList()
+            val all = (old + line).takeLast(MAX_KEPT)
+            val tmp = File(f.path + ".tmp")
+            tmp.writeText(all.joinToString("\n") + "\n")
+            if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
+        } catch (_: Exception) { /* a heartbeat note must never disturb capture */ }
+    }
+
+    /** The oldest [max] heartbeats (copies). */
+    fun take(ctx: Context, user: String, max: Int): List<String> = synchronized(lock) {
+        val f = file(ctx, user)
+        if (!f.exists()) emptyList() else f.readLines().filter { it.isNotBlank() }.take(max)
+    }
+
+    /** Heartbeats the server answered for (or refused as a whole) leave the file. */
+    fun remove(ctx: Context, user: String, eventIds: Set<String>) {
+        if (eventIds.isEmpty()) return
+        synchronized(lock) {
+            val f = file(ctx, user)
+            if (!f.exists()) return
+            val keep = f.readLines().filter { it.isNotBlank() && (try { JSONObject(it).optString("eventId") } catch (_: Exception) { "" }) !in eventIds }
+            val tmp = File(f.path + ".tmp")
+            tmp.writeText(if (keep.isEmpty()) "" else keep.joinToString("\n") + "\n")
+            if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
+        }
+    }
+
+    fun count(ctx: Context, user: String): Int = synchronized(lock) {
+        val f = file(ctx, user)
+        if (!f.exists()) 0 else f.readLines().count { it.isNotBlank() }
+    }
+}

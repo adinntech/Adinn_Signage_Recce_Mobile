@@ -1,6 +1,7 @@
 package com.example.signage_recce.tracking
 
 import android.content.Context
+import com.example.signage_recce.tracking.motion.CaptureMode
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 
@@ -19,7 +20,9 @@ class TrackingBridge(private val ctx: Context, messenger: BinaryMessenger) {
                         val user = call.argument<String>("userId") ?: ""
                         val ids = call.argument<List<String>>("sessionIds") ?: emptyList()
                         if (user.isEmpty() || ids.isEmpty()) { result.success(false); return@setMethodCallHandler }
-                        TrackingService.start(ctx, user, call.argument<String>("deviceId") ?: "", (call.argument<Number>("intervalMs") ?: 600000).toLong(), ids, call.argument<String>("baseUrl") ?: "", call.argument<String>("grant") ?: "")
+                        TrackingService.start(ctx, user, call.argument<String>("deviceId") ?: "", (call.argument<Number>("intervalMs") ?: 600000).toLong(), ids, call.argument<String>("baseUrl") ?: "", call.argument<String>("grant") ?: "",
+                            // Additive: older app builds send no captureMode -> INTERVAL (the 10-minute capture, unchanged).
+                            CaptureMode.parse(call.argument<String>("captureMode")))
                         result.success(true)
                     }
                     "stop" -> { TrackingService.stop(ctx); result.success(true) }

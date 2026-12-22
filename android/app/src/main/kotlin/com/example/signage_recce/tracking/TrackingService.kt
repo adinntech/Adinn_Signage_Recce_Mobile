@@ -28,6 +28,12 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.signage_recce.MainActivity
 import com.example.signage_recce.R
+import com.example.signage_recce.tracking.motion.CaptureMode
+import com.example.signage_recce.tracking.motion.CaptureTiming
+import com.example.signage_recce.tracking.motion.MotionCapture
+import com.example.signage_recce.tracking.motion.MotionState
+import com.example.signage_recce.tracking.motion.Monitoring
+import com.example.signage_recce.tracking.motion.Observation
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -45,6 +51,11 @@ import java.util.UUID
  * Every point is stamped with the session ids active WHEN it was taken and persisted in [TrackingInbox] before any upload. With a
  * tracking permission ("grant") from the app, [TrackingUploader] sends the queue from here, so the web sees new points without the
  * app screen. Without one, Flutter takes the queue over when the app opens (hand-over drain), never both.
+ *
+ * Capture mode ([CaptureMode]): INTERVAL (default) is the window capture above, unchanged. MOTION keeps location updates running (30 s
+ * GPS + network while moving, 60 s network-only low power while stationary) and passes every reading through [MotionCapture]; only a
+ * recording outcome (first reading, or >= 50 m from the last recorded point) is stored and uploaded. While stationary a status-only
+ * heartbeat is noted every 5 minutes in a separate file ([TrackingHeartbeats]); it is never a point and never uploaded as one.
  */
 class TrackingService : Service(), TrackingUploader.Listener {
     private lateinit var lm: LocationManager
@@ -67,6 +78,28 @@ class TrackingService : Service(), TrackingUploader.Listener {
     private var wake: PowerManager.WakeLock? = null
     private var failures = 0
     private var netCb: ConnectivityManager.NetworkCallback? = null
+    private var mode = CaptureMode.INTERVAL
+    /** The mode whose capture loop is running now (null = none); a START with another mode switches the loop. */
+    private var appliedMode: CaptureMode? = null
+    private var motion: MotionCapture? = null
+    private var motionApplied = Monitoring.NONE
+    private var lastObservedAt = 0L
+    private var lastHeartbeatAt = 0L
+
+    private val motionListener = object : LocationListener {
+        override fun onLocationChanged(l: Location) = onMotionLocation(l)
+        override fun onProviderEnabled(provider: String) {}
+        override fun onProviderDisabled(provider: String) {}
+        @Deprecated("Deprecated in Java") override fun onStatusChanged(p: String?, s: Int, e: android.os.Bundle?) {}
+    }
+
+    /** MOTION health tick: stop confirmation by timer, heartbeat, loop alive mark, GPS / permission state. Never reads a location. */
+    private val motionTick = object : Runnable {
+        override fun run() {
+            motionHealth()
+            handler.postDelayed(this, MOTION_TICK_MS)
+        }
+    }
 
     private val acqListener = object : LocationListener {
         override fun onLocationChanged(l: Location) = consider(l)
@@ -126,12 +159,15 @@ class TrackingService : Service(), TrackingUploader.Listener {
         val wasActive = prefs.getBoolean("active", false)
         val prevUser = prefs.getString("user", "") ?: ""
         val prevTick = prefs.getLong("tickAt", 0L)
+        val prevMode = CaptureMode.parse(prefs.getString("captureMode", null))
+        val prevInterval = prefs.getLong("intervalMs", intervalMs)
         when (intent?.action) {
             ACTION_STOP -> { stopTracking(); return START_NOT_STICKY }
             ACTION_TICK -> if (user.isNotEmpty()) {
                 // Alarm backstop: only acts when the Handler tick was held back (Doze). After a process restart (user empty) it
                 // falls through and the saved configuration starts the service again.
-                if (SystemClock.elapsedRealtime() - lastAcqAt > intervalMs * 8 / 10) acquire()
+                if (mode == CaptureMode.MOTION) motionBackstop()
+                else if (SystemClock.elapsedRealtime() - lastAcqAt > intervalMs * 8 / 10) acquire()
                 scheduleAlarm()
                 return START_STICKY
             }
@@ -146,6 +182,7 @@ class TrackingService : Service(), TrackingUploader.Listener {
                     .putString("grant", intent.getStringExtra("grant") ?: "")
                     .putBoolean("needsGrant", false)
                     .putLong("intervalMs", intent.getLongExtra("intervalMs", intervalMs))
+                    .putString("captureMode", CaptureMode.parse(intent.getStringExtra("captureMode")).name)
                     .putString("sessions", intent.getStringExtra("sessions") ?: "[]")
                     .apply()
             }
@@ -159,7 +196,8 @@ class TrackingService : Service(), TrackingUploader.Listener {
         deviceId = prefs.getString("deviceId", "") ?: ""
         baseUrl = prefs.getString("baseUrl", "") ?: ""
         grant = prefs.getString("grant", "") ?: ""
-        intervalMs = prefs.getLong("intervalMs", intervalMs).coerceAtLeast(60_000L)
+        mode = CaptureMode.parse(prefs.getString("captureMode", null))
+        intervalMs = CaptureTiming.intervalMs(mode, prefs.getLong("intervalMs", intervalMs))
         sessions = try { JSONArray(prefs.getString("sessions", "[]")) } catch (_: Exception) { JSONArray() }
         if (sessions.length() == 0 || user.isEmpty()) {
             stopTracking()
@@ -168,9 +206,8 @@ class TrackingService : Service(), TrackingUploader.Listener {
         startForegroundNow()
         if (startedAt == 0L) { startedAt = System.currentTimeMillis(); lastFixAt = prefs.getLong("lastFixAt", 0L) }
         if (firstRun) {
-            reportInterruption(wasActive && prevUser == user, prevTick)
-            handler.removeCallbacks(tick)
-            handler.post(tick) // first reading at once, then every interval
+            reportInterruption(wasActive && prevUser == user, prevTick, prevMode, CaptureTiming.intervalMs(prevMode, prevInterval))
+            startCapture()
             handler.removeCallbacks(watchdog)
             handler.postDelayed(watchdog, 60_000L)
             scheduleAlarm()
@@ -178,6 +215,11 @@ class TrackingService : Service(), TrackingUploader.Listener {
             handler.removeCallbacks(capturePoll)
             handler.postDelayed(capturePoll, OnDemandCapture.POLL_MS)
             TrackingWatchdogJob.schedule(this) // brings the service back if Android ends the process while sessions are active
+        } else if (appliedMode != mode) {
+            // The app asked for the other mode while tracking runs: only the capture loop changes (sessions, queue, upload stay).
+            stopCapture()
+            startCapture()
+            scheduleAlarm()
         }
         upload()
         return START_STICKY
@@ -258,14 +300,14 @@ class TrackingService : Service(), TrackingUploader.Listener {
         wake = null
     }
 
-    private fun record(l: Location, reason: String) {
+    private fun record(l: Location, reason: String, eventId: String = "$deviceId-n-${UUID.randomUUID()}") {
         val now = System.currentTimeMillis()
         lastFixAt = now
         captureAlerted = false
         faultReason = null
         getSharedPreferences(PREFS, MODE_PRIVATE).edit().putLong("lastFixAt", now).remove("fault").apply()
         val o = JSONObject()
-            .put("eventId", "$deviceId-n-${UUID.randomUUID()}")
+            .put("eventId", eventId)
             .put("capturedAt", java.time.Instant.ofEpochMilli(if (l.time > 0) l.time else now).toString())
             .put("lat", l.latitude)
             .put("lng", l.longitude)
@@ -279,6 +321,12 @@ class TrackingService : Service(), TrackingUploader.Listener {
         if (l.hasBearing()) o.put("bearing", l.bearing.toDouble().coerceIn(0.0, 360.0))
         val mock = if (Build.VERSION.SDK_INT >= 31) l.isMock else @Suppress("DEPRECATION") l.isFromMockProvider
         o.put("mock", mock)
+        // Local diagnostics (never uploaded): when the point entered the queue on this phone.
+        o.put("queuedAt", now)
+        if (mode == CaptureMode.MOTION) {
+            o.put("captureMode", CaptureMode.MOTION.name)
+            motion?.let { o.put("motionState", it.backendState()) }
+        }
         TrackingInbox.append(this, user, o.toString())
         upload()
     }
@@ -302,15 +350,141 @@ class TrackingService : Service(), TrackingUploader.Listener {
      * Android / the phone maker, and nothing ran): one SERVICE_INTERRUPTED fault is stored, dated when the first capture was missed.
      * No location is made up for the silent period. The interruption is remembered for the status screen until a new point arrives.
      */
-    private fun reportInterruption(sameRun: Boolean, prevTick: Long) {
+    private fun reportInterruption(sameRun: Boolean, prevTick: Long, prevMode: CaptureMode, prevIntervalMs: Long) {
         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
         if (!sameRun || prevTick <= 0L) { prefs.edit().putLong("tickAt", System.currentTimeMillis()).apply(); return }
         val now = System.currentTimeMillis()
-        val gap = now - prevTick
-        if (gap <= intervalMs * 2 + ACQ_MS) return
-        prefs.edit().putLong("interruptedFrom", prevTick + intervalMs).putLong("interruptedTo", now).apply()
-        fault("SERVICE_INTERRUPTED", prevTick + intervalMs)
+        // Judged with the rules of the loop that was silent (the previous run's mode), not the newly requested one.
+        if (!CaptureTiming.interrupted(prevMode, prevTick, now, prevIntervalMs)) return
+        val from = CaptureTiming.missedFromMs(prevMode, prevTick, prevIntervalMs)
+        prefs.edit().putLong("interruptedFrom", from).putLong("interruptedTo", now).apply()
+        fault("SERVICE_INTERRUPTED", from)
         faultReason = null // the capture restarts now; a later real fault must still be reported
+    }
+
+    /* ------------------------------------------------ capture loop per mode ------------------------------------------------ */
+
+    private fun startCapture() {
+        appliedMode = mode
+        if (mode == CaptureMode.MOTION) {
+            val m = MotionCapture()
+            motion = m
+            motionApplied = Monitoring.NONE
+            lastObservedAt = 0L; lastHeartbeatAt = 0L
+            markLoopAlive()
+            if (!hasPermission()) { m.interrupt(MotionState.PERMISSION_DENIED, "PERMISSION_DENIED"); fault("PERMISSION_DENIED") }
+            else if (!gpsOn() && !netOn()) { m.interrupt(MotionState.GPS_UNAVAILABLE, "GPS_DISABLED"); fault("GPS_DISABLED") }
+            else applyMonitoring(m.monitoring)
+            handler.removeCallbacks(motionTick)
+            handler.postDelayed(motionTick, MOTION_TICK_MS)
+        } else {
+            handler.removeCallbacks(tick)
+            handler.post(tick) // first reading at once, then every interval
+        }
+    }
+
+    private fun stopCapture() {
+        handler.removeCallbacks(tick)
+        handler.removeCallbacks(finishAcq)
+        handler.removeCallbacks(motionTick)
+        if (acquiring) { try { lm.removeUpdates(acqListener) } catch (_: Exception) {} ; acquiring = false }
+        release()
+        if (motionApplied != Monitoring.NONE) { try { lm.removeUpdates(motionListener) } catch (_: Exception) {} }
+        motionApplied = Monitoring.NONE
+        motion = null
+        appliedMode = null
+    }
+
+    /** Wall-clock mark of the capture loop (same key as INTERVAL): a long silence is reported when the service runs again. */
+    private fun markLoopAlive() {
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putLong("tickAt", System.currentTimeMillis()).apply()
+    }
+
+    /**
+     * HIGH_ACCURACY: GPS + network every 30 s. LOW_POWER: network only every 60 s (GPS radio off; passive provider when the phone has
+     * no network provider, which never switches GPS on). NONE: no request. Never the PoC 1 s rate.
+     */
+    @SuppressLint("MissingPermission")
+    private fun applyMonitoring(target: Monitoring) {
+        if (target == motionApplied) return
+        try { lm.removeUpdates(motionListener) } catch (_: Exception) {}
+        motionApplied = Monitoring.NONE
+        if (target == Monitoring.NONE) return
+        val every = CaptureTiming.monitoringIntervalMs(target)
+        val providers = when (target) {
+            Monitoring.HIGH_ACCURACY -> listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+            else -> if (lm.allProviders.contains(LocationManager.NETWORK_PROVIDER) && netOn()) listOf(LocationManager.NETWORK_PROVIDER) else listOf(LocationManager.PASSIVE_PROVIDER)
+        }
+        try {
+            var any = false
+            for (p in providers) if (lm.allProviders.contains(p) && (p == LocationManager.PASSIVE_PROVIDER || lm.isProviderEnabled(p))) {
+                lm.requestLocationUpdates(p, every, 0f, motionListener, Looper.getMainLooper()); any = true
+            }
+            if (any) motionApplied = target
+        } catch (_: SecurityException) {
+            motion?.interrupt(MotionState.PERMISSION_DENIED, "PERMISSION_DENIED"); fault("PERMISSION_DENIED")
+        } catch (_: Exception) {
+            fault("SERVICE_INTERRUPTED")
+        }
+    }
+
+    private fun onMotionLocation(l: Location) {
+        val m = motion ?: return
+        if (!l.latitude.isFinite() || !l.longitude.isFinite() || (l.latitude == 0.0 && l.longitude == 0.0)) return
+        if (!l.hasAccuracy() || ageMs(l) > MAX_AGE_MS) return // cached positions are never treated as a current reading
+        val now = System.currentTimeMillis()
+        val o = Observation(
+            eventId = "$deviceId-n-${UUID.randomUUID()}",
+            elapsedMs = l.elapsedRealtimeNanos / 1_000_000L,
+            wallMs = if (l.time > 0) l.time else now,
+            lat = l.latitude, lng = l.longitude, accuracy = l.accuracy.toDouble(), provider = l.provider ?: "unknown",
+        )
+        val step = m.onReading(o)
+        markLoopAlive()
+        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("motionState", m.backendState())
+        if (step.valid) {
+            lastObservedAt = now
+            captureAlerted = false
+            faultReason = null // a usable reading proves capture works again (INTERVAL clears it on its stored point)
+            prefs.putLong("lastObservedAt", now).remove("fault")
+        }
+        prefs.apply()
+        // Only a recording outcome becomes a point: same record() path as INTERVAL (inbox first, then upload; eventId kept).
+        if (step.record) record(l, step.captureReason ?: "SCHEDULED", o.eventId)
+        applyMonitoring(step.monitoring)
+    }
+
+    private fun motionHealth() {
+        val m = motion ?: return
+        markLoopAlive()
+        when {
+            !hasPermission() -> { if (m.machine.state != MotionState.PERMISSION_DENIED) { m.interrupt(MotionState.PERMISSION_DENIED, "PERMISSION_DENIED"); applyMonitoring(Monitoring.NONE) }; fault("PERMISSION_DENIED"); return }
+            !gpsOn() && !netOn() -> { if (m.machine.state != MotionState.GPS_UNAVAILABLE) { m.interrupt(MotionState.GPS_UNAVAILABLE, "GPS_DISABLED"); applyMonitoring(Monitoring.NONE) }; fault("GPS_DISABLED"); return }
+            m.machine.state == MotionState.PERMISSION_DENIED || m.machine.state == MotionState.GPS_UNAVAILABLE || m.machine.state == MotionState.INTERRUPTED -> {
+                m.resume(); faultReason = null
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit().remove("fault").apply()
+                applyMonitoring(m.monitoring)
+            }
+        }
+        val t = m.onTick(SystemClock.elapsedRealtime())
+        if (t.heartbeat) {
+            // Status only: no location is read, no coordinate is reused, nothing enters the GPS queue.
+            val now = System.currentTimeMillis()
+            lastHeartbeatAt = now
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit().putLong("lastHeartbeatAt", now).apply()
+            TrackingHeartbeats.append(this, user, "$deviceId-hb-${UUID.randomUUID()}", now, sessions, m.backendState())
+        }
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("motionState", m.backendState()).apply()
+        applyMonitoring(t.monitoring)
+    }
+
+    /** Alarm backstop in MOTION: re-applies the location request when the loop was held back (Doze); never reads a location itself. */
+    private fun motionBackstop() {
+        if (motion == null) { startCapture(); return }
+        val target = motion?.monitoring ?: Monitoring.NONE
+        motionApplied = Monitoring.NONE // force a fresh request
+        applyMonitoring(target)
+        motionHealth()
     }
 
     /* ------------------------------------------------ upload ------------------------------------------------ */
@@ -382,8 +556,7 @@ class TrackingService : Service(), TrackingUploader.Listener {
     private fun check() {
         if (!hasPermission()) fault("PERMISSION_DENIED") else if (!gpsOn() && !netOn()) fault("GPS_DISABLED")
         val now = System.currentTimeMillis()
-        val ref = if (lastFixAt > 0) lastFixAt else startedAt
-        if (!captureAlerted && ref > 0 && now - ref > ALERT_AFTER_MS) {
+        if (!captureAlerted && CaptureTiming.captureAlertDue(mode, now, startedAt, lastFixAt, lastObservedAt, lastHeartbeatAt)) {
             captureAlerted = true // once per episode; a fresh point resets it
             showAlert(capture = true)
         }
@@ -458,18 +631,15 @@ class TrackingService : Service(), TrackingUploader.Listener {
     private fun scheduleAlarm() {
         try {
             val am = getSystemService(ALARM_SERVICE) as AlarmManager
-            am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + intervalMs, alarmIntent())
+            am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + CaptureTiming.alarmDelayMs(mode, intervalMs), alarmIntent())
         } catch (_: Exception) {}
     }
 
     private fun teardown() {
-        handler.removeCallbacks(tick)
+        stopCapture()
         handler.removeCallbacks(watchdog)
-        handler.removeCallbacks(finishAcq)
         handler.removeCallbacks(retry)
         handler.removeCallbacks(capturePoll)
-        if (acquiring) { try { lm.removeUpdates(acqListener) } catch (_: Exception) {} ; acquiring = false }
-        release()
         try { (getSystemService(ALARM_SERVICE) as AlarmManager).cancel(alarmIntent()) } catch (_: Exception) {}
         netCb?.let { try { (getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager).unregisterNetworkCallback(it) } catch (_: Exception) {} }
         netCb = null
@@ -477,7 +647,7 @@ class TrackingService : Service(), TrackingUploader.Listener {
 
     private fun stopTracking() {
         // The upload permission ends with tracking; points still waiting stay in the queue for the app to take over.
-        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("active", false).putString("grant", "").remove("tickAt").remove("interruptedFrom").remove("interruptedTo").apply()
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("active", false).putString("grant", "").remove("tickAt").remove("interruptedFrom").remove("interruptedTo").remove("motionState").apply()
         TrackingWatchdogJob.cancel(this)
         teardown()
         try {
@@ -517,10 +687,12 @@ class TrackingService : Service(), TrackingUploader.Listener {
         const val GOOD_M = 20f
         /** Older readings are cached positions, not a fresh capture. */
         const val MAX_AGE_MS = 120_000L
+        /** MOTION health tick (timer confirmation, heartbeat check, loop-alive mark). Never requests a location by itself. */
+        const val MOTION_TICK_MS = 30_000L
 
-        fun start(ctx: Context, user: String, deviceId: String, intervalMs: Long, sessionIds: List<String>, baseUrl: String, grant: String) {
+        fun start(ctx: Context, user: String, deviceId: String, intervalMs: Long, sessionIds: List<String>, baseUrl: String, grant: String, captureMode: CaptureMode = CaptureMode.INTERVAL) {
             val i = Intent(ctx, TrackingService::class.java).setAction(ACTION_START)
-                .putExtra("user", user).putExtra("deviceId", deviceId).putExtra("intervalMs", intervalMs)
+                .putExtra("user", user).putExtra("deviceId", deviceId).putExtra("intervalMs", intervalMs).putExtra("captureMode", captureMode.name)
                 .putExtra("sessions", JSONArray(sessionIds).toString()).putExtra("baseUrl", baseUrl).putExtra("grant", grant)
             ContextCompat.startForegroundService(ctx, i)
         }
@@ -551,6 +723,12 @@ class TrackingService : Service(), TrackingUploader.Listener {
                 "uploading" to (mine && !p.getString("grant", "").isNullOrEmpty()),
                 "needsGrant" to (mine && p.getBoolean("needsGrant", false)),
                 "lastFixAt" to (if (mine) p.getLong("lastFixAt", 0L) else 0L),
+                // MOTION evidence (status only): last usable reading and last stationary heartbeat; 0 = none / INTERVAL mode.
+                "captureMode" to (if (mine) CaptureMode.parse(p.getString("captureMode", null)).name else CaptureMode.INTERVAL.name),
+                "motionState" to (if (mine) p.getString("motionState", null) else null),
+                "lastObservedAt" to (if (mine) p.getLong("lastObservedAt", 0L) else 0L),
+                "lastHeartbeatAt" to (if (mine) p.getLong("lastHeartbeatAt", 0L) else 0L),
+                "pendingHeartbeats" to TrackingHeartbeats.count(ctx, user),
                 "lastSyncAt" to (if (mine) p.getLong("lastSyncAt", 0L) else 0L),
                 "uploadError" to (if (mine) p.getString("uploadError", null) else null),
                 "fault" to (if (mine) p.getString("fault", null) else null),

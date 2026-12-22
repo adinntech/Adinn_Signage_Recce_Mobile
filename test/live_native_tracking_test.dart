@@ -32,14 +32,16 @@ class _Native implements NativeTracking {
   final bool canStart;
   final starts = <List<String>>[];
   final grants = <String>[];
+  final modes = <TrackingCaptureMode>[];
   var stops = 0;
   Map<String, dynamic> st = {};
   final inbox = <String, List<Map<String, dynamic>>>{}; // per user
   final acked = <String>[];
   String? route;
   @override
-  Future<bool> start({required String userId, required String deviceId, required Duration interval, required List<String> sessionIds, String baseUrl = '', String grant = ''}) async {
+  Future<bool> start({required String userId, required String deviceId, required Duration interval, required List<String> sessionIds, String baseUrl = '', String grant = '', TrackingCaptureMode captureMode = TrackingCaptureMode.interval}) async {
     if (!canStart) return false;
+    modes.add(captureMode);
     starts.add(sessionIds);
     grants.add(grant);
     return true;
@@ -406,6 +408,162 @@ void main() {
       await _until(() => api.bodies.isNotEmpty);
       expect(((api.bodies.single['fixes'] as List).single as Map)['eventId'], 'd-n-80');
       expect(n.inbox['u2'], isNotNull);
+      c.dispose();
+    });
+  });
+
+  group('capture mode (Phase 3b)', () {
+    int ago(Duration d) => DateTime.now().subtract(d).millisecondsSinceEpoch;
+    Map<String, dynamic> svc(Map<String, dynamic> extra) => {'active': true, 'uploading': true, 'needsGrant': false, 'uploadError': null, 'fault': null, 'pending': 0, ...extra};
+
+    test('INTERVAL is the default: every start asks the service for INTERVAL', () async {
+      final api = _Api(), n = _Native(), s = _Source();
+      final c = make(api, n, s);
+      expect(c.captureMode, TrackingCaptureMode.interval);
+      await c.bind('u1');
+      await c.sync({'s1': 'p1'});
+      await _until(() => n.starts.isNotEmpty);
+      await c.sync({'s1': 'p1', 's2': 'p2'});
+      expect(n.modes, isNotEmpty);
+      expect(n.modes.every((m) => m == TrackingCaptureMode.interval), isTrue);
+      c.dispose();
+    });
+
+    test('MOTION is passed through on the first start, a session change and a renewed grant', () async {
+      final api = _Api(grant: 'trk_${'b' * 40}'), n = _Native(), s = _Source();
+      final c = TrackingController(api, source: s, native: n, store: TrackingStore(directory: () async => dir), captureMode: TrackingCaptureMode.motion);
+      await c.bind('u1');
+      await c.sync({'s1': 'p1'});
+      await _until(() => n.starts.isNotEmpty);
+      await c.sync({'s1': 'p1', 's2': 'p2'});
+      n.st = svc({'needsGrant': true});
+      await c.pollNative(); // asks for a new grant and restarts the service with it
+      expect(n.modes.length, greaterThanOrEqualTo(3));
+      expect(n.modes.every((m) => m == TrackingCaptureMode.motion), isTrue);
+      expect(s.starts, 0);
+      c.dispose();
+    });
+
+    test('start arguments keep every existing key and add captureMode (INTERVAL by default)', () {
+      final def = MethodChannelNativeTracking.startArguments(userId: 'u1', deviceId: 'd1', interval: const Duration(minutes: 10), sessionIds: ['s1'], baseUrl: 'http://x/api/v1', grant: 'g');
+      expect(def, {'userId': 'u1', 'deviceId': 'd1', 'intervalMs': 600000, 'sessionIds': ['s1'], 'baseUrl': 'http://x/api/v1', 'grant': 'g', 'captureMode': 'INTERVAL'});
+      final mo = MethodChannelNativeTracking.startArguments(userId: 'u1', deviceId: 'd1', interval: const Duration(minutes: 10), sessionIds: ['s1'], captureMode: TrackingCaptureMode.motion);
+      expect(mo['captureMode'], 'MOTION');
+      expect(mo['intervalMs'], 600000);
+      expect(TrackingCaptureMode.parse(null), TrackingCaptureMode.interval);
+      expect(TrackingCaptureMode.parse('FAST'), TrackingCaptureMode.interval);
+      expect(TrackingCaptureMode.parse('MOTION'), TrackingCaptureMode.motion);
+    });
+
+    test('INTERVAL watchdog is unchanged: a recent reading or heartbeat never hides an old last point', () async {
+      final api = _Api(grant: 'trk_${'c' * 40}'), n = _Native(), s = _Source();
+      final c = make(api, n, s);
+      await c.bind('u1');
+      await c.sync({'s1': 'p1'});
+      await _until(() => n.starts.isNotEmpty);
+      n.st = svc({'lastFixAt': ago(const Duration(minutes: 20)), 'lastObservedAt': ago(const Duration(minutes: 1)), 'lastHeartbeatAt': ago(const Duration(minutes: 1))});
+      await c.pollNative();
+      expect(c.serviceMode, isNull); // an older service reports no mode: INTERVAL rules
+      expect(c.interrupted, isTrue);
+      n.st = {...n.st, 'captureMode': 'INTERVAL'};
+      await c.pollNative();
+      expect(c.serviceMode, TrackingCaptureMode.interval);
+      expect(c.interrupted, isTrue);
+      n.st = {...n.st, 'lastFixAt': ago(const Duration(minutes: 5))};
+      await c.pollNative();
+      expect(c.interrupted, isFalse);
+      c.dispose();
+    });
+
+    test('MOTION interruption is measured from the newest point, valid reading or heartbeat', () async {
+      final api = _Api(grant: 'trk_${'d' * 40}'), n = _Native(), s = _Source();
+      final c = TrackingController(api, source: s, native: n, store: TrackingStore(directory: () async => dir), captureMode: TrackingCaptureMode.motion);
+      await c.bind('u1');
+      await c.sync({'s1': 'p1'});
+      await _until(() => n.starts.isNotEmpty);
+      // Stopped for an hour (no point stored), but GPS readings keep arriving: not interrupted.
+      n.st = svc({'captureMode': 'MOTION', 'lastFixAt': ago(const Duration(minutes: 60)), 'lastObservedAt': ago(const Duration(minutes: 1))});
+      await c.pollNative();
+      expect(c.serviceMode, TrackingCaptureMode.motion);
+      expect(c.interrupted, isFalse);
+      expect(c.lastFixAt!.isBefore(DateTime.now().subtract(const Duration(minutes: 59))), isTrue); // the point time is not moved
+      c.dispose();
+
+      final n2 = _Native();
+      final c2 = TrackingController(_Api(grant: 'trk_${'e' * 40}'), source: _Source(), native: n2, store: TrackingStore(directory: () async => dir), captureMode: TrackingCaptureMode.motion);
+      await c2.bind('u2');
+      await c2.sync({'s1': 'p1'});
+      await _until(() => n2.starts.isNotEmpty);
+      n2.st = svc({'captureMode': 'MOTION', 'lastFixAt': ago(const Duration(minutes: 60)), 'lastObservedAt': ago(const Duration(minutes: 20)), 'lastHeartbeatAt': ago(const Duration(minutes: 3))});
+      await c2.pollNative();
+      expect(c2.interrupted, isFalse); // heartbeat is recent
+      n2.st = {...n2.st, 'lastHeartbeatAt': ago(const Duration(minutes: 16))};
+      await c2.pollNative();
+      expect(c2.interrupted, isTrue); // nothing usable for 16 minutes
+      c2.dispose();
+    });
+
+    test('the server decides: MOTION only with a grant that says MOTION; no grant or an older server keeps INTERVAL', () async {
+      final api = _Api(grant: 'trk_${'f' * 40}')..lastGrantCaptureMode = 'MOTION';
+      final n = _Native(), s = _Source();
+      final c = make(api, n, s);
+      await c.bind('u1');
+      await c.sync({'s1': 'p1'});
+      await _until(() => n.starts.isNotEmpty);
+      expect(n.modes.last, TrackingCaptureMode.motion);
+      expect(c.effectiveCaptureMode, TrackingCaptureMode.motion);
+      c.dispose();
+
+      final old = _Api(grant: 'trk_${'g' * 40}'); // older server: no captureMode in the grant answer
+      final n2 = _Native();
+      final c2 = make(old, n2, _Source());
+      await c2.bind('u2');
+      await c2.sync({'s1': 'p1'});
+      await _until(() => n2.starts.isNotEmpty);
+      expect(n2.modes.single, TrackingCaptureMode.interval);
+      c2.dispose();
+
+      final none = _Api()..lastGrantCaptureMode = 'MOTION'; // grant endpoint fails: no grant, so never MOTION
+      final n3 = _Native();
+      final c3 = make(none, n3, _Source());
+      await c3.bind('u3');
+      await c3.sync({'s1': 'p1'});
+      await _until(() => n3.starts.isNotEmpty);
+      expect(n3.modes.single, TrackingCaptureMode.interval);
+      c3.dispose();
+    });
+
+    test('a MOTION service whose grant is refused later is moved back to INTERVAL, and Flutter takes the queue over', () async {
+      final api = _Api(grant: 'trk_${'h' * 40}')..lastGrantCaptureMode = 'MOTION';
+      final n = _Native(), s = _Source();
+      final c = make(api, n, s);
+      await c.bind('u1');
+      await c.sync({'s1': 'p1'});
+      await _until(() => n.starts.isNotEmpty);
+      expect(n.modes.last, TrackingCaptureMode.motion);
+      api.grant = null; // the server now refuses a new grant
+      n.st = svc({'needsGrant': true, 'captureMode': 'MOTION'});
+      await c.pollNative();
+      expect(n.modes.last, TrackingCaptureMode.interval);
+      expect(n.grants.last, '');
+      expect(c.backgroundUpload, isFalse);
+      c.dispose();
+    });
+
+    test('a heartbeat is status only: no GPS point is queued, uploaded or used as the last point', () async {
+      final api = _Api(), n = _Native(), s = _Source(); // no grant: hand-over mode drains the GPS inbox
+      final c = TrackingController(api, source: s, native: n, store: TrackingStore(directory: () async => dir), captureMode: TrackingCaptureMode.motion);
+      await c.bind('u1');
+      await c.sync({'s1': 'p1'});
+      await _until(() => n.starts.isNotEmpty);
+      n.st = svc({'uploading': false, 'captureMode': 'MOTION', 'lastHeartbeatAt': ago(const Duration(seconds: 10))});
+      await c.pollNative();
+      expect(c.lastHeartbeatAt, isNotNull);
+      expect(c.lastFixAt, isNull);
+      expect(c.pending, 0);
+      expect(n.acked, isEmpty); // nothing drained
+      await c.flush();
+      expect(api.bodies, isEmpty);
       c.dispose();
     });
   });

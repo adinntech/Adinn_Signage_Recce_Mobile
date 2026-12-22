@@ -24,6 +24,12 @@ import android.os.SystemClock
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import com.example.signage_recce.R
+import com.example.signage_recce.tracking.motion.Monitoring
+import com.example.signage_recce.tracking.motion.MotionConfig
+import com.example.signage_recce.tracking.motion.MotionState
+import com.example.signage_recce.tracking.motion.MotionStateMachine
+import com.example.signage_recce.tracking.motion.MotionStats
+import com.example.signage_recce.tracking.motion.Observation
 import org.json.JSONObject
 import java.io.BufferedWriter
 import java.io.File
@@ -46,7 +52,7 @@ class GpsPocService : Service() {
     private lateinit var lm: LocationManager
     private lateinit var pm: PowerManager
     private val handler = Handler(Looper.getMainLooper())
-    private var cfg = PocConfig()
+    private var cfg = MotionConfig()
     private var machine = MotionStateMachine(cfg)
     private var writer: BufferedWriter? = null
     private var sessionId = ""
@@ -92,7 +98,7 @@ class GpsPocService : Service() {
             ACTION_START -> {
                 if (writer != null) { log("start_ignored", JSONObject().put("reason", "ALREADY_RUNNING")); return START_STICKY }
                 val resume = intent.getBooleanExtra("resume", false) && prefs.getBoolean("active", false)
-                cfg = if (resume) loadConfig(prefs) else PocConfig(
+                cfg = if (resume) loadConfig(prefs) else MotionConfig(
                     movingIntervalMs = intent.getLongExtra("intervalMs", 30_000L),
                     movementThresholdM = intent.getDoubleExtra("threshold", 50.0),
                     stationaryRadiusM = intent.getDoubleExtra("radius", 25.0),
@@ -141,7 +147,7 @@ class GpsPocService : Service() {
 
     private fun finish() {
         if (writer != null) {
-            val s = PocStats.summarize(statIntervals)
+            val s = MotionStats.summarize(statIntervals)
             log("summary", JSONObject()
                 .put("durationMs", SystemClock.elapsedRealtime() - startedElapsed)
                 .put("observations", observations).put("transitions", transitions)
@@ -347,9 +353,9 @@ class GpsPocService : Service() {
         }
     } catch (_: Exception) { "UNKNOWN" }
 
-    private fun loadConfig(p: android.content.SharedPreferences): PocConfig {
+    private fun loadConfig(p: android.content.SharedPreferences): MotionConfig {
         val parts = (p.getString("cfg", "") ?: "").split("|")
-        return try { PocConfig(parts[0].toLong(), parts[1].toDouble(), parts[2].toDouble(), parts[3].toLong()) } catch (_: Exception) { PocConfig() }
+        return try { MotionConfig(parts[0].toLong(), parts[1].toDouble(), parts[2].toDouble(), parts[3].toLong()) } catch (_: Exception) { MotionConfig() }
     }
 
     private fun newSessionId() = "poc-" + java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date()) + "-" + Build.MODEL.replace(Regex("[^A-Za-z0-9]"), "")
