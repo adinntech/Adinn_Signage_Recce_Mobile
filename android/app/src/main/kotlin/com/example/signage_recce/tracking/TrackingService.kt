@@ -30,12 +30,14 @@ import com.example.signage_recce.MainActivity
 import com.example.signage_recce.R
 import com.example.signage_recce.tracking.motion.CaptureMode
 import com.example.signage_recce.tracking.motion.CaptureTiming
+import com.example.signage_recce.tracking.motion.Decision
 import com.example.signage_recce.tracking.motion.MotionCapture
 import com.example.signage_recce.tracking.motion.MotionState
 import com.example.signage_recce.tracking.motion.Monitoring
 import com.example.signage_recce.tracking.motion.Observation
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.roundToInt
 import java.util.UUID
 
 /**
@@ -85,6 +87,10 @@ class TrackingService : Service(), TrackingUploader.Listener {
     private var motionApplied = Monitoring.NONE
     private var lastObservedAt = 0L
     private var lastHeartbeatAt = 0L
+    /** Phase 3e diagnostics of the current MOTION run (status only; reset when a capture loop starts). */
+    private var acceptedCount = 0
+    private var rejectedCount = 0
+    private var skippedCount = 0
 
     private val motionListener = object : LocationListener {
         override fun onLocationChanged(l: Location) = onMotionLocation(l)
@@ -204,7 +210,10 @@ class TrackingService : Service(), TrackingUploader.Listener {
             return START_NOT_STICKY
         }
         startForegroundNow()
-        if (startedAt == 0L) { startedAt = System.currentTimeMillis(); lastFixAt = prefs.getLong("lastFixAt", 0L) }
+        if (startedAt == 0L) {
+            startedAt = System.currentTimeMillis(); lastFixAt = prefs.getLong("lastFixAt", 0L)
+            prefs.edit().putLong("serviceStartedAt", startedAt).apply() // diagnostics: when this service run began
+        }
         if (firstRun) {
             reportInterruption(wasActive && prevUser == user, prevTick, prevMode, CaptureTiming.intervalMs(prevMode, prevInterval))
             startCapture()
@@ -241,7 +250,9 @@ class TrackingService : Service(), TrackingUploader.Listener {
         if (acquiring) return
         lastAcqAt = SystemClock.elapsedRealtime()
         // Wall-clock heartbeat of the capture loop (survives process death): a long silence is reported when the service runs again.
-        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putLong("tickAt", System.currentTimeMillis()).apply()
+        // lastMonitorAt (diagnostics): an acquisition window really starts now (same write as the loop mark, no extra disk write).
+        val tickNow = System.currentTimeMillis()
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putLong("tickAt", tickNow).putLong("lastMonitorAt", tickNow).apply()
         if (!hasPermission()) { fault("PERMISSION_DENIED"); return }
         if (!gpsOn() && !netOn()) { fault("GPS_DISABLED"); return }
         acquiring = true
@@ -371,6 +382,9 @@ class TrackingService : Service(), TrackingUploader.Listener {
             motion = m
             motionApplied = Monitoring.NONE
             lastObservedAt = 0L; lastHeartbeatAt = 0L
+            acceptedCount = 0; rejectedCount = 0; skippedCount = 0
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit().remove("lastMonitorAt").remove("lastDecision").remove("lastDistanceM").remove("lastAccuracyM")
+                .putInt("acceptedCount", 0).putInt("rejectedCount", 0).putInt("skippedCount", 0).apply()
             markLoopAlive()
             if (!hasPermission()) { m.interrupt(MotionState.PERMISSION_DENIED, "PERMISSION_DENIED"); fault("PERMISSION_DENIED") }
             else if (!gpsOn() && !netOn()) { m.interrupt(MotionState.GPS_UNAVAILABLE, "GPS_DISABLED"); fault("GPS_DISABLED") }
@@ -442,6 +456,15 @@ class TrackingService : Service(), TrackingUploader.Listener {
         val step = m.onReading(o)
         markLoopAlive()
         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("motionState", m.backendState())
+        // Diagnostics of the reading that was really judged (same edit as the state: no extra disk write; no coordinate stored).
+        prefs.putLong("lastMonitorAt", now)
+        Decision.of(step)?.let { d ->
+            when { d == Decision.ACCEPTED -> acceptedCount++; d.rejected -> rejectedCount++; else -> skippedCount++ }
+            prefs.putString("lastDecision", d.name).putInt("acceptedCount", acceptedCount).putInt("rejectedCount", rejectedCount).putInt("skippedCount", skippedCount)
+                .putInt("lastAccuracyM", o.accuracy.roundToInt())
+            val dist = step.outcome.distFromRecordedM
+            if (dist != null) prefs.putInt("lastDistanceM", dist.roundToInt()) else prefs.remove("lastDistanceM")
+        }
         if (step.valid) {
             lastObservedAt = now
             captureAlerted = false
@@ -728,6 +751,15 @@ class TrackingService : Service(), TrackingUploader.Listener {
                 "motionState" to (if (mine) p.getString("motionState", null) else null),
                 "lastObservedAt" to (if (mine) p.getLong("lastObservedAt", 0L) else 0L),
                 "lastHeartbeatAt" to (if (mine) p.getLong("lastHeartbeatAt", 0L) else 0L),
+                // Phase 3e diagnostics (status only: timestamps, counts, rounded metres; never coordinates or tokens).
+                "serviceStartedAt" to (if (mine) p.getLong("serviceStartedAt", 0L) else 0L),
+                "lastMonitorAt" to (if (mine) p.getLong("lastMonitorAt", 0L) else 0L),
+                "lastDecision" to (if (mine) p.getString("lastDecision", null) else null),
+                "acceptedCount" to (if (mine) p.getInt("acceptedCount", 0) else 0),
+                "rejectedCount" to (if (mine) p.getInt("rejectedCount", 0) else 0),
+                "skippedCount" to (if (mine) p.getInt("skippedCount", 0) else 0),
+                "lastDistanceM" to (if (mine && p.contains("lastDistanceM")) p.getInt("lastDistanceM", 0) else null),
+                "lastAccuracyM" to (if (mine && p.contains("lastAccuracyM")) p.getInt("lastAccuracyM", 0) else null),
                 "pendingHeartbeats" to TrackingHeartbeats.count(ctx, user),
                 "lastSyncAt" to (if (mine) p.getLong("lastSyncAt", 0L) else 0L),
                 "uploadError" to (if (mine) p.getString("uploadError", null) else null),

@@ -141,3 +141,30 @@ class MotionCapture(val cfg: MotionConfig = MotionConfig()) {
         else -> "UNKNOWN"
     }
 }
+
+/**
+ * Phase 3e diagnostics: what the MOTION loop decided for ONE reading (status screen only; never uploaded, never carries a coordinate).
+ * ACCEPTED = stored as a point. LOW_ACCURACY / JUMP = rejected readings. BELOW_50M / STATIONARY / VALIDATION_PENDING = usable but not
+ * stored (the approved movement rules). `null` = the reading was not judged (duplicate, out of order, monitoring stopped): not counted.
+ */
+enum class Decision {
+    ACCEPTED, BELOW_50M, LOW_ACCURACY, JUMP, STATIONARY, VALIDATION_PENDING;
+
+    val rejected: Boolean get() = this == LOW_ACCURACY || this == JUMP
+
+    companion object {
+        /** Read-only view of an executed [MotionCapture.Step]; it never changes the decision the engine made. */
+        fun of(step: MotionCapture.Step): Decision? {
+            if (step.record) return ACCEPTED
+            val o = step.outcome
+            return when (o.verdict) {
+                Verdict.REJECTED_POOR_ACCURACY, Verdict.REJECTED_INVALID -> LOW_ACCURACY
+                // A far reading held for a second check: leaving a stop = departure validation; otherwise an implied speed jump.
+                Verdict.SUSPECT_PENDING -> if (o.reason == "DEPARTURE_NEEDS_SECOND_READING") VALIDATION_PENDING else JUMP
+                Verdict.ACCEPTED, Verdict.SUSPECT_CONFIRMED, Verdict.SUSPECT_DISCARDED ->
+                    if (o.state == MotionState.STATIONARY_CANDIDATE || o.state == MotionState.STATIONARY_CONFIRMED) STATIONARY else BELOW_50M
+                Verdict.REJECTED_OUT_OF_ORDER, Verdict.DUPLICATE, Verdict.IGNORED_NO_MONITORING -> null
+            }
+        }
+    }
+}

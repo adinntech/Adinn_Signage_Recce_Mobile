@@ -12,6 +12,7 @@ import '../../../core/network/api_exception.dart';
 import '../../../data/models/models.dart' show GeoFix;
 import 'native_tracking.dart';
 import 'recce_api.dart';
+import 'tracking_health.dart';
 import 'tracking_store.dart';
 
 /// Where periodic positions come from. The real one is a single Android foreground service for the whole device (one notification, one
@@ -171,6 +172,18 @@ class TrackingController extends ChangeNotifier with WidgetsBindingObserver {
   DateTime? get lastHeartbeatAt => _lastHeartbeatAt;
   TrackingCaptureMode? _serviceMode;
   DateTime? _lastObservedAt, _lastHeartbeatAt;
+
+  /// Phase 3e diagnostics from the service status (null = older service / not read yet). Status only: no coordinates.
+  TrackingDiagnostics? get diagnostics => _diag;
+  /// Motion state the service last reported ('MOVING', 'STATIONARY', ...); null in INTERVAL mode or before the first reading.
+  String? get motionState => _motionState;
+  TrackingDiagnostics? _diag;
+  String? _motionState;
+
+  /// Phone-side Tracking Health Monitor (see [trackingHealthOf]); null while tracking is off.
+  TrackingHealthState? get health => trackingHealthOf(
+        tracking: _tracking, interrupted: interrupted, fault: _fault, pending: pending, motionState: _motionState,
+        lastFixAt: _lastFixAt, lastSyncAt: _lastSyncAt, diag: _diag);
 
   /// The best known cause, in this order: a reported GPS fault, no internet for the upload, points still waiting, no point at all.
   TrackingCause get cause {
@@ -347,11 +360,13 @@ class TrackingController extends ChangeNotifier with WidgetsBindingObserver {
   /// MOTION evidence from the service status (status only, no coordinates); returns true when something changed.
   bool _readMotion(Map<String, dynamic> st) {
     DateTime? at(Object? v) => v is int && v > 0 ? DateTime.fromMillisecondsSinceEpoch(v) : null;
-    final before = [_serviceMode, _lastObservedAt, _lastHeartbeatAt];
+    final before = [_serviceMode, _lastObservedAt, _lastHeartbeatAt, _diag, _motionState];
     _serviceMode = st.containsKey('captureMode') ? TrackingCaptureMode.parse(st['captureMode']) : null;
     _lastObservedAt = at(st['lastObservedAt']) ?? _lastObservedAt;
     _lastHeartbeatAt = at(st['lastHeartbeatAt']) ?? _lastHeartbeatAt;
-    final after = [_serviceMode, _lastObservedAt, _lastHeartbeatAt];
+    _diag = TrackingDiagnostics.fromStatus(st);
+    _motionState = st['motionState'] is String ? st['motionState'] as String : null;
+    final after = [_serviceMode, _lastObservedAt, _lastHeartbeatAt, _diag, _motionState];
     for (var i = 0; i < before.length; i++) {
       if (before[i] != after[i]) return true;
     }
@@ -444,6 +459,8 @@ class TrackingController extends ChangeNotifier with WidgetsBindingObserver {
     _serviceMode = null;
     _lastObservedAt = null;
     _lastHeartbeatAt = null;
+    _diag = null;
+    _motionState = null;
     _drainTimer?.cancel();
     if (_nativeOn) {
       _nativeOn = false;

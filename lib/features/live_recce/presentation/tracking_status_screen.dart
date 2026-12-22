@@ -8,6 +8,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../l10n/l10n.dart';
 import '../data/project_lifecycle_controller.dart';
 import '../data/tracking_controller.dart';
+import 'tracking_details_section.dart';
 
 /// Device checks for the status screen (a fake in tests). Nothing here turns GPS on by itself: the person does it in Settings.
 abstract class LocationProbe {
@@ -163,6 +164,7 @@ class _TrackingStatusScreenState extends State<TrackingStatusScreen> with Widget
               style: style,
             ),
           ],
+          if (t != null && projects.isNotEmpty && t.tracking) TrackingDetailsSection(t: t),
           if (t != null && projects.isNotEmpty && t.batteryRestricted == true) ...[
             const SizedBox(height: 16),
             Text(key: const ValueKey('tracking-battery-tip'), context.ui('This phone may stop location tracking in the background to save battery. Open App settings, choose Battery and set it to Unrestricted (or "Don\'t optimise").'), style: style),

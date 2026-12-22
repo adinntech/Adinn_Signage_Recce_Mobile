@@ -17,6 +17,8 @@ import 'package:signage_recce/features/live_recce/data/native_tracking.dart';
 import 'package:signage_recce/features/live_recce/data/push_registrar.dart';
 import 'package:signage_recce/features/live_recce/data/recce_api.dart';
 import 'package:signage_recce/features/live_recce/data/tracking_controller.dart';
+import 'package:signage_recce/features/live_recce/data/tracking_health.dart';
+import 'package:signage_recce/features/live_recce/presentation/tracking_details_section.dart';
 import 'package:signage_recce/features/live_recce/data/tracking_store.dart';
 
 class _Source implements PositionSource {
@@ -582,6 +584,94 @@ void main() {
       expect(api.registered.length, 1);
       await none.unregister();
       expect(api.removed.length, 1);
+    });
+  });
+  group('Phase 3e diagnostics and health', () {
+    int ago(Duration d) => DateTime.now().subtract(d).millisecondsSinceEpoch;
+    Map<String, dynamic> svc(Map<String, dynamic> extra) => {'active': true, 'uploading': true, 'needsGrant': false, 'uploadError': null, 'fault': null, 'pending': 0, 'permission': true, 'gpsOn': true, ...extra};
+
+    test('an older service (no diagnostic keys) reads as not reported, never as zero activity', () {
+      final d = TrackingDiagnostics.fromStatus({'active': true});
+      expect(d.lastMonitorAt, isNull);
+      expect(d.lastDecision, isNull);
+      expect(d.lastDistanceM, isNull);
+      expect(d.acceptedCount, 0);
+      expect(TrackingDecision.parse('SOMETHING'), isNull);
+    });
+
+    test('health order: permission > location > interrupted > validation > upload > stationary > synced > active', () {
+      final now = DateTime.now();
+      TrackingHealthState? h({bool tracking = true, bool interrupted = false, String? fault, int pending = 0, String? motion, DateTime? fix, DateTime? sync, TrackingDiagnostics? diag}) =>
+          trackingHealthOf(tracking: tracking, interrupted: interrupted, fault: fault, pending: pending, motionState: motion, lastFixAt: fix, lastSyncAt: sync, diag: diag);
+      expect(h(tracking: false), isNull);
+      expect(h(diag: const TrackingDiagnostics(permission: false), interrupted: true, pending: 3), TrackingHealthState.locationPermissionRequired);
+      expect(h(fault: 'GPS_DISABLED', interrupted: true), TrackingHealthState.locationUnavailable);
+      expect(h(interrupted: true, pending: 2), TrackingHealthState.monitoringInterrupted);
+      expect(h(diag: const TrackingDiagnostics(lastDecision: TrackingDecision.validationPending), pending: 1), TrackingHealthState.gpsValidationPending);
+      expect(h(pending: 1, motion: 'STATIONARY'), TrackingHealthState.uploadPending); // a queued point is not synced
+      expect(h(motion: 'STATIONARY', fix: now, sync: now), TrackingHealthState.stationary);
+      expect(h(fix: now.subtract(const Duration(seconds: 5)), sync: now), TrackingHealthState.serverSynced);
+      expect(h(fix: now, sync: now.subtract(const Duration(minutes: 1))), TrackingHealthState.monitoringActive); // newer point not yet confirmed
+      expect(h(), TrackingHealthState.monitoringActive);
+    });
+
+    testWidgets('MOTION details: real counters and decision from the service; heartbeat and monitoring kept apart from the point time', (tester) async {
+      late TrackingController c;
+      late _Native n;
+      await tester.runAsync(() async {
+        final api = _Api(grant: 'trk_${'h' * 40}');
+        n = _Native();
+        c = TrackingController(api, source: _Source(), native: n, store: TrackingStore(directory: () async => dir), captureMode: TrackingCaptureMode.motion);
+        await c.bind('u1');
+        await c.sync({'s1': 'p1'});
+        await _until(() => n.starts.isNotEmpty);
+        n.st = svc({'captureMode': 'MOTION', 'motionState': 'MOVING', 'lastFixAt': ago(const Duration(minutes: 3)), 'lastSyncAt': ago(const Duration(minutes: 2)),
+          'lastMonitorAt': ago(const Duration(seconds: 20)), 'lastDecision': 'BELOW_50M', 'acceptedCount': 4, 'rejectedCount': 1, 'skippedCount': 6, 'lastDistanceM': 31, 'lastAccuracyM': 8,
+          'lastHeartbeatAt': 0, 'serviceStartedAt': ago(const Duration(minutes: 30))});
+        await c.pollNative();
+      });
+      expect(c.diagnostics!.lastDecision, TrackingDecision.below50m);
+      expect(c.diagnostics!.acceptedCount, 4);
+      expect(c.motionState, 'MOVING');
+      expect(c.health, TrackingHealthState.serverSynced);
+      expect(c.lastFixAt!.isBefore(c.diagnostics!.lastMonitorAt!), isTrue); // a monitoring cycle is not a new point
+      await tester.pumpWidget(ChangeNotifierProvider<TrackingController>.value(
+        value: c,
+        child: MaterialApp(theme: AppTheme.light(), supportedLocales: AppLocalizations.supportedLocales, localizationsDelegates: AppLocalizations.localizationsDelegates,
+            home: Scaffold(body: SingleChildScrollView(child: TrackingDetailsSection(t: c)))),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Movement-based'), findsOneWidget);
+      expect(find.text('Below 50 m (not stored)'), findsOneWidget);
+      expect(find.text('4 / 1 / 6'), findsOneWidget);
+      expect(find.text('31 m · ±8 m'), findsOneWidget);
+      expect(find.byKey(const ValueKey('tracking-detail-heartbeat')), findsOneWidget);
+      expect(tester.widget<Text>(find.byKey(const ValueKey('tracking-detail-heartbeat'))).data, '—'); // no heartbeat: never invented
+      await tester.runAsync(() async => c.dispose());
+    });
+
+    testWidgets('INTERVAL details hide the MOTION-only rows and say so honestly', (tester) async {
+      late TrackingController c;
+      await tester.runAsync(() async {
+        final n = _Native();
+        c = make(_Api(grant: 'trk_${'i' * 40}'), n, _Source());
+        await c.bind('u1');
+        await c.sync({'s1': 'p1'});
+        await _until(() => n.starts.isNotEmpty);
+        n.st = svc({'captureMode': 'INTERVAL', 'lastFixAt': ago(const Duration(minutes: 4)), 'lastMonitorAt': ago(const Duration(minutes: 4)), 'pending': 2});
+        await c.pollNative();
+      });
+      expect(c.health, TrackingHealthState.uploadPending);
+      await tester.pumpWidget(ChangeNotifierProvider<TrackingController>.value(
+        value: c,
+        child: MaterialApp(theme: AppTheme.light(), supportedLocales: AppLocalizations.supportedLocales, localizationsDelegates: AppLocalizations.localizationsDelegates,
+            home: Scaffold(body: SingleChildScrollView(child: TrackingDetailsSection(t: c)))),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text('Interval (about every 10 min)'), findsOneWidget);
+      expect(find.byKey(const ValueKey('tracking-detail-decision')), findsNothing);
+      expect(find.text('2 point(s) waiting'), findsOneWidget);
+      await tester.runAsync(() async => c.dispose());
     });
   });
 }
