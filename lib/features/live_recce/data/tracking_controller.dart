@@ -155,12 +155,13 @@ class TrackingController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   /// INTERVAL: the last stored point (or tracking start), unchanged. MOTION (reported by the service): no point is stored while the
-  /// person stays in one place, so the newest of point / usable reading / stationary heartbeat counts.
+  /// person stays in one place, so the newest of point / usable GPS reading counts. A service heartbeat only proves the service runs,
+  /// never that GPS works, so it is NOT evidence (approved rule: a fresh heartbeat must not hide a GPS monitoring stall).
   DateTime? _evidenceAt() {
     final base = _lastFixAt ?? _since;
     if (_serviceMode != TrackingCaptureMode.motion) return base;
     DateTime? best = base;
-    for (final d in [_lastFixAt, _lastObservedAt, _lastHeartbeatAt]) {
+    for (final d in [_lastFixAt, _lastObservedAt]) {
       if (d != null && (best == null || d.isAfter(best))) best = d;
     }
     return best;
@@ -179,6 +180,10 @@ class TrackingController extends ChangeNotifier with WidgetsBindingObserver {
   String? get motionState => _motionState;
   TrackingDiagnostics? _diag;
   String? _motionState;
+
+  /// Upload problem the service reported for its last attempt (NETWORK | SERVER | AUTH_EXPIRED | ...); null = none / not reported.
+  String? get uploadError => _uploadError;
+  String? _uploadError;
 
   /// Phone-side Tracking Health Monitor (see [trackingHealthOf]); null while tracking is off.
   TrackingHealthState? get health => trackingHealthOf(
@@ -349,6 +354,8 @@ class TrackingController extends ChangeNotifier with WidgetsBindingObserver {
     _lastSyncAt = at(st['lastSyncAt']) ?? _lastSyncAt;
     _readMotion(st);
     _offline = st['uploadError'] == 'NETWORK';
+    final ue = st['uploadError'];
+    _uploadError = ue is String && ue.isNotEmpty ? ue : null;
     final f = st['fault'];
     _fault = f is String && f.isNotEmpty ? f : null;
     _nativePending = st['pending'] is int ? st['pending'] as int : 0;
@@ -459,6 +466,7 @@ class TrackingController extends ChangeNotifier with WidgetsBindingObserver {
     _serviceMode = null;
     _lastObservedAt = null;
     _lastHeartbeatAt = null;
+    _uploadError = null;
     _diag = null;
     _motionState = null;
     _drainTimer?.cancel();

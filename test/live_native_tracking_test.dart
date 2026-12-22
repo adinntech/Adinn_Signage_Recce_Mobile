@@ -477,7 +477,7 @@ void main() {
       c.dispose();
     });
 
-    test('MOTION interruption is measured from the newest point, valid reading or heartbeat', () async {
+    test('MOTION interruption is measured from the newest point or valid reading; a heartbeat never hides a GPS stall', () async {
       final api = _Api(grant: 'trk_${'d' * 40}'), n = _Native(), s = _Source();
       final c = TrackingController(api, source: s, native: n, store: TrackingStore(directory: () async => dir), captureMode: TrackingCaptureMode.motion);
       await c.bind('u1');
@@ -498,10 +498,12 @@ void main() {
       await _until(() => n2.starts.isNotEmpty);
       n2.st = svc({'captureMode': 'MOTION', 'lastFixAt': ago(const Duration(minutes: 60)), 'lastObservedAt': ago(const Duration(minutes: 20)), 'lastHeartbeatAt': ago(const Duration(minutes: 3))});
       await c2.pollNative();
-      expect(c2.interrupted, isFalse); // heartbeat is recent
-      n2.st = {...n2.st, 'lastHeartbeatAt': ago(const Duration(minutes: 16))};
+      // The service is alive (recent heartbeat) but GPS gave nothing usable for 20 minutes: a GPS monitoring stall, still reported.
+      expect(c2.interrupted, isTrue);
+      expect(c2.health, TrackingHealthState.monitoringInterrupted);
+      n2.st = {...n2.st, 'lastObservedAt': ago(const Duration(minutes: 2))};
       await c2.pollNative();
-      expect(c2.interrupted, isTrue); // nothing usable for 16 minutes
+      expect(c2.interrupted, isFalse); // a usable reading again
       c2.dispose();
     });
 
@@ -596,7 +598,23 @@ void main() {
       expect(d.lastDecision, isNull);
       expect(d.lastDistanceM, isNull);
       expect(d.acceptedCount, 0);
+      expect(d.gpsRecovering, isFalse);
+      expect(d.lastRecoveryAt, isNull);
+      expect(d.degradedSource, isNull);
       expect(TrackingDecision.parse('SOMETHING'), isNull);
+    });
+
+    test('GPS recovery and source diagnostics are read from the service, and a running recheck shows in the health', () {
+      final d = TrackingDiagnostics.fromStatus({'gpsRecovering': true, 'lastRecoveryAt': ago(const Duration(seconds: 30)), 'recoveryCount': 2, 'monitoringDegraded': 'PASSIVE_ONLY', 'pendingHeartbeats': 3});
+      expect(d.gpsRecovering, isTrue);
+      expect(d.recoveryCount, 2);
+      expect(d.degradedSource, 'PASSIVE_ONLY');
+      expect(d.pendingHeartbeats, 3);
+      expect(d, TrackingDiagnostics.fromStatus({'gpsRecovering': true, 'lastRecoveryAt': d.lastRecoveryAt!.millisecondsSinceEpoch, 'recoveryCount': 2, 'monitoringDegraded': 'PASSIVE_ONLY', 'pendingHeartbeats': 3}));
+      TrackingHealthState? h({bool interrupted = false}) =>
+          trackingHealthOf(tracking: true, interrupted: interrupted, fault: null, pending: 0, motionState: 'STATIONARY', lastFixAt: null, lastSyncAt: null, diag: d);
+      expect(h(), TrackingHealthState.gpsRecovering);
+      expect(h(interrupted: true), TrackingHealthState.monitoringInterrupted); // a real interruption is never hidden by a recheck
     });
 
     test('health order: permission > location > interrupted > validation > upload > stationary > synced > active', () {

@@ -69,13 +69,14 @@ object CaptureTiming {
 
     /**
      * "Location Not Updated" alert. INTERVAL measures from the last stored point (unchanged). MOTION stores no point while the person
-     * stays in one place (drift is never recorded), so it measures from the last VALID reading or heartbeat: a stationary person with
-     * working GPS is never alerted, a phone with no usable reading for 15 minutes still is.
+     * stays in one place (drift is never recorded), so it measures from the last VALID reading: a stationary person with working GPS
+     * is never alerted, a phone with no usable reading for 15 minutes still is. A service heartbeat only proves the service is alive,
+     * never that GPS works, so it is NOT evidence here (approved rule: a fresh heartbeat must not hide a GPS monitoring stall).
      */
-    fun captureAlertDue(mode: CaptureMode, nowMs: Long, startedMs: Long, lastFixMs: Long, lastObservedMs: Long, lastHeartbeatMs: Long): Boolean {
+    fun captureAlertDue(mode: CaptureMode, nowMs: Long, startedMs: Long, lastFixMs: Long, lastObservedMs: Long): Boolean {
         val evidence = when (mode) {
             CaptureMode.INTERVAL -> lastFixMs
-            CaptureMode.MOTION -> maxOf(lastFixMs, lastObservedMs, lastHeartbeatMs)
+            CaptureMode.MOTION -> maxOf(lastFixMs, lastObservedMs)
         }
         val ref = if (evidence > 0) evidence else startedMs
         return ref > 0 && nowMs - ref > ALERT_AFTER_MS
@@ -150,7 +151,8 @@ class MotionCapture(val cfg: MotionConfig = MotionConfig()) {
         val outcome: Outcome,
     )
 
-    data class Tick(val heartbeat: Boolean, val transition: String?, val monitoring: Monitoring, val intervalMs: Long)
+    /** [recovering] = a temporary HIGH_ACCURACY GPS recovery burst runs (stationary, no usable low-power reading for 5 min). */
+    data class Tick(val heartbeat: Boolean, val transition: String?, val monitoring: Monitoring, val intervalMs: Long, val recovering: Boolean = false)
 
     val monitoring: Monitoring get() = machine.monitoring
     val intervalMs: Long get() = CaptureTiming.monitoringIntervalMs(machine.monitoring, cfg)
@@ -168,7 +170,7 @@ class MotionCapture(val cfg: MotionConfig = MotionConfig()) {
     fun onTick(nowElapsedMs: Long): Tick {
         val t = machine.onTick(nowElapsedMs)
         val hb = machine.markHeartbeat(nowElapsedMs)
-        return Tick(hb, t, machine.monitoring, intervalMs)
+        return Tick(hb, t, machine.monitoring, intervalMs, machine.recovering)
     }
 
     fun interrupt(kind: MotionState, reason: String): String = machine.interrupt(kind, reason)

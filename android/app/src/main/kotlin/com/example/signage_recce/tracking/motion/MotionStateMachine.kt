@@ -65,10 +65,19 @@ data class MotionConfig(
      * departure gives 1.0; drift that jumps sideways around the stop gives far less).
      */
     val departureProgressRatio: Double = 0.5,
+    /**
+     * GPS recovery (approved 5 min): while STATIONARY_CONFIRMED on LOW_POWER (network / passive only), no usable reading (within
+     * [maxAccuracyM]) for this long starts ONE temporary HIGH_ACCURACY burst. A low-power cell fix (100 m+) is rejected by the accuracy
+     * rule, so without this the GPS radio would never be switched on again and a departure could never be detected.
+     */
+    val lowPowerRecoveryMs: Long = 300_000L,
+    /** Length of one recovery burst (GPS + network at the moving rate). Ends early on the first usable reading; never continuous. */
+    val recoveryBurstMs: Long = 120_000L,
 ) {
     init {
         require(stationaryRadiusM in 5.0..movementThresholdM) { "stationary radius must not exceed the movement threshold" }
         require(heartbeatIntervalMs > 0) { "heartbeat interval must be positive" }
+        require(lowPowerRecoveryMs > 0 && recoveryBurstMs > 0) { "recovery timings must be positive" }
         require(departureProgressRatio in 0.1..1.0) { "departure progress ratio must be between 0.1 and 1" }
     }
 }
@@ -126,10 +135,19 @@ class MotionStateMachine(val cfg: MotionConfig = MotionConfig()) {
         private set
     /** Heartbeat clock base: the elapsed time of the stop confirmation, then of the last heartbeat. Null when not stationary. */
     private var heartbeatBaseMs: Long? = null
+    /** GPS recovery clock base while confirmed stationary: the stop confirmation, the last usable reading, or the end of the last burst. */
+    private var recoveryBaseMs: Long? = null
+    /** End of the running recovery burst (elapsed ms); null = no burst. */
+    private var recoveryUntilMs: Long? = null
+    /** Recovery bursts started in this run (diagnostics only). */
+    var recoveryBursts: Int = 0
+        private set
+    /** True while a temporary HIGH_ACCURACY recovery burst runs (diagnostics: the status screen shows it). */
+    val recovering: Boolean get() = recoveryUntilMs != null
 
     val monitoring: Monitoring
         get() = when (state) {
-            MotionState.STATIONARY_CONFIRMED -> if (suspect != null) Monitoring.HIGH_ACCURACY else Monitoring.LOW_POWER
+            MotionState.STATIONARY_CONFIRMED -> if (suspect != null || recoveryUntilMs != null) Monitoring.HIGH_ACCURACY else Monitoring.LOW_POWER
             MotionState.INTERRUPTED, MotionState.GPS_UNAVAILABLE, MotionState.PERMISSION_DENIED -> Monitoring.NONE
             else -> Monitoring.HIGH_ACCURACY
         }
@@ -139,8 +157,11 @@ class MotionStateMachine(val cfg: MotionConfig = MotionConfig()) {
 
     /** Judges one reading (motion rules unchanged), then decides whether it is a point to record. */
     fun onObservation(o: Observation): Outcome {
-        val r = judge(o)
+        val judged = judge(o)
         syncHeartbeat(o.elapsedMs)
+        syncRecovery(o.elapsedMs, usable = judged.verdict in USABLE)
+        // The monitoring level after the recovery clock saw this reading (a usable reading ends a running burst).
+        val r = if (judged.monitoring == monitoring) judged else judged.copy(monitoring = monitoring)
         if (r.verdict != Verdict.ACCEPTED && r.verdict != Verdict.SUSPECT_CONFIRMED && r.verdict != Verdict.SUSPECT_DISCARDED) return r
         val ref = lastRecorded
         val d = if (ref == null) null else distance(ref, o)
@@ -170,6 +191,35 @@ class MotionStateMachine(val cfg: MotionConfig = MotionConfig()) {
     private fun syncHeartbeat(atElapsedMs: Long) {
         if (state != MotionState.STATIONARY_CONFIRMED) heartbeatBaseMs = null
         else if (heartbeatBaseMs == null) heartbeatBaseMs = atElapsedMs
+    }
+
+    /**
+     * GPS recovery clock. Outside STATIONARY_CONFIRMED there is no recovery (MOVING already runs HIGH_ACCURACY). A usable reading
+     * (accuracy within the limit, whatever its verdict) restarts the clock and ends a running burst: the 25 m / 2 min and 50 m rules then
+     * judge it as before (a far reading becomes a suspect and keeps HIGH_ACCURACY through the existing departure check).
+     */
+    private fun syncRecovery(atElapsedMs: Long, usable: Boolean) {
+        if (state != MotionState.STATIONARY_CONFIRMED) { recoveryBaseMs = null; recoveryUntilMs = null; return }
+        if (usable) { recoveryBaseMs = atElapsedMs; recoveryUntilMs = null }
+        else if (recoveryBaseMs == null) recoveryBaseMs = atElapsedMs
+    }
+
+    /** Timer part of the recovery: starts a burst after [MotionConfig.lowPowerRecoveryMs] without a usable reading, ends it after its length. */
+    private fun recoveryTick(nowElapsedMs: Long): String? {
+        if (state != MotionState.STATIONARY_CONFIRMED) { recoveryBaseMs = null; recoveryUntilMs = null; return null }
+        val until = recoveryUntilMs
+        if (until != null) {
+            if (nowElapsedMs < until) return null
+            // No usable reading in the whole burst: back to low power; the next burst waits a full recovery interval again.
+            recoveryUntilMs = null
+            recoveryBaseMs = nowElapsedMs
+            return "RECOVERY_BURST_ENDED(NO_USABLE_READING)"
+        }
+        val base = recoveryBaseMs ?: run { recoveryBaseMs = nowElapsedMs; return null }
+        if (suspect != null || nowElapsedMs - base < cfg.lowPowerRecoveryMs) return null
+        recoveryUntilMs = nowElapsedMs + cfg.recoveryBurstMs
+        recoveryBursts++
+        return "LOW_POWER->RECOVERY_BURST(NO_USABLE_READING_${(nowElapsedMs - base) / 1000}S)"
     }
 
     private fun judge(o: Observation): Outcome {
@@ -246,6 +296,7 @@ class MotionStateMachine(val cfg: MotionConfig = MotionConfig()) {
      * the last accepted reading is recent and inside the radius, confirm now. Returns the transition text, or null.
      */
     fun onTick(nowElapsedMs: Long): String? {
+        if (state == MotionState.STATIONARY_CONFIRMED) return recoveryTick(nowElapsedMs)
         if (state != MotionState.STATIONARY_CANDIDATE) return null
         val last = lastAccepted ?: return null
         val a = anchor ?: return null
@@ -255,6 +306,7 @@ class MotionStateMachine(val cfg: MotionConfig = MotionConfig()) {
         if (nowElapsedMs - candidateSince < cfg.stationaryConfirmMs || support < cfg.minSupportPoints) return null
         state = MotionState.STATIONARY_CONFIRMED
         syncHeartbeat(nowElapsedMs)
+        recoveryBaseMs = last.elapsedMs; recoveryUntilMs = null // the recovery clock runs from the last usable reading
         return "STATIONARY_CANDIDATE->STATIONARY_CONFIRMED(TIMER)"
     }
 
@@ -263,6 +315,7 @@ class MotionStateMachine(val cfg: MotionConfig = MotionConfig()) {
         val t = "${state}->${kind}($reason)"
         state = kind
         anchor = null; suspect = null; support = 0; bandStrikes = 0; heartbeatBaseMs = null
+        recoveryBaseMs = null; recoveryUntilMs = null
         return t
     }
 
@@ -271,6 +324,7 @@ class MotionStateMachine(val cfg: MotionConfig = MotionConfig()) {
         val t = "${state}->RESUMED"
         state = MotionState.RESUMED
         lastAccepted = null; anchor = null; suspect = null; support = 0; bandStrikes = 0; heartbeatBaseMs = null
+        recoveryBaseMs = null; recoveryUntilMs = null
         lastRecorded = null // the first reading after a gap is recorded fresh, never measured across the gap
         return t
     }
@@ -371,6 +425,8 @@ class MotionStateMachine(val cfg: MotionConfig = MotionConfig()) {
 
     companion object {
         private const val R = 6_371_000.0
+        /** Readings that passed the validity and accuracy rules (usable evidence), whatever the motion verdict. */
+        private val USABLE = setOf(Verdict.ACCEPTED, Verdict.SUSPECT_PENDING, Verdict.SUSPECT_CONFIRMED, Verdict.SUSPECT_DISCARDED)
 
         fun valid(o: Observation): Boolean =
             o.lat.isFinite() && o.lng.isFinite() && o.accuracy.isFinite() &&

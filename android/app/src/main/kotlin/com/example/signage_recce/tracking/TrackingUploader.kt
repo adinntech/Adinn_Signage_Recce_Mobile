@@ -37,10 +37,14 @@ class TrackingUploader(private val ctx: Context, private val listener: Listener)
                     if (lines.isEmpty() && hbLines.isEmpty()) break
                     val heartbeats = JSONArray()
                     val hbIds = mutableSetOf<String>()
+                    // `gpsAt` only for a server that announced it (an older server refuses unknown fields: the whole batch would bounce).
+                    val gpsField = gpsAtSupported(baseUrl)
                     for (l in hbLines) {
                         val o = try { JSONObject(l) } catch (_: Exception) { null } ?: continue
                         hbIds += o.optString("eventId")
-                        heartbeats.put(JSONObject().put("eventId", o.getString("eventId")).put("at", o.getString("at")).put("motionState", o.getString("motionState")).put("sessionIds", o.getJSONArray("sessionIds")))
+                        val h = JSONObject().put("eventId", o.getString("eventId")).put("at", o.getString("at")).put("motionState", o.getString("motionState")).put("sessionIds", o.getJSONArray("sessionIds"))
+                        if (gpsField && o.has("gpsAt")) h.put("gpsAt", if (o.isNull("gpsAt")) JSONObject.NULL else o.getString("gpsAt"))
+                        heartbeats.put(h)
                     }
                     val fixes = JSONArray()
                     val faults = JSONArray()
@@ -72,7 +76,9 @@ class TrackingUploader(private val ctx: Context, private val listener: Listener)
                             TrackingHeartbeats.remove(ctx, user, hbIds)
                             val ended = mutableSetOf<String>()
                             try {
-                                val list = JSONObject(text).getJSONObject("data").optJSONArray("sessions") ?: JSONArray()
+                                val data = JSONObject(text).getJSONObject("data")
+                                noteGpsAtSupport(baseUrl, data.optBoolean("heartbeatGps", false))
+                                val list = data.optJSONArray("sessions") ?: JSONArray()
                                 for (i in 0 until list.length()) { val s = list.getJSONObject(i); if (!s.optBoolean("active", true)) ended.add(s.optString("id")) }
                             } catch (_: Exception) {}
                             listener.onUploaded(ended)
@@ -115,7 +121,19 @@ class TrackingUploader(private val ctx: Context, private val listener: Listener)
         }
     }
 
+    /** The server this phone uploads to announced (in its last answer) that heartbeats may carry `gpsAt`. Kept per server address. */
+    private fun gpsAtSupported(baseUrl: String): Boolean =
+        ctx.getSharedPreferences(TrackingService.PREFS, Context.MODE_PRIVATE).getString(PREF_HB_GPS, null) == baseUrl.trimEnd('/')
+
+    private fun noteGpsAtSupport(baseUrl: String, supported: Boolean) {
+        val p = ctx.getSharedPreferences(TrackingService.PREFS, Context.MODE_PRIVATE)
+        val key = baseUrl.trimEnd('/')
+        val known = p.getString(PREF_HB_GPS, null)
+        if (supported && known != key) p.edit().putString(PREF_HB_GPS, key).apply()
+        else if (!supported && known == key) p.edit().remove(PREF_HB_GPS).apply() // the server was rolled back: stop sending the field
+    }
+
     fun shutdown() = exec.shutdown()
 
-    companion object { const val BATCH = 100; const val HB_BATCH = 50 }
+    companion object { const val BATCH = 100; const val HB_BATCH = 50; const val PREF_HB_GPS = "heartbeatGpsServer" }
 }

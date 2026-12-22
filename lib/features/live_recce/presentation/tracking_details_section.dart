@@ -24,11 +24,24 @@ class TrackingDetailsSection extends StatelessWidget {
     TrackingHealthState.locationPermissionRequired: 'Location permission required',
     TrackingHealthState.locationUnavailable: 'Location unavailable',
     TrackingHealthState.monitoringInterrupted: 'Monitoring interrupted',
+    TrackingHealthState.gpsRecovering: 'Rechecking GPS (short high-accuracy check)',
     TrackingHealthState.gpsValidationPending: 'Checking a possible departure (second reading needed)',
     TrackingHealthState.uploadPending: 'Points waiting to upload',
     TrackingHealthState.stationary: 'Stationary (heartbeat only, no new point)',
     TrackingHealthState.serverSynced: 'All stored points sent to the server',
     TrackingHealthState.monitoringActive: 'Monitoring active',
+  };
+  static const _sourceText = {
+    'PASSIVE_ONLY': 'Passive only (no network location; GPS rechecked every 5 min)',
+    'NETWORK_ONLY': 'Network only (GPS is off)',
+  };
+  static const _uploadErrorText = {
+    'NETWORK': 'No internet',
+    'SERVER': 'Server problem',
+    'AUTH_EXPIRED': 'Upload permission expired (open the app)',
+    'AUTH_REVOKED': 'Upload permission ended (open the app)',
+    'ACCOUNT_INACTIVE': 'Account not active',
+    'REFUSED': 'Some data was refused by the server',
   };
   static const _decisionText = {
     TrackingDecision.accepted: 'Accepted (point stored)',
@@ -79,9 +92,22 @@ class TrackingDetailsSection extends StatelessWidget {
             row('decision', 'Last decision', d?.lastDecision == null ? '—' : context.ui(_decisionText[d!.lastDecision]!)),
             row('distance', 'Distance from last stored point', d?.lastDistanceM == null ? '—' : '${d!.lastDistanceM} m${d.lastAccuracyM == null ? '' : ' · ±${d.lastAccuracyM} m'}'),
             row('counts', 'Accepted / rejected / not stored', d == null ? '—' : '${d.acceptedCount} / ${d.rejectedCount} / ${d.skippedCount}'),
+            // GPS health and service health are separate facts: a heartbeat says the service runs, not that GPS works.
+            row('valid-gps', 'Last usable GPS reading', _time(t.lastObservedAt)),
             row('heartbeat', 'Last heartbeat', _time(t.lastHeartbeatAt)),
+            row('recovery', 'GPS recheck', d == null
+                ? '—'
+                : d.gpsRecovering
+                    ? context.ui('Running now')
+                    : d.recoveryCount == 0
+                        ? context.ui('Not needed')
+                        : context.uf('{0} time(s), last {1}', [d.recoveryCount, _time(d.lastRecoveryAt)])),
+            if (d?.degradedSource != null) row('source', 'Location source', context.ui(_sourceText[d!.degradedSource] ?? d.degradedSource!)),
+            row('hb-pending', 'Heartbeats waiting', '${d?.pendingHeartbeats ?? 0}'),
           ],
           row('upload', 'Upload status', upload),
+          if (t.uploadError != null) row('upload-error', 'Last upload problem', context.ui(_uploadErrorText[t.uploadError] ?? t.uploadError!)),
+          if (t.serviceStartError != null) row('fg-error', 'Service start problem', t.serviceStartError!),
           const SizedBox(height: 6),
           Text(context.ui('A check of the location is not a new point: a point is stored only after real movement. A heartbeat is not a location.'), style: muted),
         ]),

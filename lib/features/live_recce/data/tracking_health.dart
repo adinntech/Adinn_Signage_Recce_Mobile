@@ -36,6 +36,11 @@ class TrackingDiagnostics {
     this.lastAccuracyM,
     this.permission,
     this.gpsOn,
+    this.gpsRecovering = false,
+    this.lastRecoveryAt,
+    this.recoveryCount = 0,
+    this.degradedSource,
+    this.pendingHeartbeats = 0,
   });
 
   final DateTime? serviceStartedAt;
@@ -47,6 +52,15 @@ class TrackingDiagnostics {
   final int? lastDistanceM;
   final int? lastAccuracyM;
   final bool? permission, gpsOn;
+  /// GPS recovery: a temporary high-accuracy burst runs now (stationary, no usable low-power reading for 5 min); when the last one
+  /// started and how many ran in this tracking run.
+  final bool gpsRecovering;
+  final DateTime? lastRecoveryAt;
+  final int recoveryCount;
+  /// Weaker location source the phone has now: 'PASSIVE_ONLY' | 'NETWORK_ONLY'; null = normal / not reported.
+  final String? degradedSource;
+  /// Status-only heartbeats still waiting on the phone (not yet accepted by the server).
+  final int pendingHeartbeats;
 
   static DateTime? _at(Object? v) => v is int && v > 0 ? DateTime.fromMillisecondsSinceEpoch(v) : null;
   static int _n(Object? v) => v is int && v >= 0 ? v : 0;
@@ -63,6 +77,11 @@ class TrackingDiagnostics {
         lastAccuracyM: st['lastAccuracyM'] is int ? st['lastAccuracyM'] as int : null,
         permission: st['permission'] is bool ? st['permission'] as bool : null,
         gpsOn: st['gpsOn'] is bool ? st['gpsOn'] as bool : null,
+        gpsRecovering: st['gpsRecovering'] == true,
+        lastRecoveryAt: _at(st['lastRecoveryAt']),
+        recoveryCount: _n(st['recoveryCount']),
+        degradedSource: st['monitoringDegraded'] is String && (st['monitoringDegraded'] as String).isNotEmpty ? st['monitoringDegraded'] as String : null,
+        pendingHeartbeats: _n(st['pendingHeartbeats']),
       );
 
   @override
@@ -77,10 +96,16 @@ class TrackingDiagnostics {
       other.lastDistanceM == lastDistanceM &&
       other.lastAccuracyM == lastAccuracyM &&
       other.permission == permission &&
-      other.gpsOn == gpsOn;
+      other.gpsOn == gpsOn &&
+      other.gpsRecovering == gpsRecovering &&
+      other.lastRecoveryAt == lastRecoveryAt &&
+      other.recoveryCount == recoveryCount &&
+      other.degradedSource == degradedSource &&
+      other.pendingHeartbeats == pendingHeartbeats;
 
   @override
-  int get hashCode => Object.hash(serviceStartedAt, lastMonitorAt, lastDecision, acceptedCount, rejectedCount, skippedCount, lastDistanceM, lastAccuracyM, permission, gpsOn);
+  int get hashCode => Object.hash(serviceStartedAt, lastMonitorAt, lastDecision, acceptedCount, rejectedCount, skippedCount, lastDistanceM, lastAccuracyM, permission, gpsOn,
+      gpsRecovering, lastRecoveryAt, recoveryCount, degradedSource, pendingHeartbeats);
 }
 
 /// One state for the status screen, chosen from proven facts in a fixed order (the first that applies wins).
@@ -88,6 +113,7 @@ enum TrackingHealthState {
   locationPermissionRequired('LOCATION_PERMISSION_REQUIRED'),
   locationUnavailable('LOCATION_UNAVAILABLE'),
   monitoringInterrupted('MONITORING_INTERRUPTED'),
+  gpsRecovering('GPS_RECOVERING'),
   gpsValidationPending('GPS_VALIDATION_PENDING'),
   uploadPending('UPLOAD_PENDING'),
   stationary('STATIONARY'),
@@ -98,8 +124,8 @@ enum TrackingHealthState {
   final String wire;
 }
 
-/// Phone-side health. Order: permission > location off > interrupted > departure being validated > points waiting to upload >
-/// stationary > everything stored is on the server > monitoring. `null` when tracking is not running.
+/// Phone-side health. Order: permission > location off > interrupted > GPS recovery burst running > departure being validated >
+/// points waiting to upload > stationary > everything stored is on the server > monitoring. `null` when tracking is not running.
 TrackingHealthState? trackingHealthOf({
   required bool tracking,
   required bool interrupted,
@@ -114,6 +140,7 @@ TrackingHealthState? trackingHealthOf({
   if (diag?.permission == false || fault == 'PERMISSION_DENIED') return TrackingHealthState.locationPermissionRequired;
   if (fault == 'GPS_DISABLED' || fault == 'LOCATION_UNAVAILABLE' || (diag?.gpsOn == false && fault != null)) return TrackingHealthState.locationUnavailable;
   if (interrupted) return TrackingHealthState.monitoringInterrupted;
+  if (diag?.gpsRecovering == true) return TrackingHealthState.gpsRecovering;
   if (diag?.lastDecision == TrackingDecision.validationPending) return TrackingHealthState.gpsValidationPending;
   if (pending > 0) return TrackingHealthState.uploadPending;
   if (motionState == 'STATIONARY') return TrackingHealthState.stationary;

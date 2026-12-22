@@ -10,6 +10,10 @@ import java.io.File
  * "the service is alive and the person is still stationary" note. It carries NO coordinate, is never a LocationFix and is never read
  * as a fix. Stored per person, bounded; [TrackingUploader] sends them in the `heartbeats` list of the same upload request (only for a
  * MOTION grant, which the server issues only when it understands heartbeats) and removes them after the server answered.
+ *
+ * GPS recovery phase: a heartbeat also carries `gpsAt`, the time of the last USABLE GPS reading (null = none in this run). It is a
+ * time only, never a coordinate. The server keeps "service alive" (heartbeat time) and "GPS works" (gpsAt) as separate signals, so a
+ * running service with a stuck GPS is still reported. It is uploaded only to a server that announced it understands the field.
  */
 object TrackingHeartbeats {
     private val lock = Any()
@@ -19,12 +23,12 @@ object TrackingHeartbeats {
     private fun file(ctx: Context, user: String): File =
         File(File(ctx.filesDir, "tracking_native").also { it.mkdirs() }, "heartbeat_${user.replace(safe, "_")}.jsonl")
 
-    fun append(ctx: Context, user: String, eventId: String, atMs: Long, sessions: JSONArray, motionState: String) {
+    fun append(ctx: Context, user: String, eventId: String, atMs: Long, sessions: JSONArray, motionState: String, gpsAtMs: Long = 0L) {
         if (user.isEmpty()) return
-        synchronized(lock) { write(ctx, user, eventId, atMs, sessions, motionState) }
+        synchronized(lock) { write(ctx, user, eventId, atMs, sessions, motionState, gpsAtMs) }
     }
 
-    private fun write(ctx: Context, user: String, eventId: String, atMs: Long, sessions: JSONArray, motionState: String) {
+    private fun write(ctx: Context, user: String, eventId: String, atMs: Long, sessions: JSONArray, motionState: String, gpsAtMs: Long) {
         try {
             val line = JSONObject()
                 .put("kind", "heartbeat")
@@ -32,6 +36,7 @@ object TrackingHeartbeats {
                 .put("at", java.time.Instant.ofEpochMilli(atMs).toString())
                 .put("motionState", motionState)
                 .put("sessionIds", sessions)
+                .put("gpsAt", if (gpsAtMs > 0) java.time.Instant.ofEpochMilli(gpsAtMs).toString() else JSONObject.NULL)
                 .toString()
             val f = file(ctx, user)
             val old = if (f.exists()) f.readLines().filter { it.isNotBlank() } else emptyList()

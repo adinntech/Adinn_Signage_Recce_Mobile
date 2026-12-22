@@ -92,19 +92,18 @@ class MotionCaptureTest {
     @Test fun alertInIntervalModeIsMeasuredFromTheLastStoredPointOnly() {
         val now = 10_000_000L
         val old = now - 16 * 60_000L
-        assertTrue(CaptureTiming.captureAlertDue(CaptureMode.INTERVAL, now, 1L, old, now - 1_000L, now - 1_000L))
-        assertFalse(CaptureTiming.captureAlertDue(CaptureMode.INTERVAL, now, 1L, now - 14 * 60_000L, 0L, 0L))
-        assertTrue(CaptureTiming.captureAlertDue(CaptureMode.INTERVAL, now, now - 16 * 60_000L, 0L, 0L, 0L)) // no point since start
+        assertTrue(CaptureTiming.captureAlertDue(CaptureMode.INTERVAL, now, 1L, old, now - 1_000L))
+        assertFalse(CaptureTiming.captureAlertDue(CaptureMode.INTERVAL, now, 1L, now - 14 * 60_000L, 0L))
+        assertTrue(CaptureTiming.captureAlertDue(CaptureMode.INTERVAL, now, now - 16 * 60_000L, 0L, 0L)) // no point since start
     }
 
     @Test fun alertInMotionModeIsNotRaisedForAStationaryPersonWithWorkingGps() {
         val now = 10_000_000L
         val oldFix = now - 60 * 60_000L // last stored point an hour ago (stopped since)
-        assertFalse(CaptureTiming.captureAlertDue(CaptureMode.MOTION, now, 1L, oldFix, now - 60_000L, 0L))
-        assertFalse(CaptureTiming.captureAlertDue(CaptureMode.MOTION, now, 1L, oldFix, 0L, now - 4 * 60_000L))
-        assertTrue(CaptureTiming.captureAlertDue(CaptureMode.MOTION, now, 1L, oldFix, now - 16 * 60_000L, now - 16 * 60_000L))
-        assertFalse(CaptureTiming.captureAlertDue(CaptureMode.MOTION, now, now - 10 * 60_000L, 0L, 0L, 0L))
-        assertTrue(CaptureTiming.captureAlertDue(CaptureMode.MOTION, now, now - 16 * 60_000L, 0L, 0L, 0L))
+        assertFalse(CaptureTiming.captureAlertDue(CaptureMode.MOTION, now, 1L, oldFix, now - 60_000L))
+        assertTrue(CaptureTiming.captureAlertDue(CaptureMode.MOTION, now, 1L, oldFix, now - 16 * 60_000L))
+        assertFalse(CaptureTiming.captureAlertDue(CaptureMode.MOTION, now, now - 10 * 60_000L, 0L, 0L))
+        assertTrue(CaptureTiming.captureAlertDue(CaptureMode.MOTION, now, now - 16 * 60_000L, 0L, 0L))
     }
 
     // ---------------------------------------------------------------- MOTION loop decisions
@@ -148,6 +147,8 @@ class MotionCaptureTest {
         val recorded = c.machine.recordedCount
         val ref = c.machine.lastRecorded
         assertFalse(c.onTick(at + 299_000).heartbeat)
+        // A usable low-power reading at the stop keeps GPS healthy (no recovery burst is due); the heartbeat alone must not switch GPS on.
+        c.onReading(p((at + 240_000) / 1000, north = 2.0))
         val hb = c.onTick(at + 300_000)
         assertTrue(hb.heartbeat)
         assertEquals(Monitoring.LOW_POWER, hb.monitoring) // no high-accuracy GPS for a heartbeat

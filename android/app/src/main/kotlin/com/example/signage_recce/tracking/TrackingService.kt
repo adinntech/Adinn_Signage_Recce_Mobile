@@ -391,6 +391,7 @@ class TrackingService : Service(), TrackingUploader.Listener {
             lastObservedAt = 0L; lastHeartbeatAt = 0L; lastNoteState = null
             acceptedCount = 0; rejectedCount = 0; skippedCount = 0
             getSharedPreferences(PREFS, MODE_PRIVATE).edit().remove("lastMonitorAt").remove("lastDecision").remove("lastDistanceM").remove("lastAccuracyM")
+                .remove("lastRecoveryAt").remove("monitoringDegraded").putBoolean("gpsRecovering", false).putInt("recoveryCount", 0)
                 .putInt("acceptedCount", 0).putInt("rejectedCount", 0).putInt("skippedCount", 0).apply()
             markLoopAlive()
             if (!hasPermission()) { m.interrupt(MotionState.PERMISSION_DENIED, "PERMISSION_DENIED"); fault("PERMISSION_DENIED") }
@@ -442,6 +443,14 @@ class TrackingService : Service(), TrackingUploader.Listener {
                 lm.requestLocationUpdates(p, every, 0f, motionListener, Looper.getMainLooper()); any = true
             }
             if (any) motionApplied = target
+            // Status only: which weaker source the phone really has. PASSIVE never switches any radio on (it only hears other apps'
+            // fixes); HIGH_ACCURACY without the GPS provider is network-only. The recovery burst still runs on its timer either way.
+            val degraded = when {
+                target == Monitoring.LOW_POWER && providers == listOf(LocationManager.PASSIVE_PROVIDER) -> "PASSIVE_ONLY"
+                target == Monitoring.HIGH_ACCURACY && !gpsOn() -> "NETWORK_ONLY"
+                else -> null
+            }
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit().apply { if (degraded == null) remove("monitoringDegraded") else putString("monitoringDegraded", degraded) }.apply()
         } catch (_: SecurityException) {
             motion?.interrupt(MotionState.PERMISSION_DENIED, "PERMISSION_DENIED"); fault("PERMISSION_DENIED")
         } catch (_: Exception) {
@@ -464,7 +473,7 @@ class TrackingService : Service(), TrackingUploader.Listener {
         markLoopAlive()
         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("motionState", m.backendState())
         // Diagnostics of the reading that was really judged (same edit as the state: no extra disk write; no coordinate stored).
-        prefs.putLong("lastMonitorAt", now)
+        prefs.putLong("lastMonitorAt", now).putBoolean("gpsRecovering", m.machine.recovering)
         Decision.of(step)?.let { d ->
             when { d == Decision.ACCEPTED -> acceptedCount++; d.rejected -> rejectedCount++; else -> skippedCount++ }
             prefs.putString("lastDecision", d.name).putInt("acceptedCount", acceptedCount).putInt("rejectedCount", rejectedCount).putInt("skippedCount", skippedCount)
@@ -498,12 +507,14 @@ class TrackingService : Service(), TrackingUploader.Listener {
             }
         }
         val t = m.onTick(SystemClock.elapsedRealtime())
+        noteRecovery(t)
         if (t.heartbeat) {
             // Status only: no location is read, no coordinate is reused, nothing enters the GPS queue.
             val now = System.currentTimeMillis()
             lastHeartbeatAt = now
             getSharedPreferences(PREFS, MODE_PRIVATE).edit().putLong("lastHeartbeatAt", now).apply()
-            TrackingHeartbeats.append(this, user, "$deviceId-hb-${UUID.randomUUID()}", now, sessions, m.backendState())
+            // gpsAt = last usable reading (time only): the server judges GPS health from it, never from the heartbeat time.
+            TrackingHeartbeats.append(this, user, "$deviceId-hb-${UUID.randomUUID()}", now, sessions, m.backendState(), lastObservedAt)
             // Phase 3e: a still phone records no point, so nothing else would send this heartbeat before movement resumes.
             uploadPendingHeartbeats()
         }
@@ -521,8 +532,23 @@ class TrackingService : Service(), TrackingUploader.Listener {
         if (StateNotes.interrupted(m.machine.state)) { lastNoteState = null; return }
         val state = StateNotes.due(lastNoteState, m.machine.state, movementValidated) ?: return
         lastNoteState = state
-        TrackingHeartbeats.append(this, user, "$deviceId-st-${UUID.randomUUID()}", atMs, sessions, state)
+        TrackingHeartbeats.append(this, user, "$deviceId-st-${UUID.randomUUID()}", atMs, sessions, state, lastObservedAt)
         uploadPendingHeartbeats()
+    }
+
+    /**
+     * GPS recovery diagnostics (status only): when the engine starts a temporary HIGH_ACCURACY burst after 5 minutes without a usable
+     * stationary reading, the time and count are kept for the status screen. The burst itself is the engine's monitoring level, applied
+     * by [applyMonitoring] like any other level (no extra GPS request, no point is invented).
+     */
+    private fun noteRecovery(t: MotionCapture.Tick) {
+        val p = getSharedPreferences(PREFS, MODE_PRIVATE)
+        val e = p.edit()
+        if (t.transition?.startsWith("LOW_POWER->RECOVERY_BURST") == true) {
+            e.putLong("lastRecoveryAt", System.currentTimeMillis()).putInt("recoveryCount", p.getInt("recoveryCount", 0) + 1)
+        }
+        if (p.getBoolean("gpsRecovering", false) != t.recovering) e.putBoolean("gpsRecovering", t.recovering)
+        e.apply()
     }
 
     /** Alarm backstop in MOTION: re-applies the location request when the loop was held back (Doze); never reads a location itself. */
@@ -611,7 +637,8 @@ class TrackingService : Service(), TrackingUploader.Listener {
     private fun check() {
         if (!hasPermission()) fault("PERMISSION_DENIED") else if (!gpsOn() && !netOn()) fault("GPS_DISABLED")
         val now = System.currentTimeMillis()
-        if (!captureAlerted && CaptureTiming.captureAlertDue(mode, now, startedAt, lastFixAt, lastObservedAt, lastHeartbeatAt)) {
+        // A heartbeat is not GPS evidence: the alert follows the last stored point / last usable reading only.
+        if (!captureAlerted && CaptureTiming.captureAlertDue(mode, now, startedAt, lastFixAt, lastObservedAt)) {
             captureAlerted = true // once per episode; a fresh point resets it
             showAlert(capture = true)
         }
@@ -794,6 +821,12 @@ class TrackingService : Service(), TrackingUploader.Listener {
                 "lastDistanceM" to (if (mine && p.contains("lastDistanceM")) p.getInt("lastDistanceM", 0) else null),
                 "lastAccuracyM" to (if (mine && p.contains("lastAccuracyM")) p.getInt("lastAccuracyM", 0) else null),
                 "pendingHeartbeats" to TrackingHeartbeats.count(ctx, user),
+                // GPS recovery (status only): a temporary high-accuracy burst runs / last one started / how many in this run, and a
+                // weaker location source (PASSIVE_ONLY | NETWORK_ONLY) when the phone has no better one.
+                "gpsRecovering" to (mine && p.getBoolean("gpsRecovering", false)),
+                "lastRecoveryAt" to (if (mine) p.getLong("lastRecoveryAt", 0L) else 0L),
+                "recoveryCount" to (if (mine) p.getInt("recoveryCount", 0) else 0),
+                "monitoringDegraded" to (if (mine) p.getString("monitoringDegraded", null) else null),
                 "lastSyncAt" to (if (mine) p.getLong("lastSyncAt", 0L) else 0L),
                 "uploadError" to (if (mine) p.getString("uploadError", null) else null),
                 "fault" to (if (mine) p.getString("fault", null) else null),
