@@ -80,6 +80,53 @@ object CaptureTiming {
         val ref = if (evidence > 0) evidence else startedMs
         return ref > 0 && nowMs - ref > ALERT_AFTER_MS
     }
+
+    /**
+     * Phase 3e: should the service start an upload for stationary heartbeats on their own? A still phone records no GPS point, so
+     * nothing else would send them and the server would alert after 15 minutes. MOTION only (INTERVAL / ON_DEMAND never write
+     * heartbeats); never with nothing pending; and not while an upload retry is already scheduled, so the existing backoff stays in
+     * charge (that retry sends the waiting heartbeats). Upload serialization (one flush at a time) stays in the uploader.
+     */
+    fun heartbeatUploadDue(mode: CaptureMode, pendingHeartbeats: Int, retryScheduled: Boolean): Boolean =
+        mode == CaptureMode.MOTION && pendingHeartbeats > 0 && !retryScheduled
+}
+
+/**
+ * Session Capture Period View: status-only "state notes" so the server knows WHEN the phone confirmed a state change (a still phone
+ * stores no GPS point, so the point stream alone cannot show it). A note is a heartbeat-shaped record (eventId, time, motionState,
+ * sessions; no coordinate, never a GPS point) and travels in the existing `heartbeats` upload, so older servers accept it unchanged.
+ * Only CONFIRMED states are reported, from the existing state machine (no second algorithm): MOVING (validated departure / moving) and
+ * STATIONARY (25 m held for the confirmation time). Candidate / initialising states are not a confirmed change; a repeated reading of the
+ * same state never produces another note. An interruption (GPS off, permission denied, loop held back) sends NO note: a note travels
+ * as a heartbeat, which the server counts as proof that tracking works, so it must never be sent for a broken state. It only clears the
+ * last reported state, so the first confirmed state after it is reported again with its own time (the server shows the silence as
+ * Unknown through its gap rule and the existing fault reports).
+ */
+object StateNotes {
+    fun confirmed(state: MotionState): String? = when (state) {
+        MotionState.MOVING -> "MOVING"
+        MotionState.STATIONARY_CONFIRMED -> "STATIONARY"
+        MotionState.INTERRUPTED, MotionState.GPS_UNAVAILABLE, MotionState.PERMISSION_DENIED,
+        MotionState.INITIALIZING, MotionState.RESUMED, MotionState.STATIONARY_CANDIDATE -> null
+    }
+
+    /** Monitoring is broken: no note, and the next confirmed state must be reported again. */
+    fun interrupted(state: MotionState): Boolean =
+        state == MotionState.INTERRUPTED || state == MotionState.GPS_UNAVAILABLE || state == MotionState.PERMISSION_DENIED
+
+    /**
+     * The state to report now, or null when nothing changed since [lastReported] (or the state is not a confirmed one). MOVING needs a
+     * VALIDATED movement ([movementValidated]): the machine also says MOVING right after its first fix (start, resume), before anything
+     * has moved, and that must never show as a Movement period.
+     */
+    fun due(lastReported: String?, state: MotionState, movementValidated: Boolean): String? {
+        val c = confirmed(state) ?: return null
+        if (c == "MOVING" && !movementValidated) return null
+        return if (c == lastReported) null else c
+    }
+
+    /** A reading proves movement when the 50 m / departure rules recorded it as a point, except the first fix of a run. */
+    fun movementValidated(recorded: Boolean, reason: String): Boolean = recorded && reason != "FIRST_FIX" && reason != "RESUMED_FIRST_FIX"
 }
 
 /**

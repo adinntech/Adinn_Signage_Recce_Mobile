@@ -35,6 +35,7 @@ import com.example.signage_recce.tracking.motion.MotionCapture
 import com.example.signage_recce.tracking.motion.MotionState
 import com.example.signage_recce.tracking.motion.Monitoring
 import com.example.signage_recce.tracking.motion.Observation
+import com.example.signage_recce.tracking.motion.StateNotes
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.roundToInt
@@ -91,6 +92,8 @@ class TrackingService : Service(), TrackingUploader.Listener {
     private var acceptedCount = 0
     private var rejectedCount = 0
     private var skippedCount = 0
+    /** Last confirmed motion state reported in a status note (Period View); reset when a capture loop starts. */
+    private var lastNoteState: String? = null
 
     private val motionListener = object : LocationListener {
         override fun onLocationChanged(l: Location) = onMotionLocation(l)
@@ -130,7 +133,9 @@ class TrackingService : Service(), TrackingUploader.Listener {
         }
     }
 
-    private val retry = Runnable { upload() }
+    /** True while a failed upload waits for its backoff retry (heartbeat uploads then wait for that retry too). */
+    private var retryScheduled = false
+    private val retry = Runnable { retryScheduled = false; upload() }
 
     /** Operations "Current Location": polls for a manual request and answers it through the same queue. Independent of the periodic tick. */
     private lateinit var onDemand: OnDemandCapture
@@ -175,6 +180,8 @@ class TrackingService : Service(), TrackingUploader.Listener {
                 if (mode == CaptureMode.MOTION) motionBackstop()
                 else if (SystemClock.elapsedRealtime() - lastAcqAt > intervalMs * 8 / 10) acquire()
                 scheduleAlarm()
+                // Phase 3e: heartbeats still waiting on the phone (e.g. written while the Handler was held back) leave now.
+                uploadPendingHeartbeats()
                 return START_STICKY
             }
             ACTION_START -> {
@@ -381,7 +388,7 @@ class TrackingService : Service(), TrackingUploader.Listener {
             val m = MotionCapture()
             motion = m
             motionApplied = Monitoring.NONE
-            lastObservedAt = 0L; lastHeartbeatAt = 0L
+            lastObservedAt = 0L; lastHeartbeatAt = 0L; lastNoteState = null
             acceptedCount = 0; rejectedCount = 0; skippedCount = 0
             getSharedPreferences(PREFS, MODE_PRIVATE).edit().remove("lastMonitorAt").remove("lastDecision").remove("lastDistanceM").remove("lastAccuracyM")
                 .putInt("acceptedCount", 0).putInt("rejectedCount", 0).putInt("skippedCount", 0).apply()
@@ -474,6 +481,7 @@ class TrackingService : Service(), TrackingUploader.Listener {
         prefs.apply()
         // Only a recording outcome becomes a point: same record() path as INTERVAL (inbox first, then upload; eventId kept).
         if (step.record) record(l, step.captureReason ?: "SCHEDULED", o.eventId)
+        noteState(o.wallMs, StateNotes.movementValidated(step.record, step.outcome.reason))
         applyMonitoring(step.monitoring)
     }
 
@@ -481,8 +489,8 @@ class TrackingService : Service(), TrackingUploader.Listener {
         val m = motion ?: return
         markLoopAlive()
         when {
-            !hasPermission() -> { if (m.machine.state != MotionState.PERMISSION_DENIED) { m.interrupt(MotionState.PERMISSION_DENIED, "PERMISSION_DENIED"); applyMonitoring(Monitoring.NONE) }; fault("PERMISSION_DENIED"); return }
-            !gpsOn() && !netOn() -> { if (m.machine.state != MotionState.GPS_UNAVAILABLE) { m.interrupt(MotionState.GPS_UNAVAILABLE, "GPS_DISABLED"); applyMonitoring(Monitoring.NONE) }; fault("GPS_DISABLED"); return }
+            !hasPermission() -> { if (m.machine.state != MotionState.PERMISSION_DENIED) { m.interrupt(MotionState.PERMISSION_DENIED, "PERMISSION_DENIED"); applyMonitoring(Monitoring.NONE) }; fault("PERMISSION_DENIED"); noteState(System.currentTimeMillis(), false); return }
+            !gpsOn() && !netOn() -> { if (m.machine.state != MotionState.GPS_UNAVAILABLE) { m.interrupt(MotionState.GPS_UNAVAILABLE, "GPS_DISABLED"); applyMonitoring(Monitoring.NONE) }; fault("GPS_DISABLED"); noteState(System.currentTimeMillis(), false); return }
             m.machine.state == MotionState.PERMISSION_DENIED || m.machine.state == MotionState.GPS_UNAVAILABLE || m.machine.state == MotionState.INTERRUPTED -> {
                 m.resume(); faultReason = null
                 getSharedPreferences(PREFS, MODE_PRIVATE).edit().remove("fault").apply()
@@ -496,9 +504,25 @@ class TrackingService : Service(), TrackingUploader.Listener {
             lastHeartbeatAt = now
             getSharedPreferences(PREFS, MODE_PRIVATE).edit().putLong("lastHeartbeatAt", now).apply()
             TrackingHeartbeats.append(this, user, "$deviceId-hb-${UUID.randomUUID()}", now, sessions, m.backendState())
+            // Phase 3e: a still phone records no point, so nothing else would send this heartbeat before movement resumes.
+            uploadPendingHeartbeats()
         }
         getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("motionState", m.backendState()).apply()
+        noteState(System.currentTimeMillis(), false)
         applyMonitoring(t.monitoring)
+    }
+
+    /**
+     * Period View: when the state machine has CONFIRMED a different state than last reported, a status-only note goes out with the
+     * existing heartbeat upload (no coordinate, never a GPS point; older servers store it as a heartbeat). Repeats are not sent.
+     */
+    private fun noteState(atMs: Long, movementValidated: Boolean) {
+        val m = motion ?: return
+        if (StateNotes.interrupted(m.machine.state)) { lastNoteState = null; return }
+        val state = StateNotes.due(lastNoteState, m.machine.state, movementValidated) ?: return
+        lastNoteState = state
+        TrackingHeartbeats.append(this, user, "$deviceId-st-${UUID.randomUUID()}", atMs, sessions, state)
+        uploadPendingHeartbeats()
     }
 
     /** Alarm backstop in MOTION: re-applies the location request when the loop was held back (Doze); never reads a location itself. */
@@ -512,9 +536,16 @@ class TrackingService : Service(), TrackingUploader.Listener {
 
     /* ------------------------------------------------ upload ------------------------------------------------ */
 
+    /** Uploads waiting stationary heartbeats on their own (MOTION only, only when some are pending, never during a retry backoff). */
+    private fun uploadPendingHeartbeats() {
+        if (user.isEmpty()) return
+        if (CaptureTiming.heartbeatUploadDue(mode, TrackingHeartbeats.count(this, user), retryScheduled)) upload()
+    }
+
     private fun upload() {
         if (grant.isEmpty() || baseUrl.isEmpty() || user.isEmpty()) return
         handler.removeCallbacks(retry)
+        retryScheduled = false
         uploader.flush(user, baseUrl, grant, deviceId)
     }
 
@@ -557,6 +588,7 @@ class TrackingService : Service(), TrackingUploader.Listener {
                     val delay = minOf(30_000L shl minOf(failures - 1, 5), 600_000L) // 30 s ... 10 min
                     handler.removeCallbacks(retry)
                     handler.postDelayed(retry, delay)
+                    retryScheduled = true
                 }
             }
         }
@@ -662,6 +694,7 @@ class TrackingService : Service(), TrackingUploader.Listener {
         stopCapture()
         handler.removeCallbacks(watchdog)
         handler.removeCallbacks(retry)
+        retryScheduled = false
         handler.removeCallbacks(capturePoll)
         try { (getSystemService(ALARM_SERVICE) as AlarmManager).cancel(alarmIntent()) } catch (_: Exception) {}
         netCb?.let { try { (getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager).unregisterNetworkCallback(it) } catch (_: Exception) {} }
