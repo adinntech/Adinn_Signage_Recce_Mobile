@@ -39,6 +39,7 @@ class TrackingUploader(private val ctx: Context, private val listener: Listener)
                     val hbIds = mutableSetOf<String>()
                     // `gpsAt` only for a server that announced it (an older server refuses unknown fields: the whole batch would bounce).
                     val gpsField = gpsAtSupported(baseUrl)
+                    val finalSupported = ctx.getSharedPreferences(TrackingService.PREFS, Context.MODE_PRIVATE).getString(OnDemandCapture.PREF_FINAL_SERVER, "") == baseUrl
                     for (l in hbLines) {
                         val o = try { JSONObject(l) } catch (_: Exception) { null } ?: continue
                         hbIds += o.optString("eventId")
@@ -57,7 +58,11 @@ class TrackingUploader(private val ctx: Context, private val listener: Listener)
                                 .put("lat", o.getDouble("lat")).put("lng", o.getDouble("lng")).put("accuracy", o.getDouble("accuracy"))
                                 .put("source", if (o.optString("source") == "ON_DEMAND") "ON_DEMAND" else "PERIODIC").put("sessionIds", o.getJSONArray("sessionIds"))
                             if (o.optString("source") == "ON_DEMAND" && o.has("captureRequestId")) f.put("captureRequestId", o.getString("captureRequestId"))
-                            for (k in listOf("provider", "captureReason")) if (o.has(k)) f.put(k, o.getString(k))
+                            for (k in listOf("provider", "captureReason")) if (o.has(k)) {
+                                // The final-reading reason is sent only to a server that announced the automatic End (older ones refuse unknown values).
+                                if (k == "captureReason" && o.getString(k) == "AUTO_END_FINAL" && !finalSupported) continue
+                                f.put(k, o.getString(k))
+                            }
                             for (k in listOf("speed", "bearing")) if (o.has(k)) f.put(k, o.getDouble(k))
                             if (o.has("fixAgeMs")) f.put("fixAgeMs", o.getLong("fixAgeMs"))
                             if (o.has("mock")) f.put("mock", o.getBoolean("mock"))

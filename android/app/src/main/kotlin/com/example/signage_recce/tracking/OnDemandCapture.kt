@@ -54,7 +54,19 @@ class OnDemandCapture(private val ctx: Context, private val host: Host) {
             try {
                 val (code, text) = http("GET", "$base/recce/tracking/capture-requests", grant, null)
                 if (code !in 200..299) return@execute
-                val list = JSONObject(text).getJSONObject("data").optJSONArray("requests") ?: return@execute
+                val data = JSONObject(text).getJSONObject("data")
+                val list = data.optJSONArray("requests") ?: return@execute
+                // Automatic End (additive, only a server that has it answers `autoEnd`): ONE final reading just before the cutoff.
+                // Remembering the server also lets the uploader send the new capture reason only to a server that knows it.
+                val ae = data.optJSONObject("autoEnd")
+                if (ae != null) {
+                    ctx.getSharedPreferences(TrackingService.PREFS, Context.MODE_PRIVATE).edit().putString(PREF_FINAL_SERVER, base).apply()
+                    val cutoff = parseTime(ae.optString("at")); val lead = ae.optLong("leadSeconds", 90L) * 1000L
+                    if (user == host.user() && finalDue(cutoff, lead, System.currentTimeMillis(), handledIds())) {
+                        handler.post { begin(Pick("$FINAL_PREFIX$cutoff", "", cutoff)) }
+                        return@execute
+                    }
+                }
                 for (i in 0 until list.length()) {
                     val r = list.getJSONObject(i)
                     val pick = Pick(r.optString("id"), r.optString("sessionId"), parseTime(r.optString("expiresAt")))
@@ -116,6 +128,7 @@ class OnDemandCapture(private val ctx: Context, private val host: Host) {
         val l = best
         cleanup(lm)
         if (l == null) { ack(id, "FAILED", "CAPTURE_TIMEOUT"); return }
+        if (id.startsWith(FINAL_PREFIX)) { enqueueFinal(id, l); return }
         val o = JSONObject()
             .put("eventId", "ondemand:$id")
             .put("capturedAt", Instant.ofEpochMilli(if (l.time > 0) l.time else System.currentTimeMillis()).toString())
@@ -126,6 +139,25 @@ class OnDemandCapture(private val ctx: Context, private val host: Host) {
         l.provider?.let { o.put("provider", it.take(30)) }
         o.put("mock", if (Build.VERSION.SDK_INT >= 31) l.isMock else @Suppress("DEPRECATION") l.isFromMockProvider)
         host.enqueue(o.toString()) // persisted before any upload; offline keeps it with its own capture time
+    }
+
+    /**
+     * The last reading before the automatic End: a normal periodic reading (own capture time, accuracy, mock flag) for every active
+     * session, persisted in the inbox before any upload. A reading that is not fresh never gets here (see [isFresh]); with none, nothing
+     * is sent and the server uses the last valid reading or reports it unavailable.
+     */
+    private fun enqueueFinal(id: String, l: Location) {
+        val ids = host.sessions()
+        if (ids.length() == 0) return
+        val o = JSONObject()
+            .put("eventId", id)
+            .put("capturedAt", Instant.ofEpochMilli(if (l.time > 0) l.time else System.currentTimeMillis()).toString())
+            .put("lat", l.latitude).put("lng", l.longitude).put("accuracy", l.accuracy.toDouble())
+            .put("source", "PERIODIC").put("sessionIds", ids)
+            .put("captureReason", "AUTO_END_FINAL")
+        l.provider?.let { o.put("provider", it.take(30)) }
+        o.put("mock", if (Build.VERSION.SDK_INT >= 31) l.isMock else @Suppress("DEPRECATION") l.isFromMockProvider)
+        host.enqueue(o.toString())
     }
 
     private val sessionById = mutableMapOf<String, String>()
@@ -153,6 +185,7 @@ class OnDemandCapture(private val ctx: Context, private val host: Host) {
 
     /** Failure / progress report. Best effort: an offline phone cannot report, and the request then expires on the server. */
     private fun ack(id: String, state: String, reason: String?) {
+        if (id.startsWith(FINAL_PREFIX)) return // not an Operations request: nothing to report to
         val base = host.baseUrl().trimEnd('/'); val grant = host.grant()
         if (base.isEmpty() || grant.isEmpty()) return
         val body = JSONObject().put("state", state).apply { if (reason != null) put("reason", reason) }.toString()
@@ -192,6 +225,14 @@ class OnDemandCapture(private val ctx: Context, private val host: Host) {
         const val POLL_MS = 45_000L
         const val WINDOW_MS = 25_000L
         const val GOOD_M = 20f
+        const val FINAL_PREFIX = "autoend:"
+        const val PREF_FINAL_SERVER = "autoEndFinalServer"
+        /** The reading window (25 s) must end before the cutoff, so a poll later than this before the cutoff takes none. */
+        const val FINAL_MIN_LEFT_MS = 30_000L
+
+        /** Pure rule (unit-testable): is the one final reading before this cutoff due now (inside the lead, not yet taken)? */
+        @JvmStatic fun finalDue(cutoffMs: Long, leadMs: Long, nowMs: Long, handled: List<String>): Boolean =
+            cutoffMs > 0L && leadMs > 0L && nowMs >= cutoffMs - leadMs && nowMs < cutoffMs - FINAL_MIN_LEFT_MS && "$FINAL_PREFIX$cutoffMs" !in handled
 
         /** Pure rule (unit-testable): may this request be executed now? Never an expired, repeated, foreign-session or malformed one. */
         @JvmStatic fun decide(r: Pick, nowMs: Long, sessions: JSONArray, handled: List<String>): Decision {
