@@ -447,6 +447,20 @@ void main() {
       expect(rig.gps.reads, 0);
     });
 
+    testWidgets('Continue tapped twice fast closes only the sheet (the shop list stays) and sends one Start', (t) async {
+      final rig = await _open(t);
+      await t.tap(find.byKey(const ValueKey('project-start')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const ValueKey('travel-mode-PUBLIC_TRANSPORT')));
+      await t.pump();
+      final at = t.getCenter(find.byKey(const ValueKey('travel-mode-continue')));
+      await t.tapAt(at);
+      await t.tapAt(at);
+      await t.pumpAndSettle();
+      expect(rig.api.calls, ['start:PUBLIC_TRANSPORT:no-odometer']);
+      expect(find.byType(LiveShopsScreen), findsOneWidget);
+    });
+
     testWidgets('Public Transport sends PUBLIC_TRANSPORT with no odometer and shows NO Bike Travel card at all', (t) async {
       final rig = await _open(t);
       await t.tap(find.byKey(const ValueKey('project-start')));

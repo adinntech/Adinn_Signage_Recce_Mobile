@@ -25,6 +25,7 @@ class ProjectLifecycle {
     this.counts = const LifecycleCounts(),
     this.startedAt,
     this.completedAt,
+    this.endedAt,
     this.activeSessionId,
     this.projectCode = '',
     this.lastFixAt,
@@ -45,6 +46,10 @@ class ProjectLifecycle {
   final String? readOnlyReason;
   final LifecycleCounts counts;
   final DateTime? startedAt, completedAt;
+
+  /// Server time of the last End (null before the first End / older server). Shown as is, never computed on the phone.
+  final DateTime? endedAt;
+  bool get ended => sessionState == 'ENDED';
 
   /// The running work session (server id), its project code and the newest GPS time the server has for it.
   final String? activeSessionId;
@@ -68,6 +73,7 @@ class ProjectLifecycle {
         counts: LifecycleCounts.fromJson(j['counts']),
         startedAt: DateTime.tryParse((j['startedAt'] ?? '').toString())?.toLocal(),
         completedAt: DateTime.tryParse((j['completedAt'] ?? '').toString())?.toLocal(),
+        endedAt: DateTime.tryParse((j['endedAt'] ?? '').toString())?.toLocal(),
         activeSessionId: j['activeSession'] is Map ? (j['activeSession']['id'])?.toString() : null,
         projectCode: j['activeSession'] is Map ? (j['activeSession']['projectCode'] ?? '').toString() : '',
         lastFixAt: j['activeSession'] is Map && j['activeSession']['tracking'] is Map

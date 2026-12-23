@@ -32,11 +32,16 @@ class TravelController extends ChangeNotifier {
   bool busy(String projectId) => _busy.contains(projectId);
   String? error(String projectId) => _errors[projectId];
 
+  /// See [ProjectLifecycleController.lostAnswer].
+  bool lostAnswer(String projectId) => _lost.contains(projectId);
+  final _lost = <String>{};
+
   void reset() {
     _generation++;
     _byProject.clear();
     _busy.clear();
     _errors.clear();
+    _lost.clear();
     _keys.clear();
     _keyEvidence.clear();
     _drafts.clear();
@@ -110,6 +115,7 @@ class TravelController extends ChangeNotifier {
     final gen = _generation;
     _busy.add(projectId);
     _errors.remove(projectId);
+    _lost.remove(projectId);
     notifyListeners();
     var ok = false;
     try {
@@ -122,6 +128,7 @@ class TravelController extends ChangeNotifier {
     } on ApiException catch (e) {
       // A server answer (4xx) ends this attempt (the evidence stays for a corrected retry); only a lost answer keeps the key.
       if (e.statusCode != null && e.statusCode! < 500) _keys.remove(slot);
+      if (isLostAnswer(e)) _lost.add(projectId);
       _errors[projectId] = travelErrorText(e);
       if (e.statusCode == 409) {
         unawaited(load(projectId));
@@ -170,7 +177,7 @@ class TravelController extends ChangeNotifier {
   Future<bool> end(String projectId, LocationService? location, {OdometerEvidence? evidence, bool complete = false, bool? returnTravelPending}) {
     final slot = slotOf(projectId, complete ? 'complete-end' : 'end');
     return _act(projectId, slot, () async {
-      final l = await _lifecycle.endLocationFor(location);
+      final l = await _lifecycle.endLocationFor(location, projectId: projectId);
       final r = await _api.travelEnd(projectId,
           idempotencyKey: _key(slot, evidence), complete: complete, gps: l.gps, locationUnavailable: l.unavailable, deviceId: _lifecycle.deviceId, odometer: evidence, returnTravelPending: returnTravelPending);
       _store(projectId, r.travel);

@@ -86,6 +86,7 @@ class _TravelSheet extends StatefulWidget {
 
 class _TravelSheetState extends State<_TravelSheet> {
   String? _selected;
+  var _confirmed = false;
 
   static const _options = <(String, IconData, String, String)>[
     (TravelMode.withBike, Icons.two_wheeler, 'With Bike', 'Capture odometer and GPS.'),
@@ -157,7 +158,14 @@ class _TravelSheetState extends State<_TravelSheet> {
               child: FilledButton.icon(
                 key: const ValueKey('travel-mode-continue'),
                 style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(50)),
-                onPressed: _selected == null ? null : () => Navigator.pop(context, _selected),
+                // One pop only: a fast second tap must never close the screen under the sheet.
+                onPressed: _selected == null || _confirmed
+                    ? null
+                    : () {
+                        if (_confirmed) return;
+                        setState(() => _confirmed = true);
+                        Navigator.pop(context, _selected);
+                      },
                 label: Text(context.ui('Continue')),
                 icon: const Icon(Icons.arrow_forward),
                 iconAlignment: IconAlignment.end,

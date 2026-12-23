@@ -13,6 +13,8 @@ import '../data/chat_controller.dart';
 import '../data/dashboard_controller.dart';
 import '../data/notifications_controller.dart';
 import '../data/project_lifecycle_controller.dart';
+import '../data/start_handoff.dart';
+import 'start_handoff_view.dart';
 import '../data/travel_controller.dart';
 import '../data/travel_models.dart';
 import 'travel_screens.dart';
@@ -69,6 +71,8 @@ class _LiveShopsScreenState extends State<LiveShopsScreen> {
     super.didUpdateWidget(old);
     // After the frame: the read notifies listeners, which must not happen while this widget is being built.
     if (old.projectId != widget.projectId) {
+      _endHandoff.reset();
+      _handoff.reset(); // a Start pending for the old project never paints over the new one
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _loadSuspense();
         _loadLifecycle();
@@ -188,48 +192,95 @@ class _LiveShopsScreenState extends State<LiveShopsScreen> {
       ..showSnackBar(SnackBar(content: Text(text), action: action));
   }
 
-  var _starting = false;
+  /// Skeleton Handoff Loader state of the Start on this screen (display only; the server decides).
+  final _handoff = StartHandoff();
+
+  /// Reads the project from the server after a lost Start answer: true = started, false = not started, null = could not read.
+  Future<bool?> _reconcile(String id) async {
+    final lc = _lc(context);
+    if (lc == null) return null;
+    final tc = isInHouseTravelUser(context) ? context.read<TravelController>() : null;
+    await lc.load(id);
+    if (lc.of(id)?.started == true) {
+      if (tc != null) unawaited(tc.load(id));
+      return true;
+    }
+    return lc.error(id) == null ? false : null;
+  }
+
+  /// Null when this build has no device tracking (nothing to wait for).
+  bool Function()? _trackingProbe(String id) {
+    final t = context.read<TrackingController?>();
+    if (t == null) return null;
+    return () => mounted && t.tracking && t.activeProjectIds.contains(id);
+  }
+
+  Future<void> _runHandoff(String id, Future<StartSubmit> Function() submit, {required bool Function() lost, required String? Function() error, bool alreadySubmitting = false}) =>
+      _handoff.run(
+        submit: submit,
+        lostAnswer: lost,
+        reconcile: () => _reconcile(id),
+        trackingActive: _trackingProbe(id),
+        errorText: error,
+        alreadySubmitting: alreadySubmitting,
+      );
 
   /// In-house login: the travel mode is asked first (Cancel starts nothing). A vendor keeps the plain Start below.
   Future<void> _startInHouse(TravelController tc) async {
-    if (_starting) return; // double tap
-    _starting = true;
-    try {
-      final id = widget.projectId!;
-      final choice = await showTravelModeDialog(context);
-      if (choice == null || !mounted) return;
-      final mode = choice.mode;
-      final location = context.read<LocationService>();
-      var ok = false;
-      if (!choice.odometer) {
-        ok = await tc.start(id, mode, location);
-      } else {
-        ok = await openStartBikeTravel(context, tc, id, (ev) => tc.start(id, mode, location, evidence: ev));
-        if (!mounted) return;
-        if (!ok) return; // cancelled or still failing: the screen already showed why
-      }
-      if (!mounted || ok) return;
-      final msg = tc.error(id);
-      if (msg != null) _say(context.ui(msg));
-    } finally {
-      _starting = false;
+    final id = widget.projectId!;
+    _handoff.selecting();
+    final choice = await showTravelModeDialog(context);
+    if (!mounted) return;
+    if (choice == null) return _handoff.reset();
+    final mode = choice.mode;
+    final location = context.read<LocationService>();
+    if (!choice.odometer) {
+      // Loader shows at once, before the GPS fix and the request.
+      return _runHandoff(id, () async => await tc.start(id, mode, location) ? StartSubmit.ok : StartSubmit.failed,
+          lost: () => tc.lostAnswer(id), error: () => tc.error(id) == null ? null : context.ui(tc.error(id)!));
+    }
+    // With Bike: the odometer screen captures and sends the Start itself and shows its own progress and errors.
+    _handoff.reset();
+    final ok = await openStartBikeTravel(context, tc, id, (ev) => tc.start(id, mode, location, evidence: ev));
+    if (!mounted) return;
+    if (ok) {
+      await _runHandoff(id, () async => StartSubmit.ok, lost: () => false, error: () => null);
+    } else if (tc.lostAnswer(id)) {
+      // Left the odometer screen after an unclear answer: read the server before anything else is offered.
+      await _runHandoff(id, () async => StartSubmit.failed, lost: () => true, error: () => null);
     }
   }
 
   Future<void> _start() async {
+    if (_handoff.inFlight || _endHandoff.inFlight) return; // double tap / second entry while a Start or an End is on its way
     final lc = _lc(context);
     if (lc == null) return;
+    final id = widget.projectId!;
+    _handoff.submitting(); // immediate feedback, also while the battery check runs
     final batteryOk = await ensureBatteryUnrestricted(context);
     if (!mounted) return;
     if (!batteryOk) {
+      _handoff.reset();
       _say(context.ui('Allow unrestricted battery use to start the project.'));
       return;
     }
     if (isInHouseTravelUser(context)) return _startInHouse(context.read<TravelController>());
-    final ok = await lc.start(widget.projectId!, context.read<LocationService>());
-    if (!mounted || ok) return;
-    final msg = lc.error(widget.projectId!);
-    if (msg != null) _say(msg, action: SnackBarAction(label: context.ui('Retry'), onPressed: _start));
+    final location = context.read<LocationService>();
+    await _runHandoff(id, () async => await lc.start(id, location) ? StartSubmit.ok : StartSubmit.failed,
+        lost: () => lc.lostAnswer(id), error: () => lc.error(id), alreadySubmitting: true);
+  }
+
+  /// Retry after START_FAILED / START_TIMEOUT. The controllers keep the idempotency key of a lost answer, so a server that already
+  /// started the project answers with that session (no second session).
+  void _retryStart() {
+    _handoff.reset();
+    unawaited(_start());
+  }
+
+  void _checkStartStatus() {
+    final id = widget.projectId;
+    if (id == null) return;
+    unawaited(_handoff.check(reconcile: () => _reconcile(id), trackingActive: _trackingProbe(id)));
   }
 
   Future<bool> _confirm(String title, String body, String yes) async =>
@@ -246,9 +297,41 @@ class _LiveShopsScreenState extends State<LiveShopsScreen> {
       ) ??
       false;
 
+  /// Skeleton Handoff Loader of the End / Complete & End (same machine and widgets as the Start loader).
+  final _endHandoff = StartHandoff(kind: HandoffKind.end);
+
+  /// After a lost End answer: true = the server says the session is no longer running, false = still started, null = unreadable.
+  Future<bool?> _reconcileEnd(String id) async {
+    final lc = _lc(context);
+    if (lc == null) return null;
+    final tc = isInHouseTravelUser(context) ? context.read<TravelController>() : null;
+    await lc.load(id);
+    if (lc.error(id) != null) return null;
+    final ended = lc.of(id)?.started == false;
+    if (ended && tc != null) unawaited(tc.load(id));
+    return ended;
+  }
+
+  /// Null when this build has no device tracking. Otherwise: tracking of this project has stopped on the phone.
+  bool Function()? _trackingStoppedProbe(String id) {
+    final t = context.read<TrackingController?>();
+    if (t == null) return null;
+    return () => mounted && !t.activeProjectIds.contains(id);
+  }
+
+  Future<void> _runEnd(String id, Future<StartSubmit> Function() submit, {required bool Function() lost, required String? Function() error}) => _endHandoff.run(
+        submit: submit,
+        lostAnswer: lost,
+        reconcile: () => _reconcileEnd(id),
+        trackingActive: _trackingStoppedProbe(id),
+        errorText: error,
+      );
+
   Future<void> _bottomAction(ProjectLifecycle p) async {
+    if (_endHandoff.inFlight || _handoff.inFlight) return; // double tap, or a Start still on its way
     final lc = _lc(context);
     if (lc == null) return;
+    final id = widget.projectId!;
     final waiting = context.read<UploadQueue?>()?.totalPending ?? 0;
     final complete = p.bottomAction == 'COMPLETE_END';
     if (complete && waiting > 0) {
@@ -257,14 +340,16 @@ class _LiveShopsScreenState extends State<LiveShopsScreen> {
       return;
     }
     final tc = isInHouseTravelUser(context) ? context.read<TravelController>() : null;
-    final travel = tc?.of(widget.projectId!);
+    final travel = tc?.of(id);
     final viaTravel = tc != null && travel?.record != null;
+    _endHandoff.selecting(); // END_CONFIRMATION: the End button is disabled while the dialog is open
     if (viaTravel && complete) {
       // Started with the bike, or any bike journey recorded: Complete & End also asks whether return bike travel is still pending.
       final offer = travel!.offersReturnChoice;
       final r = await showCompleteEndDialog(context,
           body: context.ui('All your shops are submitted. This closes the project for you; it cannot be started again.'), bikeCapable: offer);
-      if (!r.ok || !mounted) return;
+      if (!mounted) return;
+      if (!r.ok) return _endHandoff.reset();
       await _endThroughTravel(tc, travel, complete: true, returnPending: offer ? r.returnPending : null);
       return;
     }
@@ -277,15 +362,15 @@ class _LiveShopsScreenState extends State<LiveShopsScreen> {
               : context.ui('End this project session? Live tracking for this project will stop and your shops become read only until you press Start again. Nothing is deleted.'),
       context.ui(complete ? 'Complete & End' : 'End'),
     );
-    if (!ok || !mounted) return;
+    if (!mounted) return;
+    if (!ok) return _endHandoff.reset();
     if (viaTravel) {
       await _endThroughTravel(tc, travel!, complete: false);
       return;
     }
-    final done = complete ? await lc.completeAndEnd(widget.projectId!, location: context.read<LocationService>()) : await lc.end(widget.projectId!, location: context.read<LocationService>());
-    if (!mounted || done) return;
-    final msg = lc.error(widget.projectId!);
-    if (msg != null) _say(msg);
+    final location = context.read<LocationService>();
+    await _runEnd(id, () async => await (complete ? lc.completeAndEnd(id, location: location) : lc.end(id, location: location)) ? StartSubmit.ok : StartSubmit.failed,
+        lost: () => lc.lostAnswer(id), error: () => lc.error(id));
   }
 
   /// End / Complete & End of an in-house session that has a travel record: an open bike journey needs the End Bike Travel evidence.
@@ -293,18 +378,45 @@ class _LiveShopsScreenState extends State<LiveShopsScreen> {
     final id = widget.projectId!;
     final location = context.read<LocationService>();
     final open = travel.activeJourney;
-    var ok = false;
-    if (open != null) {
-      ok = await openEndBikeTravel(context, tc, id, open, (ev) => tc.end(id, location, evidence: ev, complete: complete, returnTravelPending: returnPending), action: complete ? 'complete-end' : 'end');
-      if (!mounted || ok) return;
-    } else {
-      ok = await tc.end(id, location, complete: complete, returnTravelPending: returnPending);
+    if (open == null) {
+      return _runEnd(id, () async => await tc.end(id, location, complete: complete, returnTravelPending: returnPending) ? StartSubmit.ok : StartSubmit.failed,
+          lost: () => tc.lostAnswer(id), error: () => tc.error(id) == null ? null : context.ui(tc.error(id)!));
     }
-    if (!mounted || ok) return;
-    final msg = tc.error(id);
-    if (msg != null) _say(context.ui(msg));
+    // The End Bike Travel screen captures and sends the End itself and shows its own progress and errors.
+    _endHandoff.reset();
+    final ok = await openEndBikeTravel(context, tc, id, open, (ev) => tc.end(id, location, evidence: ev, complete: complete, returnTravelPending: returnPending), action: complete ? 'complete-end' : 'end');
+    if (!mounted) return;
+    if (ok) {
+      await _runEnd(id, () async => StartSubmit.ok, lost: () => false, error: () => null);
+    } else if (tc.lostAnswer(id)) {
+      await _runEnd(id, () async => StartSubmit.failed, lost: () => true, error: () => null);
+    }
   }
 
+  /// Retry after END_FAILED / END_TIMEOUT: back through the normal confirmation (the controllers keep the key of a lost answer).
+  void _retryEnd() {
+    _endHandoff.reset();
+    final p = _lc(context)?.of(widget.projectId);
+    if (p != null && p.bottomAction != null) unawaited(_bottomAction(p));
+  }
+
+  void _checkEndStatus() {
+    final id = widget.projectId;
+    if (id == null) return;
+    unawaited(_endHandoff.check(reconcile: () => _reconcileEnd(id), trackingActive: _trackingStoppedProbe(id)));
+  }
+
+  String _clock(DateTime t) => MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(t));
+
+  /// Final location of the last End as this phone sent it: kept apart from the End itself (End never waits for GPS).
+  String? _endLocationText(String? outcome) => switch (outcome) {
+        null => null,
+        'SENT' => context.ui('Final location: sent with the End'),
+        'GPS_DISABLED' => context.ui('Final location: not available (GPS off)'),
+        'PERMISSION_DENIED' => context.ui('Final location: not available (permission denied)'),
+        'TIMEOUT' => context.ui('Final location: not available (no GPS fix in time)'),
+        _ => context.ui('Final location: not available'),
+      };
   /// Top of the shop list: the project state of this login and the Start button (filled while it can be started, an outlined
   /// "Started" once the session is active).
   Widget? _startBar(BuildContext context) {
@@ -313,7 +425,26 @@ class _LiveShopsScreenState extends State<LiveShopsScreen> {
     if (lc == null || id == null) return null;
     final p = lc.of(id);
     if (p == null) return null; // not known yet (or an older server): the screen stays as it was
-    final busy = lc.busy(id);
+    return ListenableBuilder(
+      listenable: Listenable.merge([_handoff, _endHandoff]),
+      builder: (context, _) {
+        if (_endHandoff.showsLoader) return StartHandoffLoader(phase: _endHandoff.phase, kind: HandoffKind.end);
+        if (_endHandoff.showsError) {
+          return StartHandoffError(kind: HandoffKind.end, phase: _endHandoff.phase, message: _endHandoff.message, onRetry: _retryEnd, onCheck: _checkEndStatus, onDismiss: _endHandoff.reset);
+        }
+        if (_handoff.showsLoader) return StartHandoffLoader(phase: _handoff.phase);
+        if (_handoff.showsError) {
+          return StartHandoffError(phase: _handoff.phase, message: _handoff.message, onRetry: _retryStart, onCheck: _checkStartStatus, onDismiss: _handoff.reset);
+        }
+        return _startBarBody(context, lc, id, p);
+      },
+    );
+  }
+
+  Widget _startBarBody(BuildContext context, ProjectLifecycleController lc, String id, ProjectLifecycle p) {
+    // Disabled (no spinner) while the travel mode sheet is open; the spinner is only for a call that is really running.
+    final busy = lc.busy(id) || _handoff.inFlight || _endHandoff.inFlight;
+    final spinning = lc.busy(id);
     final label = p.completed ? 'Completed' : p.started ? 'Started' : 'Start';
     final style = Theme.of(context).textTheme.bodySmall?.copyWith(color: AdinnColors.muted);
     return Padding(
@@ -323,7 +454,7 @@ class _LiveShopsScreenState extends State<LiveShopsScreen> {
           FilledButton.icon(
             key: const ValueKey('project-start'),
             onPressed: busy || !p.canStart ? null : _start,
-            icon: busy ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.play_arrow),
+            icon: spinning ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.play_arrow),
             label: Text(context.ui('Start')),
           )
         else
@@ -347,6 +478,13 @@ class _LiveShopsScreenState extends State<LiveShopsScreen> {
           ),
         ),
         if (p.started) _TrackingStatus(startedAt: p.startedAt, lastFixAt: p.lastFixAt),
+        if (p.ended && p.endedAt != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(context.uf('Ended at {0}', [_clock(p.endedAt!)]), key: const ValueKey('project-ended-at'), textAlign: TextAlign.center, style: style),
+          ),
+        if (p.ended && _endLocationText(lc.endLocationOutcome(id)) != null)
+          Text(_endLocationText(lc.endLocationOutcome(id))!, key: const ValueKey('project-end-location'), textAlign: TextAlign.center, style: style),
         if (p.counts.assigned == 0 && p.counts.unclaimed > 0)
           Padding(padding: const EdgeInsets.only(top: 2), child: Text(context.ui('No shop is assigned to you individually yet. Working on a shop assigns it to you.'), textAlign: TextAlign.center, style: style)),
       ]),
@@ -360,16 +498,20 @@ class _LiveShopsScreenState extends State<LiveShopsScreen> {
     if (lc == null || id == null) return null;
     final p = lc.of(id);
     if (p == null) return null;
-    final busy = lc.busy(id);
+    final spinning = lc.busy(id);
     final complete = p.bottomAction == 'COMPLETE_END';
     final text = p.completed ? 'Completed' : complete ? 'Complete & End' : 'End';
     return SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-        child: FilledButton(
+        child: ListenableBuilder(
+          listenable: Listenable.merge([_handoff, _endHandoff]),
+          builder: (context, _) => FilledButton(
           key: const ValueKey('project-end'),
-          onPressed: busy || p.bottomAction == null ? null : () => _bottomAction(p),
-          child: busy ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)) : Text(context.ui(text)),
+          // Disabled while an End (or a Start) is on its way: one End request only.
+          onPressed: spinning || _endHandoff.inFlight || _handoff.inFlight || p.bottomAction == null ? null : () => _bottomAction(p),
+          child: spinning ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)) : Text(context.ui(text)),
+        ),
         ),
       ),
     );
@@ -377,6 +519,8 @@ class _LiveShopsScreenState extends State<LiveShopsScreen> {
 
   @override
   void dispose() {
+    _handoff.dispose();
+    _endHandoff.dispose();
     _search.dispose();
     super.dispose();
   }

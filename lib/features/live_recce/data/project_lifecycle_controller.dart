@@ -12,6 +12,9 @@ import 'upload_queue.dart';
 /// Start / End / Complete & End of the signed-in person's projects. Every answer comes from the server; a failed call never changes
 /// what the screen shows (no optimistic state), a repeated tap while a call runs is ignored, and a retry of the SAME action after a
 /// lost answer re-sends the same key so the server answers with the first result.
+/// No status, or a server error (5xx): the request may have been applied, the answer is just unknown.
+bool isLostAnswer(ApiException e) => e.statusCode == null || e.statusCode! >= 500;
+
 class ProjectLifecycleController extends ChangeNotifier {
   ProjectLifecycleController(this._api, {UploadQueue? queue, TrackingController? tracking}) : _queue = queue, _tracking = tracking {
     _tracking?.onSessionsEnded = (_) => unawaited(loadAll()); // Operations ended it (or another phone did): the server answer is the truth
@@ -33,6 +36,20 @@ class ProjectLifecycleController extends ChangeNotifier {
   bool busy(String projectId) => _busy.contains(projectId);
   String? error(String projectId) => _errors[projectId];
 
+  /// The last action of [projectId] failed WITHOUT a clear server answer (timeout, lost connection, 5xx): the server may have done
+  /// it anyway, so the screen must read the project state before it offers a retry.
+  bool lostAnswer(String projectId) => _lost.contains(projectId);
+  final _lost = <String>{};
+
+  /// What this phone sent as the final location of its last End of [projectId]: 'SENT' (a fresh reading) or the reason none was
+  /// sent (GPS_DISABLED, PERMISSION_DENIED, TIMEOUT, UNKNOWN). Null = not known on this phone. Never a coordinate.
+  String? endLocationOutcome(String projectId) => _endGps[projectId];
+  final _endGps = <String, String>{};
+  void _noteEnd(String? projectId, ({Map<String, dynamic>? gps, Map<String, dynamic>? unavailable}) l) {
+    if (projectId == null) return;
+    _endGps[projectId] = l.gps != null ? 'SENT' : (l.unavailable?['reason']?.toString() ?? 'UNKNOWN');
+  }
+
   /// The projects this login has started right now (session id + code): used for the tracking service and the sign out block.
   List<ProjectLifecycle> get activeProjects => _byProject.values.where((p) => p.started).toList();
   bool get hasActive => _byProject.values.any((p) => p.started);
@@ -48,6 +65,8 @@ class ProjectLifecycleController extends ChangeNotifier {
     _byProject.clear();
     _busy.clear();
     _errors.clear();
+    _lost.clear();
+    _endGps.clear();
     _keys.clear();
     _loaded = false;
     notifyListeners();
@@ -125,17 +144,23 @@ class ProjectLifecycleController extends ChangeNotifier {
   }
 
   /// A fresh GPS reading for an End done through the travel endpoints (same rules as [end]).
-  Future<({Map<String, dynamic>? gps, Map<String, dynamic>? unavailable})> endLocationFor(LocationService? location) => _endLocation(location);
+  Future<({Map<String, dynamic>? gps, Map<String, dynamic>? unavailable})> endLocationFor(LocationService? location, {String? projectId}) async {
+    final l = await _endLocation(location);
+    _noteEnd(projectId, l);
+    return l;
+  }
 
   String? get deviceId => _tracking?.deviceId;
 
   Future<bool> end(String projectId, {LocationService? location}) => _act(projectId, 'end', () async {
         final l = await _endLocation(location);
+        _noteEnd(projectId, l);
         return _api.endProject(projectId, idempotencyKey: _key(projectId, 'end'), gps: l.gps, locationUnavailable: l.unavailable, deviceId: _tracking?.deviceId);
       });
 
   Future<bool> completeAndEnd(String projectId, {LocationService? location}) => _act(projectId, 'complete-end', () async {
         final l = await _endLocation(location);
+        _noteEnd(projectId, l);
         return _api.completeProject(projectId, idempotencyKey: _key(projectId, 'complete-end'), gps: l.gps, locationUnavailable: l.unavailable, deviceId: _tracking?.deviceId);
       });
 
@@ -144,6 +169,7 @@ class ProjectLifecycleController extends ChangeNotifier {
     final gen = _generation;
     _busy.add(projectId);
     _errors.remove(projectId);
+    _lost.remove(projectId);
     notifyListeners();
     var ok = false;
     try {
@@ -159,6 +185,7 @@ class ProjectLifecycleController extends ChangeNotifier {
     } on ApiException catch (e) {
       // A server answer (4xx) ends this attempt; only a lost answer (no status) keeps the key for the retry.
       if (e.statusCode != null && e.statusCode! < 500) _keys.remove('$projectId:$action');
+      if (isLostAnswer(e)) _lost.add(projectId);
       _errors[projectId] = e.message;
       if (e.statusCode == 409) unawaited(load(projectId)); // the project changed on the server: show the truth
     } catch (_) {

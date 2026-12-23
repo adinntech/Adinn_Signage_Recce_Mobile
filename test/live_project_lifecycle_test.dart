@@ -41,6 +41,11 @@ class _Api extends RecceApi {
   Object? startError;
   Completer<void>? hold;
   Map<String, dynamic>? afterEnd;
+  // End: [endError] is thrown AFTER the server state changed (= the server ended it, the answer was lost) unless [endRefused].
+  Object? endError;
+  bool endRefused = false;
+  Completer<void>? endHold;
+  Map<String, dynamic>? endGps;
   double? sentLat, sentAccuracy;
 
   @override
@@ -69,8 +74,12 @@ class _Api extends RecceApi {
 
   @override
   Future<ProjectLifecycle> endProject(String projectId, {required String idempotencyKey, Map<String, dynamic>? gps, Map<String, dynamic>? locationUnavailable, String? deviceId}) async {
-    calls.add('end:$projectId');
-    state[projectId] = afterEnd ?? _lc(projectId, session: 'ENDED');
+    calls.add('end:$projectId:$idempotencyKey');
+    endGps = gps;
+    if (endHold != null) await endHold!.future;
+    if (endRefused && endError != null) throw endError!;
+    state[projectId] = afterEnd ?? {..._lc(projectId, session: 'ENDED'), 'endedAt': '2026-12-23T09:15:00.000Z'};
+    if (endError != null) throw endError!;
     return ProjectLifecycle.fromJson(state[projectId]!);
   }
 
@@ -198,7 +207,10 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(rig.api.calls, isEmpty);
-    expect(_start, findsOneWidget);
+    // START_FAILED: the error card takes the Start bar's place (never a false Started)
+    expect(find.byKey(const ValueKey('start-handoff-error')), findsOneWidget);
+    expect(_started, findsNothing);
+    expect(rig.life.of(_pA)!.started, isFalse);
     expect(find.text('Location permission is needed to capture GPS.'), findsOneWidget);
     expect(find.text('Retry'), findsOneWidget);
     // permission granted later: Retry starts
@@ -215,25 +227,192 @@ void main() {
     final api = _Api()..startError = const ApiException(code: 'X', message: 'Server says no', statusCode: 500);
     api.hold = Completer<void>();
     final rig = await _pump(tester, _pA, api: api);
+    final at = tester.getCenter(_start);
     await tester.tap(_start);
     await tester.pump();
-    await tester.tap(_start, warnIfMissed: false);
+    await tester.tapAt(at); // the same spot again: the loader sits there now
     await tester.pump();
     expect(api.calls.length, 1, reason: 'the second tap is ignored while a request runs');
     api.hold!.complete();
     await tester.pump();
     await tester.pump();
-    expect(_start, findsOneWidget);
+    await tester.pump();
+    // 500 = unclear answer: the server was read (still not started) -> START_TIMEOUT with a safe Retry
+    expect(find.byKey(const ValueKey('start-handoff-error')), findsOneWidget);
+    expect(find.text('Start not confirmed'), findsOneWidget);
     expect(_started, findsNothing);
     expect(rig.life.of(_pA)!.started, isFalse);
     // the retry after a lost answer re-sends the same key
     api.startError = null;
     api.hold = null;
-    await tester.tap(_start);
+    await tester.tap(find.byKey(const ValueKey('start-handoff-retry')));
     await tester.pump();
     await tester.pump();
+    await tester.pump();
+    expect(_started, findsOneWidget);
     final keys = api.calls.map((c) => c.split(':').last).toSet();
     expect(keys.length, 1);
+  });
+
+  testWidgets('loader: "Starting your project..." shows at once, Start cannot be tapped again, success ends on Started', (tester) async {
+    final api = _Api()..hold = Completer<void>();
+    final rig = await _pump(tester, _pA, api: api);
+    await tester.tap(_start);
+    await tester.pump();
+    expect(find.byKey(const ValueKey('start-handoff-loader')), findsOneWidget);
+    expect(find.text('Starting your project...'), findsOneWidget);
+    expect(_start, findsNothing, reason: 'the Start button is replaced, so a second tap is impossible');
+    expect(_started, findsNothing, reason: 'no success before the server answers');
+    api.hold!.complete();
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+    expect(_started, findsOneWidget);
+    expect(find.byKey(const ValueKey('start-handoff-loader')), findsNothing);
+    expect(api.calls.length, 1);
+    expect(rig.life.of(_pA)!.started, isTrue);
+  });
+
+  testWidgets('timeout after the server started the project: the server read shows Started, no second Start is sent', (tester) async {
+    final api = _Api()..startError = const ApiException(code: 'NETWORK', message: 'Connection timed out');
+    api.hold = Completer<void>();
+    await _pump(tester, _pA, api: api);
+    await tester.tap(_start);
+    await tester.pump();
+    // the server applied it, the answer was lost on the way
+    api.state[_pA] = _lc(_pA, session: 'IN_PROGRESS', canStart: false, bottom: 'END');
+    api.hold!.complete();
+    for (var i = 0; i < 5; i++) {
+      await tester.pump();
+    }
+    expect(_started, findsOneWidget);
+    expect(find.byKey(const ValueKey('start-handoff-error')), findsNothing);
+    expect(api.calls.length, 1);
+  });
+
+  group('End loader', () {
+    Future<_Rig> started(WidgetTester tester, _Api api) async {
+      final rig = await _pump(tester, _pA, api: api);
+      await tester.tap(_start);
+      for (var i = 0; i < 3; i++) {
+        await tester.pump();
+      }
+      expect(_started, findsOneWidget);
+      return rig;
+    }
+
+    Future<void> confirmEnd(WidgetTester tester) async {
+      await tester.tap(_end);
+      await tester.pumpAndSettle();
+      await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.widgetWithText(FilledButton, 'End')));
+      await tester.pump();
+    }
+
+    final loader = find.byKey(const ValueKey('end-handoff-loader'));
+    final error = find.byKey(const ValueKey('end-handoff-error'));
+
+    testWidgets('Cancel in the End dialog changes nothing and sends nothing', (tester) async {
+      final api = _Api();
+      await started(tester, api);
+      await tester.tap(_end);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(api.calls.where((c) => c.startsWith('end:')), isEmpty);
+      expect(_started, findsOneWidget);
+      expect(_endEnabled(tester), isTrue);
+    });
+
+    testWidgets('"Ending your project..." at once, End disabled while it runs, one request, then Ended at + final location', (tester) async {
+      final api = _Api()..endHold = Completer<void>();
+      final rig = await started(tester, api);
+      await confirmEnd(tester);
+      expect(loader, findsOneWidget);
+      expect(find.text('Ending your project...'), findsOneWidget);
+      expect(_endEnabled(tester), isFalse, reason: 'no second End while one runs');
+      await tester.tap(_end, warnIfMissed: false);
+      await tester.pump();
+      expect(rig.life.of(_pA)!.started, isTrue, reason: 'no success before the server answers');
+      api.endHold!.complete();
+      for (var i = 0; i < 4; i++) {
+        await tester.pump();
+      }
+      expect(api.calls.where((c) => c.startsWith('end:')).length, 1);
+      expect(loader, findsNothing);
+      expect(_start, findsOneWidget);
+      expect(find.byKey(const ValueKey('project-ended-at')), findsOneWidget);
+      expect(find.text('Final location: sent with the End'), findsOneWidget);
+      expect(api.endGps, isNotNull);
+    });
+
+    testWidgets('lost answer but the server ended it: the server read shows Ended, no second End', (tester) async {
+      final api = _Api()..endError = const ApiException(code: 'NETWORK', message: 'Connection timed out');
+      await started(tester, api);
+      await confirmEnd(tester);
+      for (var i = 0; i < 5; i++) {
+        await tester.pump();
+      }
+      expect(error, findsNothing);
+      expect(_start, findsOneWidget);
+      expect(api.calls.where((c) => c.startsWith('end:')).length, 1);
+    });
+
+    testWidgets('lost answer and the server still started: END_TIMEOUT, Retry re-asks and re-sends the SAME key', (tester) async {
+      final api = _Api()
+        ..endError = const ApiException(code: 'NETWORK', message: 'Connection timed out')
+        ..endRefused = true;
+      final rig = await started(tester, api);
+      await confirmEnd(tester);
+      for (var i = 0; i < 5; i++) {
+        await tester.pump();
+      }
+      expect(error, findsOneWidget);
+      expect(find.text('End not confirmed'), findsOneWidget);
+      expect(rig.life.of(_pA)!.started, isTrue, reason: 'never shown as ended');
+      api.endError = null;
+      api.endRefused = false;
+      await tester.tap(find.byKey(const ValueKey('end-handoff-retry')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.widgetWithText(FilledButton, 'End')));
+      for (var i = 0; i < 5; i++) {
+        await tester.pump();
+      }
+      final keys = api.calls.where((c) => c.startsWith('end:')).map((c) => c.split(':').last).toSet();
+      expect(keys.length, 1, reason: 'the retry after a lost answer re-sends the same key');
+      expect(_start, findsOneWidget);
+    });
+
+    testWidgets('clear refusal (409): END_FAILED with the server message, project stays started', (tester) async {
+      final api = _Api()
+        ..endError = const ApiException(code: 'COMPLETE_END_REQUIRED', message: 'Use Complete & End', statusCode: 409)
+        ..endRefused = true;
+      final rig = await started(tester, api);
+      await confirmEnd(tester);
+      for (var i = 0; i < 5; i++) {
+        await tester.pump();
+      }
+      expect(error, findsOneWidget);
+      expect(find.text('Use Complete & End'), findsOneWidget);
+      expect(rig.life.of(_pA)!.started, isTrue);
+    });
+
+    testWidgets('no GPS at End: the End still goes through and the final location says why', (tester) async {
+      final api = _Api();
+      final gps = _Gps();
+      final rig = await _pump(tester, _pA, api: api, gps: gps);
+      await tester.tap(_start);
+      for (var i = 0; i < 3; i++) {
+        await tester.pump();
+      }
+      gps.error = const LocationException(LocationIssue.serviceDisabled, 'Turn on GPS');
+      await confirmEnd(tester);
+      for (var i = 0; i < 5; i++) {
+        await tester.pump();
+      }
+      expect(api.endGps, isNull, reason: 'never the Start location');
+      expect(rig.life.of(_pA)!.started, isFalse);
+      expect(find.text('Final location: not available (GPS off)'), findsOneWidget);
+    });
   });
 
   testWidgets('End: confirmation, then Start is filled again', (tester) async {
