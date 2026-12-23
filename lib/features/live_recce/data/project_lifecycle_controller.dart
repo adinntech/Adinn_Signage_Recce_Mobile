@@ -110,7 +110,7 @@ class ProjectLifecycleController extends ChangeNotifier {
 
   /// Start: the device location is read FIRST; without a fix nothing is sent.
   Future<bool> start(String projectId, LocationService location) => _act(projectId, 'start', () async {
-        final fix = await freshFixOf(location);
+        final fix = await startFixOf(location);
         return _api.startProject(projectId, idempotencyKey: _key(projectId, 'start'), lat: fix.latitude, lng: fix.longitude, accuracy: fix.accuracyM, deviceTime: fix.capturedAt, deviceId: _tracking?.deviceId);
       }, afterOk: () => _queue?.retryWaitingForStart());
 

@@ -165,7 +165,7 @@ class TravelController extends ChangeNotifier {
     final slot = slotOf(projectId, 'start');
     return _act(projectId, slot, () async {
       if (TravelMode.odometerRequiredAtStart(mode) && evidence == null) throw const ApiException(code: 'ODOMETER_REQUIRED', message: 'Odometer photo and reading are required.');
-      final fix = await freshFixOf(location);
+      final fix = await startFixOf(location);
       final r = await _api.travelStart(projectId,
           idempotencyKey: _key(slot, evidence), mode: mode, lat: fix.latitude, lng: fix.longitude, accuracy: fix.accuracyM, deviceTime: fix.capturedAt, deviceId: _lifecycle.deviceId, odometer: TravelMode.noOdometerAtStart(mode) ? null : evidence);
       _store(projectId, r.travel);

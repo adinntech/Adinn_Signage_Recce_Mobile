@@ -69,6 +69,35 @@ Future<GeoFix> freshFixOf(LocationService service, {Duration timeout = const Dur
     ? (service as StrictLocationService).freshFix(timeout: timeout)
     : service.currentFix(timeout: timeout);
 
+/// The project Start reading: a first reading worse than this is retried (the server's own UNVERIFIED limit and the MOTION accuracy limit).
+const startFixGoodM = 50.0;
+
+/// The fix for a project Start. The first reading indoors is often a coarse network position (100 m or more, sometimes hundreds of metres
+/// away), which put the session's Start in the wrong place. A coarse first reading is therefore retried, bounded: at most [maxReads]
+/// readings and [extra] time after the first one; the most accurate REAL reading is used. A still-coarse one is returned as it is (Start is
+/// never blocked by this; the server flags it). No first reading at all fails exactly like [freshFixOf].
+Future<GeoFix> startFixOf(
+  LocationService service, {
+  int maxReads = 4,
+  Duration extra = const Duration(seconds: 15),
+  Duration pause = const Duration(seconds: 2),
+}) async {
+  var best = await freshFixOf(service);
+  final spent = Stopwatch()..start();
+  for (var read = 1; read < maxReads && best.accuracyM > startFixGoodM; read++) {
+    await Future<void>.delayed(pause);
+    final left = extra - spent.elapsed;
+    if (left <= Duration.zero) break;
+    try {
+      final next = await freshFixOf(service, timeout: left);
+      if (next.accuracyM < best.accuracyM) best = next;
+    } on LocationException {
+      break; // no better reading in time: the first real one stays
+    }
+  }
+  return best;
+}
+
 /// A location service that can tell whether the app has only the APPROXIMATE location permission (Android 12+ "Approximate",
 /// iOS "Precise: Off"). Optional, like [StrictLocationService], so existing fakes need no change.
 abstract interface class PreciseLocationStatus {

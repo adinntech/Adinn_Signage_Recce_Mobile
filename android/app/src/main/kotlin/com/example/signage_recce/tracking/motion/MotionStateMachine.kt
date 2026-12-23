@@ -73,6 +73,12 @@ data class MotionConfig(
     val lowPowerRecoveryMs: Long = 300_000L,
     /** Length of one recovery burst (GPS + network at the moving rate). Ends early on the first usable reading; never continuous. */
     val recoveryBurstMs: Long = 120_000L,
+    /**
+     * Leaving a stop: the last usable reading taken AT the stop is stored too, when the last recorded point is at least this old. A still
+     * phone records nothing, so after a long stay the route had only the arrival point and the first point after leaving (a hole, cut as a
+     * GPS gap after 30 min). At most one such point per departure; short stops are unchanged.
+     */
+    val stayPointMinAgeMs: Long = 300_000L,
 ) {
     init {
         require(stationaryRadiusM in 5.0..movementThresholdM) { "stationary radius must not exceed the movement threshold" }
@@ -110,6 +116,11 @@ data class Outcome(
     val record: Boolean = false,
     /** Distance from the last RECORDED point (before this reading), when there is one. */
     val distFromRecordedM: Double? = null,
+    /**
+     * Only on the reading that confirms a departure: the last real reading at the stop, to be stored BEFORE this one with its own event id,
+     * time and coordinate (see [MotionConfig.stayPointMinAgeMs]). It is never the 50 m reference and not counted in `recordedCount`.
+     */
+    val stayPoint: Observation? = null,
 )
 
 class MotionStateMachine(val cfg: MotionConfig = MotionConfig()) {
@@ -165,10 +176,11 @@ class MotionStateMachine(val cfg: MotionConfig = MotionConfig()) {
         if (r.verdict != Verdict.ACCEPTED && r.verdict != Verdict.SUSPECT_CONFIRMED && r.verdict != Verdict.SUSPECT_DISCARDED) return r
         val ref = lastRecorded
         val d = if (ref == null) null else distance(ref, o)
-        if (d != null && d < cfg.movementThresholdM) return r.copy(distFromRecordedM = d)
+        if (d != null && d < cfg.movementThresholdM) return r.copy(distFromRecordedM = d, stayPoint = null)
+        val stay = r.stayPoint?.takeIf { ref != null && it.elapsedMs - ref.elapsedMs >= cfg.stayPointMinAgeMs }
         lastRecorded = o
         recordedCount++
-        return r.copy(record = true, distFromRecordedM = d)
+        return r.copy(record = true, distFromRecordedM = d, stayPoint = stay)
     }
 
     /**
@@ -265,7 +277,8 @@ class MotionStateMachine(val cfg: MotionConfig = MotionConfig()) {
                 val wasStop = state == MotionState.STATIONARY_CONFIRMED
                 val first = evaluate(pending)
                 var second: String? = null
-                if (wasStop && state == MotionState.MOVING) {
+                val departed = wasStop && state == MotionState.MOVING
+                if (departed) {
                     // The confirming reading is evidence of movement, not the start of a new stop: just remember it as the last point.
                     lastAccepted = o
                     movementFirstEvidenceAtElapsedMs = pending.elapsedMs
@@ -274,6 +287,7 @@ class MotionStateMachine(val cfg: MotionConfig = MotionConfig()) {
                     second = evaluate(o)
                 }
                 return out(Verdict.SUSPECT_CONFIRMED, "SUSPECT_${pending.eventId}_CONFIRMED_BY_${o.eventId}", second ?: first, dist(prev, o), dist(anchor, o))
+                    .copy(stayPoint = if (departed) prev else null) // `prev` = last accepted reading while still at the stop
             }
             val again = suspicious(o, prev)
             if (again) { suspect = o; return out(Verdict.SUSPECT_PENDING, "NEW_SUSPECT_AFTER_DISCARD_OF_${pending.eventId}", null, dist(prev, o), dist(anchor, o)) }

@@ -87,6 +87,8 @@ class TrackingService : Service(), TrackingUploader.Listener {
     private var motion: MotionCapture? = null
     private var motionApplied = Monitoring.NONE
     private var lastObservedAt = 0L
+    /** Last usable MOTION reading as Android gave it (with its event id): stored when the engine names it as the stay point of a departure. */
+    private var lastValid: Pair<String, Location>? = null
     private var lastHeartbeatAt = 0L
     /** Phase 3e diagnostics of the current MOTION run (status only; reset when a capture loop starts). */
     private var acceptedCount = 0
@@ -318,7 +320,7 @@ class TrackingService : Service(), TrackingUploader.Listener {
         wake = null
     }
 
-    private fun record(l: Location, reason: String, eventId: String = "$deviceId-n-${UUID.randomUUID()}") {
+    private fun record(l: Location, reason: String, eventId: String = "$deviceId-n-${UUID.randomUUID()}", motionState: String? = null) {
         val now = System.currentTimeMillis()
         lastFixAt = now
         captureAlerted = false
@@ -332,7 +334,7 @@ class TrackingService : Service(), TrackingUploader.Listener {
             .put("accuracy", l.accuracy.toDouble())
             .put("source", "PERIODIC")
             .put("sessionIds", sessions)
-            .put("fixAgeMs", ageMs(l).coerceAtLeast(0))
+            .put("fixAgeMs", ageMs(l).coerceIn(0, MAX_FIX_AGE_MS))
             .put("captureReason", reason)
         l.provider?.let { o.put("provider", it.take(30)) }
         if (l.hasSpeed()) o.put("speed", l.speed.toDouble().coerceIn(0.0, 300.0))
@@ -343,7 +345,7 @@ class TrackingService : Service(), TrackingUploader.Listener {
         o.put("queuedAt", now)
         if (mode == CaptureMode.MOTION) {
             o.put("captureMode", CaptureMode.MOTION.name)
-            motion?.let { o.put("motionState", it.backendState()) }
+            motion?.let { o.put("motionState", motionState ?: it.backendState()) }
         }
         TrackingInbox.append(this, user, o.toString())
         upload()
@@ -388,7 +390,7 @@ class TrackingService : Service(), TrackingUploader.Listener {
             val m = MotionCapture()
             motion = m
             motionApplied = Monitoring.NONE
-            lastObservedAt = 0L; lastHeartbeatAt = 0L; lastNoteState = null
+            lastObservedAt = 0L; lastHeartbeatAt = 0L; lastNoteState = null; lastValid = null
             acceptedCount = 0; rejectedCount = 0; skippedCount = 0
             getSharedPreferences(PREFS, MODE_PRIVATE).edit().remove("lastMonitorAt").remove("lastDecision").remove("lastDistanceM").remove("lastAccuracyM")
                 .remove("lastRecoveryAt").remove("monitoringDegraded").putBoolean("gpsRecovering", false).putInt("recoveryCount", 0)
@@ -489,7 +491,10 @@ class TrackingService : Service(), TrackingUploader.Listener {
         }
         prefs.apply()
         // Only a recording outcome becomes a point: same record() path as INTERVAL (inbox first, then upload; eventId kept).
+        // Departure after a long stay: the last real reading at the stop goes first (its own time and coordinate, nothing invented).
+        step.outcome.stayPoint?.let { stay -> lastValid?.takeIf { it.first == stay.eventId }?.let { record(it.second, "SCHEDULED", it.first, "STATIONARY") } }
         if (step.record) record(l, step.captureReason ?: "SCHEDULED", o.eventId)
+        if (step.valid) lastValid = o.eventId to l
         noteState(o.wallMs, StateNotes.movementValidated(step.record, step.outcome.reason))
         applyMonitoring(step.monitoring)
     }
@@ -770,6 +775,8 @@ class TrackingService : Service(), TrackingUploader.Listener {
         const val GOOD_M = 20f
         /** Older readings are cached positions, not a fresh capture. */
         const val MAX_AGE_MS = 120_000L
+        /** The server refuses a larger `fixAgeMs` (and with it the whole batch): only a stay point can be this old. */
+        const val MAX_FIX_AGE_MS = 24 * 3600_000L
         /** MOTION health tick (timer confirmation, heartbeat check, loop-alive mark). Never requests a location by itself. */
         const val MOTION_TICK_MS = 30_000L
 
