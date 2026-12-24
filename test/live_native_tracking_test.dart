@@ -39,11 +39,13 @@ class _Native implements NativeTracking {
   Map<String, dynamic> st = {};
   final inbox = <String, List<Map<String, dynamic>>>{}; // per user
   final acked = <String>[];
+  final versions = <int>[];
   String? route;
   @override
-  Future<bool> start({required String userId, required String deviceId, required Duration interval, required List<String> sessionIds, String baseUrl = '', String grant = '', TrackingCaptureMode captureMode = TrackingCaptureMode.interval}) async {
+  Future<bool> start({required String userId, required String deviceId, required Duration interval, required List<String> sessionIds, String baseUrl = '', String grant = '', TrackingCaptureMode captureMode = TrackingCaptureMode.interval, int configVersion = 1}) async {
     if (!canStart) return false;
     modes.add(captureMode);
+    versions.add(configVersion);
     starts.add(sessionIds);
     grants.add(grant);
     return true;
@@ -448,7 +450,7 @@ void main() {
 
     test('start arguments keep every existing key and add captureMode (INTERVAL by default)', () {
       final def = MethodChannelNativeTracking.startArguments(userId: 'u1', deviceId: 'd1', interval: const Duration(minutes: 10), sessionIds: ['s1'], baseUrl: 'http://x/api/v1', grant: 'g');
-      expect(def, {'userId': 'u1', 'deviceId': 'd1', 'intervalMs': 600000, 'sessionIds': ['s1'], 'baseUrl': 'http://x/api/v1', 'grant': 'g', 'captureMode': 'INTERVAL'});
+      expect(def, {'userId': 'u1', 'deviceId': 'd1', 'intervalMs': 600000, 'sessionIds': ['s1'], 'baseUrl': 'http://x/api/v1', 'grant': 'g', 'captureMode': 'INTERVAL', 'configVersion': 1});
       final mo = MethodChannelNativeTracking.startArguments(userId: 'u1', deviceId: 'd1', interval: const Duration(minutes: 10), sessionIds: ['s1'], captureMode: TrackingCaptureMode.motion);
       expect(mo['captureMode'], 'MOTION');
       expect(mo['intervalMs'], 600000);
@@ -535,6 +537,31 @@ void main() {
       await _until(() => n3.starts.isNotEmpty);
       expect(n3.modes.single, TrackingCaptureMode.interval);
       c3.dispose();
+    });
+
+    test('tracking config v2 (25 m / 20 s stationary) reaches the service only with a MOTION grant that says version 2', () async {
+      final api = _Api(grant: 'trk_${'v' * 40}')
+        ..lastGrantCaptureMode = 'MOTION'
+        ..lastGrantConfigVersion = 2;
+      final n = _Native();
+      final c = make(api, n, _Source());
+      await c.bind('u1');
+      await c.sync({'s1': 'p1'});
+      await _until(() => n.starts.isNotEmpty);
+      expect(n.versions.last, 2);
+      expect(c.effectiveConfigVersion, 2);
+      c.dispose();
+
+      final interval = _Api(grant: 'trk_${'w' * 40}')..lastGrantConfigVersion = 2; // INTERVAL grant: never v2
+      final n2 = _Native();
+      final c2 = make(interval, n2, _Source());
+      await c2.bind('u2');
+      await c2.sync({'s1': 'p1'});
+      await _until(() => n2.starts.isNotEmpty);
+      expect(n2.versions.single, 1);
+      c2.dispose();
+
+      expect(MethodChannelNativeTracking.startArguments(userId: 'u', deviceId: 'd', interval: const Duration(minutes: 10), sessionIds: const ['s'])['configVersion'], 1);
     });
 
     test('a MOTION service whose grant is refused later is moved back to INTERVAL, and Flutter takes the queue over', () async {

@@ -93,6 +93,10 @@ class TrackingController extends ChangeNotifier with WidgetsBindingObserver {
   /// The in-app fallback source always works by interval.
   final TrackingCaptureMode captureMode;
   TrackingCaptureMode _grantMode = TrackingCaptureMode.interval;
+  int _grantConfig = 1;
+
+  /// Tracking config version handed to the service: the grant's version, only with a MOTION grant the service uploads with.
+  int get effectiveConfigVersion => _grant.isNotEmpty && effectiveCaptureMode == TrackingCaptureMode.motion ? _grantConfig : 1;
 
   /// The mode actually handed to the service.
   TrackingCaptureMode get effectiveCaptureMode =>
@@ -260,7 +264,7 @@ class TrackingController extends ChangeNotifier with WidgetsBindingObserver {
       await _stopService();
     } else if (changed && _nativeOn) {
       // The service stamps every later point with the NEW set; earlier points keep theirs (already in the queue).
-      await _native!.start(userId: _user, deviceId: deviceId, interval: captureInterval, sessionIds: _sessions.keys.toList(), baseUrl: ApiConfig.baseUrl, grant: _grant, captureMode: effectiveCaptureMode);
+      await _native!.start(userId: _user, deviceId: deviceId, interval: captureInterval, sessionIds: _sessions.keys.toList(), baseUrl: ApiConfig.baseUrl, grant: _grant, captureMode: effectiveCaptureMode, configVersion: effectiveConfigVersion);
     }
     notifyListeners();
     if (!_store.isEmpty) unawaited(flush());
@@ -283,7 +287,7 @@ class TrackingController extends ChangeNotifier with WidgetsBindingObserver {
     final gen = _generation;
     _grant = await _fetchGrant();
     if (gen != _generation || !_tracking) return;
-    final ok = await native.start(userId: _user, deviceId: deviceId, interval: captureInterval, sessionIds: _sessions.keys.toList(), baseUrl: ApiConfig.baseUrl, grant: _grant, captureMode: effectiveCaptureMode);
+    final ok = await native.start(userId: _user, deviceId: deviceId, interval: captureInterval, sessionIds: _sessions.keys.toList(), baseUrl: ApiConfig.baseUrl, grant: _grant, captureMode: effectiveCaptureMode, configVersion: effectiveConfigVersion);
     if (gen != _generation || !_tracking) {
       if (ok && !_tracking) await native.stop();
       return;
@@ -309,9 +313,11 @@ class TrackingController extends ChangeNotifier with WidgetsBindingObserver {
     try {
       final g = (await _api.trackingGrant(deviceId)) ?? '';
       _grantMode = g.isEmpty ? TrackingCaptureMode.interval : TrackingCaptureMode.parse(_api.lastGrantCaptureMode);
+      _grantConfig = g.isEmpty ? 1 : _api.lastGrantConfigVersion;
       return g;
     } catch (_) {
       _grantMode = TrackingCaptureMode.interval;
+      _grantConfig = 1;
       return '';
     }
   }
@@ -338,13 +344,13 @@ class TrackingController extends ChangeNotifier with WidgetsBindingObserver {
       if (user != _user) return;
       if (g.isNotEmpty) {
         _grant = g;
-        await native.start(userId: user, deviceId: deviceId, interval: captureInterval, sessionIds: _sessions.keys.toList(), baseUrl: ApiConfig.baseUrl, grant: g, captureMode: effectiveCaptureMode);
+        await native.start(userId: user, deviceId: deviceId, interval: captureInterval, sessionIds: _sessions.keys.toList(), baseUrl: ApiConfig.baseUrl, grant: g, captureMode: effectiveCaptureMode, configVersion: effectiveConfigVersion);
       } else {
         _nativeUploads = false;
         _grant = '';
         // MOTION is tied to the grant: without one the service falls back to the legacy INTERVAL capture (Flutter uploads its queue).
         if (TrackingCaptureMode.parse(st['captureMode']) != effectiveCaptureMode) {
-          await native.start(userId: user, deviceId: deviceId, interval: captureInterval, sessionIds: _sessions.keys.toList(), baseUrl: ApiConfig.baseUrl, grant: '', captureMode: effectiveCaptureMode);
+          await native.start(userId: user, deviceId: deviceId, interval: captureInterval, sessionIds: _sessions.keys.toList(), baseUrl: ApiConfig.baseUrl, grant: '', captureMode: effectiveCaptureMode, configVersion: effectiveConfigVersion);
         }
         return drainNative();
       }
@@ -432,7 +438,12 @@ class TrackingController extends ChangeNotifier with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && _nativeOn) unawaited(pollNative());
+    if (state == AppLifecycleState.resumed) onResumed?.call();
   }
+
+  /// Called when the app comes back to the front (the project screen re-reads the server's session state: an automatic End at 21:30,
+  /// an Operations Force End or an End on another phone while the app was in the background is shown at once). Reads only.
+  void Function()? onResumed;
 
   /// Route of the notification that opened the app ("tracking_status"), once.
   Future<String?> takeLaunchRoute() async => _native?.takeLaunchRoute() ?? Future<String?>.value(null);

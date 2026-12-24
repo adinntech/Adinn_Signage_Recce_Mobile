@@ -559,11 +559,15 @@ class RecceApi {
   /// revoked on sign out). Null when the server does not offer it.
   /// Capture mode the server handed out with the last tracking grant ('INTERVAL' | 'MOTION'); null = an older server (INTERVAL).
   String? lastGrantCaptureMode;
+  /// Tracking config version of the last grant (1 = original rules, 2 = 25 m / 20 s stationary sampling). Older server = 1.
+  int lastGrantConfigVersion = 1;
 
   Future<String?> trackingGrant(String deviceId) => _run(() async {
         final d = _data(await _dio.post<dynamic>('/recce/tracking/grant', data: {'deviceId': deviceId}));
         final m = d['captureMode'];
         lastGrantCaptureMode = m is String ? m : null;
+        final v = d['trackingConfigVersion'];
+        lastGrantConfigVersion = v is num && v.toInt() >= 2 ? 2 : 1;
         final t = d['token'];
         return t is String && t.startsWith('trk_') ? t : null;
       });

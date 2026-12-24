@@ -25,7 +25,7 @@ abstract class NativeTracking {
   /// Starts (or updates the session ids of) the one device service. False when it cannot run (not Android, no plugin).
   /// With [grant] (a scoped tracking-upload permission from the server, never a login token) the service uploads by itself.
   /// [captureMode] is additive: the default keeps the existing 10-minute behaviour.
-  Future<bool> start({required String userId, required String deviceId, required Duration interval, required List<String> sessionIds, String baseUrl = '', String grant = '', TrackingCaptureMode captureMode = TrackingCaptureMode.interval});
+  Future<bool> start({required String userId, required String deviceId, required Duration interval, required List<String> sessionIds, String baseUrl = '', String grant = '', TrackingCaptureMode captureMode = TrackingCaptureMode.interval, int configVersion = 1});
 
   /// What the service reports for [userId]: active, uploading, needsGrant, lastFixAt, lastSyncAt (epoch ms, 0 = none), uploadError,
   /// fault, pending. Empty map when unknown.
@@ -49,8 +49,8 @@ class MethodChannelNativeTracking implements NativeTracking {
   static const _ch = MethodChannel('adinn/tracking');
 
   /// The exact 'start' arguments (existing keys unchanged; 'captureMode' added).
-  static Map<String, Object> startArguments({required String userId, required String deviceId, required Duration interval, required List<String> sessionIds, String baseUrl = '', String grant = '', TrackingCaptureMode captureMode = TrackingCaptureMode.interval}) =>
-      {'userId': userId, 'deviceId': deviceId, 'intervalMs': interval.inMilliseconds, 'sessionIds': sessionIds, 'baseUrl': baseUrl, 'grant': grant, 'captureMode': captureMode.wire};
+  static Map<String, Object> startArguments({required String userId, required String deviceId, required Duration interval, required List<String> sessionIds, String baseUrl = '', String grant = '', TrackingCaptureMode captureMode = TrackingCaptureMode.interval, int configVersion = 1}) =>
+      {'userId': userId, 'deviceId': deviceId, 'intervalMs': interval.inMilliseconds, 'sessionIds': sessionIds, 'baseUrl': baseUrl, 'grant': grant, 'captureMode': captureMode.wire, 'configVersion': configVersion};
   void Function(String route)? _listener;
 
   static bool get supported => !kIsWeb && Platform.isAndroid;
@@ -64,10 +64,10 @@ class MethodChannelNativeTracking implements NativeTracking {
   }
 
   @override
-  Future<bool> start({required String userId, required String deviceId, required Duration interval, required List<String> sessionIds, String baseUrl = '', String grant = '', TrackingCaptureMode captureMode = TrackingCaptureMode.interval}) async {
+  Future<bool> start({required String userId, required String deviceId, required Duration interval, required List<String> sessionIds, String baseUrl = '', String grant = '', TrackingCaptureMode captureMode = TrackingCaptureMode.interval, int configVersion = 1}) async {
     if (!supported) return false;
     try {
-      return (await _ch.invokeMethod<bool>('start', startArguments(userId: userId, deviceId: deviceId, interval: interval, sessionIds: sessionIds, baseUrl: baseUrl, grant: grant, captureMode: captureMode))) ?? false;
+      return (await _ch.invokeMethod<bool>('start', startArguments(userId: userId, deviceId: deviceId, interval: interval, sessionIds: sessionIds, baseUrl: baseUrl, grant: grant, captureMode: captureMode, configVersion: configVersion))) ?? false;
     } catch (_) {
       return false; // plugin missing / service refused: the caller falls back to the in-app source
     }

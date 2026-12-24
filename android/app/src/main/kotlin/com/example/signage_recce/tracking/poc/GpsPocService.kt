@@ -190,7 +190,7 @@ class GpsPocService : Service() {
                     if (lm.allProviders.contains(LocationManager.NETWORK_PROVIDER)) lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, cfg.lowPowerIntervalMs, 0f, listener, Looper.getMainLooper())
                     if (lm.allProviders.contains(LocationManager.PASSIVE_PROVIDER)) lm.requestLocationUpdates(LocationManager.PASSIVE_PROVIDER, 0L, 0f, listener, Looper.getMainLooper())
                 }
-                Monitoring.NONE -> {}
+                Monitoring.STATIONARY_SAMPLING, Monitoring.NONE -> {} // v2 profile only; the PoC always runs the v1 config
             }
             applied = mode
             appliedFast = fast
@@ -207,7 +207,7 @@ class GpsPocService : Service() {
     private fun requestedInterval(): Long = when (applied) {
         Monitoring.HIGH_ACCURACY -> if (appliedFast) 1_000L else cfg.movingIntervalMs
         Monitoring.LOW_POWER -> cfg.lowPowerIntervalMs
-        Monitoring.NONE -> 0L
+        Monitoring.STATIONARY_SAMPLING, Monitoring.NONE -> 0L
     }
 
     private fun interruptWith(kind: MotionState, reason: String) {

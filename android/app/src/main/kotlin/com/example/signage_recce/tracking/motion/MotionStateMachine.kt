@@ -25,7 +25,11 @@ import kotlin.math.sqrt
 
 enum class MotionState { INITIALIZING, MOVING, STATIONARY_CANDIDATE, STATIONARY_CONFIRMED, INTERRUPTED, RESUMED, GPS_UNAVAILABLE, PERMISSION_DENIED }
 
-enum class Monitoring { HIGH_ACCURACY, LOW_POWER, NONE }
+/**
+ * STATIONARY_SAMPLING (tracking config v2 only): confirmed stationary, GPS + network asked every [MotionConfig.stationarySampleMs]
+ * (20 s). The readings are kept on the phone as stationary samples; only the recording gate still decides what becomes a point.
+ */
+enum class Monitoring { HIGH_ACCURACY, LOW_POWER, STATIONARY_SAMPLING, NONE }
 
 enum class Verdict {
     ACCEPTED,
@@ -79,12 +83,36 @@ data class MotionConfig(
      * GPS gap after 30 min). At most one such point per departure; short stops are unchanged.
      */
     val stayPointMinAgeMs: Long = 300_000L,
+    /**
+     * Tracking config v2: extra distance on top of [movementThresholdM] before a reading counts as "away" from the stationary anchor
+     * (candidate reset and departure suspect). With radius == threshold (25 m / 25 m) this is the hysteresis band that stops drift from
+     * flipping the state. 0 = v1 behaviour (unchanged). Start value only: calibrate on real devices.
+     */
+    val departureMarginM: Double = 0.0,
+    /** Tracking config v2: GPS + network request interval while confirmed stationary (20 s). Null = v1 low-power monitoring. */
+    val stationarySampleMs: Long? = null,
+    /** Tracking config v2: while confirmed stationary, the newest stationary sample is uploaded this often (stay update, 10 min). */
+    val stayUpdateMs: Long = 600_000L,
 ) {
     init {
         require(stationaryRadiusM in 5.0..movementThresholdM) { "stationary radius must not exceed the movement threshold" }
         require(heartbeatIntervalMs > 0) { "heartbeat interval must be positive" }
         require(lowPowerRecoveryMs > 0 && recoveryBurstMs > 0) { "recovery timings must be positive" }
         require(departureProgressRatio in 0.1..1.0) { "departure progress ratio must be between 0.1 and 1" }
+        require(departureMarginM in 0.0..100.0) { "departure margin must be between 0 and 100 m" }
+        require(stationarySampleMs == null || stationarySampleMs in 5_000L..movingIntervalMs) { "stationary sample interval must be 5 s..moving interval" }
+        require(stayUpdateMs >= 60_000L) { "stay update interval must be at least 60 s" }
+    }
+
+    /** True when this is the v2 profile (stationary sampling on). */
+    val sampling: Boolean get() = stationarySampleMs != null
+
+    companion object {
+        /** Approved 2026-12-24 (tracking config v2): 25 m movement, 25 m / 2 min stationary, 20 s stationary GPS + network, 10 min stay update. */
+        fun v2(): MotionConfig = MotionConfig(movementThresholdM = 25.0, stationaryRadiusM = 25.0, departureMarginM = 10.0, stationarySampleMs = 20_000L)
+
+        /** Profile for a server-issued tracking config version (unknown / older = v1). */
+        fun forVersion(version: Int): MotionConfig = if (version >= 2) v2() else MotionConfig()
     }
 }
 
@@ -121,6 +149,8 @@ data class Outcome(
      * time and coordinate (see [MotionConfig.stayPointMinAgeMs]). It is never the 50 m reference and not counted in `recordedCount`.
      */
     val stayPoint: Observation? = null,
+    /** v2 only: a usable reading while confirmed stationary that is NOT a recorded point. Kept on the phone (stationary sample). */
+    val stationarySample: Boolean = false,
 )
 
 class MotionStateMachine(val cfg: MotionConfig = MotionConfig()) {
@@ -158,7 +188,11 @@ class MotionStateMachine(val cfg: MotionConfig = MotionConfig()) {
 
     val monitoring: Monitoring
         get() = when (state) {
-            MotionState.STATIONARY_CONFIRMED -> if (suspect != null || recoveryUntilMs != null) Monitoring.HIGH_ACCURACY else Monitoring.LOW_POWER
+            MotionState.STATIONARY_CONFIRMED -> when {
+                suspect != null || recoveryUntilMs != null -> Monitoring.HIGH_ACCURACY
+                cfg.sampling -> Monitoring.STATIONARY_SAMPLING
+                else -> Monitoring.LOW_POWER
+            }
             MotionState.INTERRUPTED, MotionState.GPS_UNAVAILABLE, MotionState.PERMISSION_DENIED -> Monitoring.NONE
             else -> Monitoring.HIGH_ACCURACY
         }
@@ -176,7 +210,16 @@ class MotionStateMachine(val cfg: MotionConfig = MotionConfig()) {
         if (r.verdict != Verdict.ACCEPTED && r.verdict != Verdict.SUSPECT_CONFIRMED && r.verdict != Verdict.SUSPECT_DISCARDED) return r
         val ref = lastRecorded
         val d = if (ref == null) null else distance(ref, o)
-        if (d != null && d < cfg.movementThresholdM) return r.copy(distFromRecordedM = d, stayPoint = null)
+        // v2: radius == threshold (25 m), so a drift reading 25-35 m from the stop would pass the distance gate. While the person is
+        // (becoming) stationary, only a confirmed departure (state MOVING) may record; everything else stays a local sample.
+        val still = r.state == MotionState.STATIONARY_CONFIRMED || r.state == MotionState.STATIONARY_CANDIDATE
+        if (cfg.sampling && still && r.verdict == Verdict.ACCEPTED && ref != null) {
+            return r.copy(distFromRecordedM = d, stayPoint = null, stationarySample = r.state == MotionState.STATIONARY_CONFIRMED)
+        }
+        if (d != null && d < cfg.movementThresholdM) {
+            val sample = cfg.sampling && r.verdict == Verdict.ACCEPTED && r.state == MotionState.STATIONARY_CONFIRMED
+            return r.copy(distFromRecordedM = d, stayPoint = null, stationarySample = sample)
+        }
         val stay = r.stayPoint?.takeIf { ref != null && it.elapsedMs - ref.elapsedMs >= cfg.stayPointMinAgeMs }
         lastRecorded = o
         recordedCount++
@@ -366,7 +409,7 @@ class MotionStateMachine(val cfg: MotionConfig = MotionConfig()) {
                         state = MotionState.STATIONARY_CONFIRMED
                         return "STATIONARY_CANDIDATE->STATIONARY_CONFIRMED"
                     }
-                } else if (d >= cfg.movementThresholdM) {
+                } else if (d >= cfg.movementThresholdM + cfg.departureMarginM) {
                     resetToMoving()
                     return "STATIONARY_CANDIDATE->MOVING(CANDIDATE_RESET_MOVEMENT)"
                 } else {
@@ -398,7 +441,7 @@ class MotionStateMachine(val cfg: MotionConfig = MotionConfig()) {
     private fun farFromAnchor(p: Observation): Boolean {
         val a = anchor ?: return false
         // Movement must exceed both the threshold and the reading's own reported error, otherwise it cannot be told from noise.
-        return distance(a, p) > max(cfg.movementThresholdM, p.accuracy)
+        return distance(a, p) > max(cfg.movementThresholdM + cfg.departureMarginM, p.accuracy)
     }
 
     /**

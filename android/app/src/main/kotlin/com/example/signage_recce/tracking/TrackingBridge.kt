@@ -22,7 +22,9 @@ class TrackingBridge(private val ctx: Context, messenger: BinaryMessenger) {
                         if (user.isEmpty() || ids.isEmpty()) { result.success(false); return@setMethodCallHandler }
                         TrackingService.start(ctx, user, call.argument<String>("deviceId") ?: "", (call.argument<Number>("intervalMs") ?: 600000).toLong(), ids, call.argument<String>("baseUrl") ?: "", call.argument<String>("grant") ?: "",
                             // Additive: older app builds send no captureMode -> INTERVAL (the 10-minute capture, unchanged).
-                            CaptureMode.parse(call.argument<String>("captureMode")))
+                            CaptureMode.parse(call.argument<String>("captureMode")),
+                            // Additive: no configVersion (older app build / older server) -> 1 (original motion rules).
+                            (call.argument<Number>("configVersion") ?: 1).toInt())
                         result.success(true)
                     }
                     "stop" -> { TrackingService.stop(ctx); result.success(true) }

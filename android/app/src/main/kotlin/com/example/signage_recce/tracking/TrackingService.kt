@@ -32,6 +32,7 @@ import com.example.signage_recce.tracking.motion.CaptureMode
 import com.example.signage_recce.tracking.motion.CaptureTiming
 import com.example.signage_recce.tracking.motion.Decision
 import com.example.signage_recce.tracking.motion.MotionCapture
+import com.example.signage_recce.tracking.motion.MotionConfig
 import com.example.signage_recce.tracking.motion.MotionState
 import com.example.signage_recce.tracking.motion.Monitoring
 import com.example.signage_recce.tracking.motion.Observation
@@ -96,6 +97,15 @@ class TrackingService : Service(), TrackingUploader.Listener {
     private var skippedCount = 0
     /** Last confirmed motion state reported in a status note (Period View); reset when a capture loop starts. */
     private var lastNoteState: String? = null
+    /** Server-issued tracking config version (1 = original rules, 2 = 25 m / 20 s stationary sampling). Unknown = 1. */
+    private var configVersion = 1
+    private var appliedVersion = 1
+    /** v2: newest stationary sample (event id + reading) not yet sent as a STAY_UPDATE point. */
+    private var lastStay: Pair<String, Location>? = null
+    /** v2: elapsed time the stay-update clock runs from (stop confirmation or last stay update); 0 = not stationary. */
+    private var stayUpdateBase = 0L
+    /** Wall time of the last 10-minute safety reconciliation. */
+    private var lastReconcileAt = 0L
 
     private val motionListener = object : LocationListener {
         override fun onLocationChanged(l: Location) = onMotionLocation(l)
@@ -182,6 +192,7 @@ class TrackingService : Service(), TrackingUploader.Listener {
                 if (mode == CaptureMode.MOTION) motionBackstop()
                 else if (SystemClock.elapsedRealtime() - lastAcqAt > intervalMs * 8 / 10) acquire()
                 scheduleAlarm()
+                reconcile()
                 // Phase 3e: heartbeats still waiting on the phone (e.g. written while the Handler was held back) leave now.
                 uploadPendingHeartbeats()
                 return START_STICKY
@@ -198,6 +209,7 @@ class TrackingService : Service(), TrackingUploader.Listener {
                     .putBoolean("needsGrant", false)
                     .putLong("intervalMs", intent.getLongExtra("intervalMs", intervalMs))
                     .putString("captureMode", CaptureMode.parse(intent.getStringExtra("captureMode")).name)
+                    .putInt("configVersion", intent.getIntExtra("configVersion", 1))
                     .putString("sessions", intent.getStringExtra("sessions") ?: "[]")
                     .apply()
             }
@@ -212,6 +224,7 @@ class TrackingService : Service(), TrackingUploader.Listener {
         baseUrl = prefs.getString("baseUrl", "") ?: ""
         grant = prefs.getString("grant", "") ?: ""
         mode = CaptureMode.parse(prefs.getString("captureMode", null))
+        configVersion = prefs.getInt("configVersion", 1)
         intervalMs = CaptureTiming.intervalMs(mode, prefs.getLong("intervalMs", intervalMs))
         sessions = try { JSONArray(prefs.getString("sessions", "[]")) } catch (_: Exception) { JSONArray() }
         if (sessions.length() == 0 || user.isEmpty()) {
@@ -233,7 +246,7 @@ class TrackingService : Service(), TrackingUploader.Listener {
             handler.removeCallbacks(capturePoll)
             handler.postDelayed(capturePoll, OnDemandCapture.POLL_MS)
             TrackingWatchdogJob.schedule(this) // brings the service back if Android ends the process while sessions are active
-        } else if (appliedMode != mode) {
+        } else if (appliedMode != mode || (mode == CaptureMode.MOTION && appliedVersion != configVersion)) {
             // The app asked for the other mode while tracking runs: only the capture loop changes (sessions, queue, upload stay).
             stopCapture()
             startCapture()
@@ -387,8 +400,10 @@ class TrackingService : Service(), TrackingUploader.Listener {
     private fun startCapture() {
         appliedMode = mode
         if (mode == CaptureMode.MOTION) {
-            val m = MotionCapture()
+            appliedVersion = configVersion
+            val m = MotionCapture(MotionConfig.forVersion(configVersion))
             motion = m
+            lastStay = null; stayUpdateBase = 0L
             motionApplied = Monitoring.NONE
             lastObservedAt = 0L; lastHeartbeatAt = 0L; lastNoteState = null; lastValid = null
             acceptedCount = 0; rejectedCount = 0; skippedCount = 0
@@ -434,9 +449,10 @@ class TrackingService : Service(), TrackingUploader.Listener {
         try { lm.removeUpdates(motionListener) } catch (_: Exception) {}
         motionApplied = Monitoring.NONE
         if (target == Monitoring.NONE) return
-        val every = CaptureTiming.monitoringIntervalMs(target)
+        val every = CaptureTiming.monitoringIntervalMs(target, motion?.cfg ?: MotionConfig())
         val providers = when (target) {
-            Monitoring.HIGH_ACCURACY -> listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+            // v2 stationary sampling asks GPS + network too (approved 2026-12-24), only at the 20 s stationary rate.
+            Monitoring.HIGH_ACCURACY, Monitoring.STATIONARY_SAMPLING -> listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
             else -> if (lm.allProviders.contains(LocationManager.NETWORK_PROVIDER) && netOn()) listOf(LocationManager.NETWORK_PROVIDER) else listOf(LocationManager.PASSIVE_PROVIDER)
         }
         try {
@@ -495,6 +511,12 @@ class TrackingService : Service(), TrackingUploader.Listener {
         step.outcome.stayPoint?.let { stay -> lastValid?.takeIf { it.first == stay.eventId }?.let { record(it.second, "SCHEDULED", it.first, "STATIONARY") } }
         if (step.record) record(l, step.captureReason ?: "SCHEDULED", o.eventId)
         if (step.valid) lastValid = o.eventId to l
+        if (step.outcome.stationarySample) {
+            // v2: kept on the phone; only the newest one leaves as a STAY_UPDATE point (see stayUpdate()).
+            TrackingStationarySamples.append(this, user, o.eventId, o.wallMs, o.lat, o.lng, o.accuracy, o.provider, sessions)
+            lastStay = o.eventId to l
+        }
+        if (m.machine.state != MotionState.STATIONARY_CONFIRMED) { lastStay = null; stayUpdateBase = 0L }
         noteState(o.wallMs, StateNotes.movementValidated(step.record, step.outcome.reason))
         applyMonitoring(step.monitoring)
     }
@@ -513,6 +535,8 @@ class TrackingService : Service(), TrackingUploader.Listener {
         }
         val t = m.onTick(SystemClock.elapsedRealtime())
         noteRecovery(t)
+        stayUpdate(m)
+        reconcile()
         if (t.heartbeat) {
             // Status only: no location is read, no coordinate is reused, nothing enters the GPS queue.
             val now = System.currentTimeMillis()
@@ -554,6 +578,35 @@ class TrackingService : Service(), TrackingUploader.Listener {
         }
         if (p.getBoolean("gpsRecovering", false) != t.recovering) e.putBoolean("gpsRecovering", t.recovering)
         e.apply()
+    }
+
+    /**
+     * v2 stay update: while confirmed stationary, the newest stationary sample is stored as ONE point (captureReason STAY_UPDATE) every
+     * [MotionConfig.stayUpdateMs] (10 min), so the server and web see the person is still there. It is a real reading with its own
+     * time; when no usable reading arrived since the last update nothing is sent (no coordinate is reused or invented).
+     */
+    private fun stayUpdate(m: MotionCapture) {
+        if (!m.cfg.sampling || m.machine.state != MotionState.STATIONARY_CONFIRMED) { stayUpdateBase = 0L; return }
+        val now = SystemClock.elapsedRealtime()
+        if (stayUpdateBase == 0L) { stayUpdateBase = now; return }
+        if (now - stayUpdateBase < m.cfg.stayUpdateMs) return
+        stayUpdateBase = now
+        val stay = lastStay ?: return
+        lastStay = null
+        record(stay.second, "STAY_UPDATE", stay.first, "STATIONARY")
+    }
+
+    /**
+     * 10-minute safety reconciliation: when points or heartbeats still wait on the phone (an upload that never ran, a network callback
+     * that never came), one upload is started. Immediate upload stays the normal path; this never runs during a retry backoff, and the
+     * server's eventId rule keeps a repeated point from being stored twice.
+     */
+    private fun reconcile() {
+        if (user.isEmpty()) return
+        val now = System.currentTimeMillis()
+        if (now - lastReconcileAt < RECONCILE_MS) return
+        lastReconcileAt = now
+        if (!retryScheduled && (TrackingInbox.count(this, user) > 0 || TrackingHeartbeats.count(this, user) > 0)) upload()
     }
 
     /** Alarm backstop in MOTION: re-applies the location request when the loop was held back (Doze); never reads a location itself. */
@@ -779,9 +832,11 @@ class TrackingService : Service(), TrackingUploader.Listener {
         const val MAX_FIX_AGE_MS = 24 * 3600_000L
         /** MOTION health tick (timer confirmation, heartbeat check, loop-alive mark). Never requests a location by itself. */
         const val MOTION_TICK_MS = 30_000L
+        /** Safety reconciliation of waiting points / heartbeats (approved 10 min; immediate upload stays the main path). */
+        const val RECONCILE_MS = 10 * 60_000L
 
-        fun start(ctx: Context, user: String, deviceId: String, intervalMs: Long, sessionIds: List<String>, baseUrl: String, grant: String, captureMode: CaptureMode = CaptureMode.INTERVAL) {
-            val i = Intent(ctx, TrackingService::class.java).setAction(ACTION_START)
+        fun start(ctx: Context, user: String, deviceId: String, intervalMs: Long, sessionIds: List<String>, baseUrl: String, grant: String, captureMode: CaptureMode = CaptureMode.INTERVAL, configVersion: Int = 1) {
+            val i = Intent(ctx, TrackingService::class.java).setAction(ACTION_START).putExtra("configVersion", configVersion)
                 .putExtra("user", user).putExtra("deviceId", deviceId).putExtra("intervalMs", intervalMs).putExtra("captureMode", captureMode.name)
                 .putExtra("sessions", JSONArray(sessionIds).toString()).putExtra("baseUrl", baseUrl).putExtra("grant", grant)
             ContextCompat.startForegroundService(ctx, i)
@@ -828,6 +883,8 @@ class TrackingService : Service(), TrackingUploader.Listener {
                 "lastDistanceM" to (if (mine && p.contains("lastDistanceM")) p.getInt("lastDistanceM", 0) else null),
                 "lastAccuracyM" to (if (mine && p.contains("lastAccuracyM")) p.getInt("lastAccuracyM", 0) else null),
                 "pendingHeartbeats" to TrackingHeartbeats.count(ctx, user),
+                "configVersion" to (if (mine) p.getInt("configVersion", 1) else 1),
+                "stationarySamples" to TrackingStationarySamples.count(ctx, user),
                 // GPS recovery (status only): a temporary high-accuracy burst runs / last one started / how many in this run, and a
                 // weaker location source (PASSIVE_ONLY | NETWORK_ONLY) when the phone has no better one.
                 "gpsRecovering" to (mine && p.getBoolean("gpsRecovering", false)),

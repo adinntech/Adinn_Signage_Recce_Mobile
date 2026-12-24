@@ -38,6 +38,7 @@ object CaptureTiming {
     fun monitoringIntervalMs(m: Monitoring, cfg: MotionConfig = MotionConfig()): Long = when (m) {
         Monitoring.HIGH_ACCURACY -> cfg.movingIntervalMs
         Monitoring.LOW_POWER -> cfg.lowPowerIntervalMs
+        Monitoring.STATIONARY_SAMPLING -> cfg.stationarySampleMs ?: cfg.lowPowerIntervalMs
         Monitoring.NONE -> 0L
     }
 

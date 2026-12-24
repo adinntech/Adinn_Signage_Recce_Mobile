@@ -18,6 +18,19 @@ bool isLostAnswer(ApiException e) => e.statusCode == null || e.statusCode! >= 50
 class ProjectLifecycleController extends ChangeNotifier {
   ProjectLifecycleController(this._api, {UploadQueue? queue, TrackingController? tracking}) : _queue = queue, _tracking = tracking {
     _tracking?.onSessionsEnded = (_) => unawaited(loadAll()); // Operations ended it (or another phone did): the server answer is the truth
+    _tracking?.onResumed = resumed;
+  }
+
+  DateTime? _lastResumeLoad;
+
+  /// App back in front: the server's session state is read again (at most once per 30 s), so a session the server already ended
+  /// (automatic End at 21:30, Force End, End on another phone) stops showing as running and the tracking service is stopped through
+  /// the normal sync. Nothing is started, ended or invented here.
+  void resumed() {
+    final now = DateTime.now();
+    if (_lastResumeLoad != null && now.difference(_lastResumeLoad!) < const Duration(seconds: 30)) return;
+    _lastResumeLoad = now;
+    unawaited(loadAll(silent: true));
   }
 
   final RecceApi _api;
