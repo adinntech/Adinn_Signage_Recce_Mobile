@@ -75,4 +75,7 @@ dependencies {
 
     // Test-only: JVM unit tests for the Phase 2 GPS proof-of-concept state machine (no effect on the shipped app).
     testImplementation("junit:junit:4.13.2")
+    // Test-only: a real org.json for JVM unit tests of the tracking queue files (the Android stub throws). Already in the local Gradle
+    // cache; not part of the shipped app (Android provides org.json itself).
+    testImplementation("org.json:json:20180813")
 }
