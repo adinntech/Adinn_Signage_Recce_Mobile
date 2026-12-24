@@ -197,6 +197,32 @@ class MotionStateMachine(val cfg: MotionConfig = MotionConfig()) {
             else -> Monitoring.HIGH_ACCURACY
         }
 
+    /**
+     * F1: a confirmed stop that survives a service / process restart. Only this is carried over; every other state restarts fresh
+     * (a moving or not-yet-confirmed person gets a new first point, never a line across the unknown gap).
+     */
+    data class StopSnapshot(val anchor: Observation, val lastRecorded: Observation, val sinceElapsedMs: Long)
+
+    /** The current confirmed stop, or null when the person is not confirmed stationary (nothing to carry over). */
+    fun stopSnapshot(): StopSnapshot? {
+        val a = anchor
+        val r = lastRecorded
+        return if (state == MotionState.STATIONARY_CONFIRMED && a != null && r != null) StopSnapshot(a, r, candidateSince) else null
+    }
+
+    private var restoredStop: StopSnapshot? = null
+    val restorePending: Boolean get() = restoredStop != null
+
+    /**
+     * F1: offers a saved stop to a NEW engine (INITIALIZING only). Nothing changes yet: the first fresh accurate reading decides.
+     * Inside the stop radius -> the stop continues (same anchor and start, no new point). Anywhere else -> dropped, normal first fix.
+     */
+    fun restoreStop(s: StopSnapshot): Boolean {
+        if (state != MotionState.INITIALIZING) return false
+        restoredStop = s
+        return true
+    }
+
     val stationarySinceElapsedMs: Long?
         get() = if (state == MotionState.STATIONARY_CANDIDATE || state == MotionState.STATIONARY_CONFIRMED) candidateSince else null
 
@@ -297,6 +323,20 @@ class MotionStateMachine(val cfg: MotionConfig = MotionConfig()) {
 
         // First reading after start or after an interruption: a new anchor of knowledge, never bridged to older points.
         if (state == MotionState.INITIALIZING || state == MotionState.RESUMED) {
+            val saved = restoredStop
+            restoredStop = null
+            if (saved != null && state == MotionState.INITIALIZING && o.elapsedMs >= saved.anchor.elapsedMs &&
+                distance(saved.anchor, o) <= cfg.stationaryRadiusM
+            ) {
+                // F1: a fresh reading at the saved stop -> the stop continues; no point is recorded (lastRecorded is the saved one).
+                lastAccepted = o; anchor = saved.anchor; candidateSince = saved.sinceElapsedMs; support = cfg.minSupportPoints
+                suspect = null; bandStrikes = 0
+                lastRecorded = saved.lastRecorded
+                state = MotionState.STATIONARY_CONFIRMED
+                heartbeatBaseMs = o.elapsedMs
+                recoveryBaseMs = o.elapsedMs; recoveryUntilMs = null
+                return out(Verdict.ACCEPTED, "RESTORED_STOP", "${before}->STATIONARY_CONFIRMED")
+            }
             val reason = if (state == MotionState.INITIALIZING) "FIRST_FIX" else "RESUMED_FIRST_FIX"
             lastAccepted = o; anchor = null; suspect = null; support = 0; bandStrikes = 0
             state = MotionState.MOVING
@@ -371,6 +411,7 @@ class MotionStateMachine(val cfg: MotionConfig = MotionConfig()) {
         require(kind == MotionState.INTERRUPTED || kind == MotionState.GPS_UNAVAILABLE || kind == MotionState.PERMISSION_DENIED)
         val t = "${state}->${kind}($reason)"
         state = kind
+        restoredStop = null
         anchor = null; suspect = null; support = 0; bandStrikes = 0; heartbeatBaseMs = null
         recoveryBaseMs = null; recoveryUntilMs = null
         return t
@@ -380,6 +421,7 @@ class MotionStateMachine(val cfg: MotionConfig = MotionConfig()) {
     fun resume(): String {
         val t = "${state}->RESUMED"
         state = MotionState.RESUMED
+        restoredStop = null
         lastAccepted = null; anchor = null; suspect = null; support = 0; bandStrikes = 0; heartbeatBaseMs = null
         recoveryBaseMs = null; recoveryUntilMs = null
         lastRecorded = null // the first reading after a gap is recorded fresh, never measured across the gap

@@ -149,28 +149,67 @@ class TrackingStorageTest {
         assertEquals(ids.size, ids.toSet().size)
     }
 
+    // F2 (2026-12-24): stored stationary samples are never deleted; at the limit new readings are refused and reported.
     @Test
-    fun stationarySamplesAreValidLinesCountedAndTrimmedToTheNewest() {
+    fun stationarySamplesAreValidLinesCountedAndNeverTrimmed() {
         val d = tmpDir()
-        val n = TrackingStationarySamples.MAX_KEPT + 400
-        repeat(n) { TrackingStationarySamples.appendIn(d, "s1", "e$it", 1_000L * it, 9.99, 78.03, 8.0, "gps", JSONArray().put("sess")) }
+        val max = TrackingStationarySamples.MAX_KEPT
+        val results = (0 until max + 400).map { TrackingStationarySamples.appendIn(d, "s1", "e$it", 1_000L * it, 9.99, 78.03, 8.0, "gps", JSONArray().put("sess")) }
         val all = lines(File(d, "stationary_s1.jsonl")).map { JSONObject(it) }
-        assertTrue(all.size <= TrackingStationarySamples.MAX_KEPT + 400)
-        assertEquals("e${n - 1}", all.last().getString("eventId"))
+        assertEquals(max, all.size)
+        assertEquals("e0", all.first().getString("eventId")) // the oldest sample is still there
+        assertEquals("e${max - 1}", all.last().getString("eventId"))
+        assertEquals(max, results.count { it == TrackingStationarySamples.Append.SAVED })
+        assertEquals(400, results.count { it == TrackingStationarySamples.Append.FULL })
         assertEquals(all.size, TrackingStationarySamples.countIn(d, "s1"))
         assertEquals("sess", all.first().getJSONArray("sessionIds").getString(0))
     }
 
     @Test
-    fun stationarySampleTrimStillBoundsTheFileAfterARestartLikeState() {
+    fun aBigFileFromAnEarlierVersionIsKeptWholeAfterRestart() {
         val d = tmpDir()
-        // A big file left by an earlier process (no counters in memory for it): the first append scans and trims it once.
         val f = File(d, "stationary_s2.jsonl")
         f.writeText((0 until 3000).joinToString("\n") { JSONObject().put("eventId", "old$it").toString() } + "\n")
-        TrackingStationarySamples.appendIn(d, "s2", "new", 1L, 9.9, 78.0, 5.0, "network", JSONArray())
+        assertEquals(TrackingStationarySamples.Append.FULL, TrackingStationarySamples.appendIn(d, "s2", "new", 1L, 9.9, 78.0, 5.0, "network", JSONArray()))
         val kept = lines(f)
-        assertEquals(TrackingStationarySamples.MAX_KEPT, kept.size)
-        assertEquals("new", JSONObject(kept.last()).getString("eventId"))
+        assertEquals(3000, kept.size)
+        assertEquals("old0", JSONObject(kept.first()).getString("eventId"))
+    }
+
+    @Test
+    fun samplesSurviveRestartAndStayPerPerson() {
+        val d = tmpDir()
+        repeat(5) { TrackingStationarySamples.appendIn(d, "userA", "a$it", 1L, 9.9, 78.0, 5.0, "gps", JSONArray().put("s1")) }
+        repeat(3) { TrackingStationarySamples.appendIn(d, "userB", "b$it", 1L, 9.9, 78.0, 5.0, "gps", JSONArray().put("s9")) }
+        // another user signing in / a session ending writes nothing that touches A's file
+        assertEquals(5, lines(File(d, "stationary_userA.jsonl")).size)
+        assertEquals(3, lines(File(d, "stationary_userB.jsonl")).size)
+        assertEquals(TrackingStationarySamples.Append.NO_USER, TrackingStationarySamples.appendIn(d, "", "x", 1L, 9.9, 78.0, 5.0, "gps", JSONArray()))
+    }
+
+    @Test
+    fun storageErrorLeavesStoredSamplesAndIsReported() {
+        val d = tmpDir()
+        TrackingStationarySamples.appendIn(d, "s3", "ok", 1L, 9.9, 78.0, 5.0, "gps", JSONArray())
+        val f = File(d, "stationary_s3.jsonl")
+        assertTrue(f.setReadOnly())
+        try {
+            val r = TrackingStationarySamples.appendIn(d, "s3", "fails", 2L, 9.9, 78.0, 5.0, "gps", JSONArray())
+            assertEquals(TrackingStationarySamples.Append.STORAGE_ERROR, r)
+            assertEquals(listOf("ok"), lines(f).map { JSONObject(it).getString("eventId") })
+        } finally { f.setWritable(true) }
+        assertEquals(TrackingStationarySamples.Append.SAVED, TrackingStationarySamples.appendIn(d, "s3", "again", 3L, 9.9, 78.0, 5.0, "gps", JSONArray()))
+        assertEquals(2, TrackingStationarySamples.countIn(d, "s3"))
+    }
+
+    @Test
+    fun concurrentAppendsKeepEveryLineAndAnExactCount() {
+        val d = tmpDir()
+        val ts = (0 until 4).map { t -> Thread { repeat(100) { TrackingStationarySamples.appendIn(d, "s4", "t${t}_$it", 1L, 9.9, 78.0, 5.0, "gps", JSONArray()) } } }
+        ts.forEach { it.start() }; ts.forEach { it.join() }
+        val ids = lines(File(d, "stationary_s4.jsonl")).map { JSONObject(it).getString("eventId") }
+        assertEquals(400, ids.size); assertEquals(400, ids.toSet().size)
+        assertEquals(400, TrackingStationarySamples.countIn(d, "s4"))
     }
 
     // ---------------------------------------------------------------- ordered, bounded disk writer

@@ -467,10 +467,21 @@ class RecceApi {
         return [for (final e in (d is List ? d : const [])) if (e is Map) ProjectLifecycle.fromJson(Map<String, dynamic>.from(e))];
       });
   Future<ProjectLifecycle> projectLifecycle(String projectId) => _run(() async => ProjectLifecycle.fromJson(_data(await _dio.get<dynamic>('/recce/projects/$projectId/lifecycle'))));
-  Future<ProjectLifecycle> startProject(String projectId, {required String idempotencyKey, required double lat, required double lng, required double accuracy, DateTime? deviceTime, String? deviceId}) => _run(() async => ProjectLifecycle.fromJson(_data(await _dio.post<dynamic>(
-        '/recce/projects/$projectId/lifecycle/start',
-        data: {'idempotencyKey': idempotencyKey, 'gps': {'lat': lat, 'lng': lng, 'accuracy': accuracy, if (deviceTime != null) 'deviceTime': deviceTime.toUtc().toIso8601String()}, 'deviceId': ?deviceId},
-      ))));
+  /// Highest tracking config version this app's native engine runs (F3). The server decides each session's version from it, the
+  /// person's grant and the server setting; it is only a capability, never a claim that the session IS v2.
+  static const int supportedTrackingConfigVersion = 2;
+
+  Future<ProjectLifecycle> startProject(String projectId, {required String idempotencyKey, required double lat, required double lng, required double accuracy, DateTime? deviceTime, String? deviceId}) => _run(() async {
+        Map<String, dynamic> body(bool withVersion) => {'idempotencyKey': idempotencyKey, 'gps': {'lat': lat, 'lng': lng, 'accuracy': accuracy, if (deviceTime != null) 'deviceTime': deviceTime.toUtc().toIso8601String()}, 'deviceId': ?deviceId, if (withVersion) 'trackingConfigVersion': supportedTrackingConfigVersion};
+        final path = '/recce/projects/$projectId/lifecycle/start';
+        try {
+          return ProjectLifecycle.fromJson(_data(await _dio.post<dynamic>(path, data: body(true))));
+        } on DioException catch (e) {
+          // An older server refuses the unknown field (strict body, 422): the same request (same idempotency key) once more without it.
+          if (e.response?.statusCode != 422 || !'${e.response?.data}'.contains('trackingConfigVersion')) rethrow;
+          return ProjectLifecycle.fromJson(_data(await _dio.post<dynamic>(path, data: body(false))));
+        }
+      });
   /// End / Complete & End. [gps] is a FRESH reading taken for this End; without one the reason it could not be read is sent instead
   /// ([locationUnavailable]), never the Start location.
   Map<String, dynamic> _endBody(String key, Map<String, dynamic>? gps, Map<String, dynamic>? unavailable, String? deviceId) => {

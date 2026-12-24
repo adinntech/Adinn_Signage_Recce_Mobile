@@ -35,6 +35,8 @@ import com.example.signage_recce.tracking.motion.MotionCapture
 import com.example.signage_recce.tracking.motion.MotionConfig
 import com.example.signage_recce.tracking.motion.MotionState
 import com.example.signage_recce.tracking.motion.Monitoring
+import com.example.signage_recce.tracking.motion.MotionStopStore
+import com.example.signage_recce.tracking.motion.StopSaver
 import com.example.signage_recce.tracking.motion.Observation
 import com.example.signage_recce.tracking.motion.StateNotes
 import org.json.JSONArray
@@ -425,6 +427,7 @@ class TrackingService : Service(), TrackingUploader.Listener {
             val m = MotionCapture(MotionConfig.forVersion(configVersion))
             motion = m
             lastStay = null; stayUpdateBase = 0L
+            restoreStop(m)
             motionApplied = Monitoring.NONE
             lastObservedAt = 0L; lastHeartbeatAt = 0L; lastNoteState = null; lastValid = null
             acceptedCount = 0; rejectedCount = 0; skippedCount = 0
@@ -535,10 +538,15 @@ class TrackingService : Service(), TrackingUploader.Listener {
         if (step.outcome.stationarySample) {
             // v2: kept on the phone; only the newest one leaves as a STAY_UPDATE point (see stayUpdate()).
             val u = user; val ids = sessions
-            disk.submit { TrackingStationarySamples.append(this, u, o.eventId, o.wallMs, o.lat, o.lng, o.accuracy, o.provider, ids) }
+            val queued = disk.submit {
+                val r = TrackingStationarySamples.append(this, u, o.eventId, o.wallMs, o.lat, o.lng, o.accuracy, o.provider, ids)
+                if (r != TrackingStationarySamples.Append.SAVED) noteSampleProblem(r)
+            }
+            if (!queued) noteSampleProblem(TrackingStationarySamples.Append.QUEUE_FULL)
             lastStay = o.eventId to l
         }
         if (m.machine.state != MotionState.STATIONARY_CONFIRMED) { lastStay = null; stayUpdateBase = 0L }
+        persistStop(m, o)
         noteState(o.wallMs, StateNotes.movementValidated(step.record, step.outcome.reason))
         applyMonitoring(step.monitoring)
     }
@@ -614,6 +622,50 @@ class TrackingService : Service(), TrackingUploader.Listener {
      * [MotionConfig.stayUpdateMs] (10 min), so the server and web see the person is still there. It is a real reading with its own
      * time; when no usable reading arrived since the last update nothing is sent (no coordinate is reused or invented).
      */
+    /* --------------------------------------- F1: confirmed stop across a restart --------------------------------------- */
+
+    private val stopSaver = StopSaver(
+        submit = { job -> disk.submit(job) },
+        store = { raw ->
+            val e = getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+            (if (raw == null) e.remove(STOP_KEY) else e.putString(STOP_KEY, raw)).commit()
+        },
+        refreshMs = STOP_REFRESH_MS,
+    )
+
+    private fun stopIdentity() = MotionStopStore.Identity(user, deviceId, MotionStopStore.sessionsOf(sessions), configVersion)
+
+    /** Offers a saved confirmed stop to the new engine; the first fresh accurate reading decides (see MotionStateMachine.restoreStop). */
+    private fun restoreStop(m: MotionCapture) {
+        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        val r = MotionStopStore.decode(prefs.getString(STOP_KEY, null), stopIdentity(), System.currentTimeMillis(), SystemClock.elapsedRealtime())
+        stopSaver.stop()
+        val e = prefs.edit()
+        when (r) {
+            is MotionStopStore.Result.Restored -> { m.machine.restoreStop(r.snapshot); stopSaver.adoptStored(); e.putString("stopRestore", "OFFERED") }
+            is MotionStopStore.Result.Refused -> e.remove(STOP_KEY).putString("stopRestore", r.reason)
+        }
+        e.apply()
+    }
+
+    /** Saves the confirmed stop on change (and every 5 min while it lasts); clears it when the person is no longer at a stop. */
+    private fun persistStop(m: MotionCapture, o: Observation) {
+        if (m.machine.restorePending) return // a poor reading decided nothing yet: keep the stored stop as it is
+        stopSaver.onReading(m.machine.stopSnapshot(), o.elapsedMs) { snap ->
+            MotionStopStore.encode(snap, stopIdentity(), o.elapsedMs, System.currentTimeMillis(), SystemClock.elapsedRealtime())
+        }
+    }
+
+    /**
+     * F2: a stationary sample that could not be kept is never hidden. Counted per reason in prefs (no coordinate); the samples
+     * already stored are never deleted to make room.
+     */
+    private fun noteSampleProblem(r: TrackingStationarySamples.Append) {
+        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        val k = "samplesNotKept_${r.name}"
+        prefs.edit().putInt(k, prefs.getInt(k, 0) + 1).putLong("samplesNotKeptAt", System.currentTimeMillis()).apply()
+    }
+
     private fun stayUpdate(m: MotionCapture) {
         if (!m.cfg.sampling || m.machine.state != MotionState.STATIONARY_CONFIRMED) { stayUpdateBase = 0L; return }
         val now = SystemClock.elapsedRealtime()
@@ -816,8 +868,9 @@ class TrackingService : Service(), TrackingUploader.Listener {
     }
 
     private fun stopTracking() {
+        stopSaver.stop()
         // The upload permission ends with tracking; points still waiting stay in the queue for the app to take over.
-        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("active", false).putString("grant", "").remove("tickAt").remove("interruptedFrom").remove("interruptedTo").remove("motionState").apply()
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("active", false).putString("grant", "").remove("tickAt").remove("interruptedFrom").remove("interruptedTo").remove("motionState").remove(STOP_KEY).apply()
         TrackingWatchdogJob.cancel(this)
         teardown()
         try {
@@ -840,6 +893,8 @@ class TrackingService : Service(), TrackingUploader.Listener {
     }
 
     companion object {
+        const val STOP_KEY = "motionStop"
+        const val STOP_REFRESH_MS = 5L * 60_000L
         /** True while this service object exists in this process (false after process death: a fresh process starts with false). */
         @Volatile @JvmStatic var running = false
         const val PREFS = "tracking_native"
@@ -917,6 +972,12 @@ class TrackingService : Service(), TrackingUploader.Listener {
                 "pendingHeartbeats" to TrackingHeartbeats.count(ctx, user),
                 "configVersion" to (if (mine) p.getInt("configVersion", 1) else 1),
                 "stationarySamples" to TrackingStationarySamples.count(ctx, user),
+                // F1 / F2 diagnostics (counts only, no coordinates): why a stationary sample was not kept, and the last stop restore result.
+                "samplesNotKeptFull" to (if (mine) p.getInt("samplesNotKept_FULL", 0) else 0),
+                "samplesNotKeptStorage" to (if (mine) p.getInt("samplesNotKept_STORAGE_ERROR", 0) else 0),
+                "samplesNotKeptQueue" to (if (mine) p.getInt("samplesNotKept_QUEUE_FULL", 0) else 0),
+                "samplesNotKeptAt" to (if (mine) p.getLong("samplesNotKeptAt", 0L) else 0L),
+                "stopRestore" to (if (mine) p.getString("stopRestore", null) else null),
                 // GPS recovery (status only): a temporary high-accuracy burst runs / last one started / how many in this run, and a
                 // weaker location source (PASSIVE_ONLY | NETWORK_ONLY) when the phone has no better one.
                 "gpsRecovering" to (mine && p.getBoolean("gpsRecovering", false)),
