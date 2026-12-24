@@ -19,6 +19,8 @@ object TrackingHeartbeats {
     private val lock = Any()
     private val safe = Regex("[^A-Za-z0-9_-]")
     const val MAX_KEPT = 500
+    /** Heartbeats per file (by path), kept under [lock] (exact: every write goes through this object); re-read once after a restart. */
+    private val counts = HashMap<String, Int>()
 
     private fun file(ctx: Context, user: String): File =
         File(File(ctx.filesDir, "tracking_native").also { it.mkdirs() }, "heartbeat_${user.replace(safe, "_")}.jsonl")
@@ -44,7 +46,8 @@ object TrackingHeartbeats {
             val tmp = File(f.path + ".tmp")
             tmp.writeText(all.joinToString("\n") + "\n")
             if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
-        } catch (_: Exception) { /* a heartbeat note must never disturb capture */ }
+            counts[f.path] = all.size
+        } catch (_: Exception) { counts.remove(file(ctx, user).path) /* a heartbeat note must never disturb capture */ }
     }
 
     /** The oldest [max] heartbeats (copies). */
@@ -60,14 +63,17 @@ object TrackingHeartbeats {
             val f = file(ctx, user)
             if (!f.exists()) return
             val keep = f.readLines().filter { it.isNotBlank() && (try { JSONObject(it).optString("eventId") } catch (_: Exception) { "" }) !in eventIds }
-            val tmp = File(f.path + ".tmp")
-            tmp.writeText(if (keep.isEmpty()) "" else keep.joinToString("\n") + "\n")
-            if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
+            try {
+                val tmp = File(f.path + ".tmp")
+                tmp.writeText(if (keep.isEmpty()) "" else keep.joinToString("\n") + "\n")
+                if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
+                counts[f.path] = keep.size
+            } catch (_: Exception) { counts.remove(f.path) }
         }
     }
 
     fun count(ctx: Context, user: String): Int = synchronized(lock) {
         val f = file(ctx, user)
-        if (!f.exists()) 0 else f.readLines().count { it.isNotBlank() }
+        counts.getOrPut(f.path) { if (!f.exists()) 0 else f.useLines { s -> s.count { it.isNotBlank() } } }
     }
 }

@@ -1,9 +1,12 @@
 package com.example.signage_recce.tracking
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import com.example.signage_recce.tracking.motion.CaptureMode
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
+import java.util.concurrent.Executors
 
 /** Flutter <-> native: start/update/stop the one device service, drain the hand-over file, read the launch route of a tapped notification. */
 class TrackingBridge(private val ctx: Context, messenger: BinaryMessenger) {
@@ -11,6 +14,18 @@ class TrackingBridge(private val ctx: Context, messenger: BinaryMessenger) {
 
     /** Set by MainActivity when a notification brought the app forward; read once by Flutter. */
     var pendingRoute: String? = null
+
+    /** File reads (status counts, hand-over drain) run here, never on the UI thread; one thread keeps drain -> ack in order. */
+    private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "tracking-bridge").apply { isDaemon = true } }
+    private val main = Handler(Looper.getMainLooper())
+
+    /** Runs [work] on [io] and answers Flutter on the main thread (the MethodChannel result must be used there, exactly once). */
+    private fun offMain(result: MethodChannel.Result, work: () -> Any?) {
+        io.execute {
+            val out = try { Result.success(work()) } catch (e: Exception) { Result.failure(e) }
+            main.post { out.fold({ result.success(it) }, { result.error("TRACKING", it.javaClass.simpleName, null) }) }
+        }
+    }
 
     init {
         channel.setMethodCallHandler { call, result ->
@@ -28,9 +43,9 @@ class TrackingBridge(private val ctx: Context, messenger: BinaryMessenger) {
                         result.success(true)
                     }
                     "stop" -> { TrackingService.stop(ctx); result.success(true) }
-                    "drain" -> result.success(TrackingInbox.drain(ctx, call.argument<String>("userId") ?: ""))
-                    "ack" -> { TrackingInbox.ack(ctx, call.argument<String>("userId") ?: ""); result.success(true) }
-                    "status" -> result.success(TrackingService.status(ctx, call.argument<String>("userId") ?: ""))
+                    "drain" -> { val u = call.argument<String>("userId") ?: ""; offMain(result) { TrackingInbox.drain(ctx, u) } }
+                    "ack" -> { val u = call.argument<String>("userId") ?: ""; offMain(result) { TrackingInbox.ack(ctx, u); true } }
+                    "status" -> { val u = call.argument<String>("userId") ?: ""; offMain(result) { TrackingService.status(ctx, u) } }
                     "takeLaunchRoute" -> { val r = pendingRoute; pendingRoute = null; result.success(r) }
                     else -> result.notImplemented()
                 }

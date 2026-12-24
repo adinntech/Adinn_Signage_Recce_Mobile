@@ -18,13 +18,23 @@ object TrackingStationarySamples {
     /** About 11 hours at one reading per 20 s. */
     const val MAX_KEPT = 2000
     private const val TRIM_SLACK = 200
-    /** Appends since the last size check, per file: the file is read only every [TRIM_SLACK] appends, not on every reading. */
-    private val sinceCheck = HashMap<String, Int>()
+    /**
+     * File size (bytes) at the last line count, per file. The file is scanned only after it grew by [CHECK_BYTES] since then, so no
+     * 20 s reading scans the file. After a process restart the map is empty and the first append scans once: the bound holds across
+     * restarts (the old append counter started from zero again and could let the file grow past the limit).
+     */
+    private val checkedLen = HashMap<String, Long>()
+    /** Lines per file (by path), exact under [lock]; re-read once after a restart. */
+    private val counts = HashMap<String, Int>()
+    /** About [TRIM_SLACK] lines of ~250 bytes. */
+    private const val CHECK_BYTES = 50_000L
 
-    private fun file(ctx: Context, user: String): File =
-        File(File(ctx.filesDir, "tracking_native").also { it.mkdirs() }, "stationary_${user.replace(safe, "_")}.jsonl")
+    private fun fileIn(dir: File, user: String): File = File(dir.also { it.mkdirs() }, "stationary_${user.replace(safe, "_")}.jsonl")
 
-    fun append(ctx: Context, user: String, eventId: String, capturedAtMs: Long, lat: Double, lng: Double, accuracy: Double, provider: String, sessions: JSONArray) {
+    fun append(ctx: Context, user: String, eventId: String, capturedAtMs: Long, lat: Double, lng: Double, accuracy: Double, provider: String, sessions: JSONArray) =
+        appendIn(File(ctx.filesDir, "tracking_native"), user, eventId, capturedAtMs, lat, lng, accuracy, provider, sessions)
+
+    internal fun appendIn(dir: File, user: String, eventId: String, capturedAtMs: Long, lat: Double, lng: Double, accuracy: Double, provider: String, sessions: JSONArray) {
         if (user.isEmpty()) return
         synchronized(lock) {
             try {
@@ -35,24 +45,33 @@ object TrackingStationarySamples {
                     .put("provider", provider.take(30))
                     .put("sessionIds", sessions)
                     .toString()
-                val f = file(ctx, user)
+                val f = fileIn(dir, user)
+                val known = counts[f.path]
                 f.appendText(line + "\n")
-                val n = (sinceCheck[f.path] ?: 0) + 1
-                if (n < TRIM_SLACK) { sinceCheck[f.path] = n; return }
-                sinceCheck[f.path] = 0
-                // Trimming rewrites the file, so it runs only once the slack is used up (not on every 20 s reading).
+                if (known != null) counts[f.path] = known + 1
+                if (f.length() - (checkedLen[f.path] ?: 0L) < CHECK_BYTES) return
+                // Trimming rewrites the file, so it runs only after the file grew by about TRIM_SLACK lines (not on every reading).
                 val lines = f.readLines().filter { it.isNotBlank() }
                 if (lines.size > MAX_KEPT + TRIM_SLACK) {
+                    val kept = lines.takeLast(MAX_KEPT)
                     val tmp = File(f.path + ".tmp")
-                    tmp.writeText(lines.takeLast(MAX_KEPT).joinToString("\n") + "\n")
+                    tmp.writeText(kept.joinToString("\n") + "\n")
                     if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
+                    counts[f.path] = kept.size
+                } else {
+                    counts[f.path] = lines.size
                 }
-            } catch (_: Exception) { /* a local sample must never disturb capture */ }
+                checkedLen[f.path] = f.length()
+            } catch (_: Exception) {
+                counts.remove(fileIn(dir, user).path) /* a local sample must never disturb capture */
+            }
         }
     }
 
-    fun count(ctx: Context, user: String): Int = synchronized(lock) {
-        val f = file(ctx, user)
-        if (!f.exists()) 0 else f.readLines().count { it.isNotBlank() }
+    fun count(ctx: Context, user: String): Int = countIn(File(ctx.filesDir, "tracking_native"), user)
+
+    internal fun countIn(dir: File, user: String): Int = synchronized(lock) {
+        val f = fileIn(dir, user)
+        counts.getOrPut(f.path) { if (!f.exists()) 0 else f.useLines { s -> s.count { it.isNotBlank() } } }
     }
 }

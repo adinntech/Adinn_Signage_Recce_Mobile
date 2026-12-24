@@ -106,6 +106,11 @@ class TrackingService : Service(), TrackingUploader.Listener {
     private var stayUpdateBase = 0L
     /** Wall time of the last 10-minute safety reconciliation. */
     private var lastReconcileAt = 0L
+    /**
+     * All tracking file writes run here, in submission order, off the main thread (location callbacks run on the main looper). A
+     * record that cannot be written stays in memory (bounded) and is written first next time; the trouble is shown in the status.
+     */
+    private val disk = TrackingDiskWriter(onHealth = { h -> noteStorage(h) })
 
     private val motionListener = object : LocationListener {
         override fun onLocationChanged(l: Location) = onMotionLocation(l)
@@ -169,7 +174,7 @@ class TrackingService : Service(), TrackingUploader.Listener {
             override fun grant() = grant
             override fun deviceId() = deviceId
             override fun sessions() = sessions
-            override fun enqueue(line: String) { handler.post { TrackingInbox.append(this@TrackingService, user, line); upload() } }
+            override fun enqueue(line: String) { handler.post { appendQueued(line) } }
         })
         channels()
     }
@@ -360,8 +365,25 @@ class TrackingService : Service(), TrackingUploader.Listener {
             o.put("captureMode", CaptureMode.MOTION.name)
             motion?.let { o.put("motionState", motionState ?: it.backendState()) }
         }
-        TrackingInbox.append(this, user, o.toString())
-        upload()
+        appendQueued(o.toString())
+    }
+
+    /** Queue write on the disk thread (order kept), then the upload starts on the main thread as before. */
+    private fun appendQueued(line: String) {
+        disk.appendRecord(user, line, { u, l -> TrackingInbox.append(this, u, l) }) { handler.post { upload() } }
+    }
+
+    /**
+     * Status only (called on the disk thread; SharedPreferences is thread-safe): the queue file cannot be written now (records wait in
+     * memory) / works again; records given up after a long storage failure are counted with their first and last event id (evidence,
+     * kept as diagnostics; never cleared automatically). Never shown as a GPS problem.
+     */
+    private fun noteStorage(h: TrackingDiskWriter.Health) {
+        val e = getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+        if (h.ok) e.remove("storageError").remove("storageWaiting") else e.putString("storageError", "STORAGE_WRITE_FAILED").putInt("storageWaiting", h.waiting)
+        if (h.lostCount > 0) e.putInt("storageLost", h.lostCount).putString("storageFirstLostId", h.firstLostId).putString("storageLastLostId", h.lastLostId)
+        if (h.skippedJobs > 0) e.putInt("storageSkippedLocal", h.skippedJobs)
+        e.apply()
     }
 
     private fun fault(reason: String, atMs: Long = System.currentTimeMillis()) {
@@ -374,8 +396,7 @@ class TrackingService : Service(), TrackingUploader.Listener {
             .put("at", java.time.Instant.ofEpochMilli(atMs).toString())
             .put("reason", reason)
             .put("sessionIds", sessions)
-        TrackingInbox.append(this, user, o.toString())
-        upload()
+        appendQueued(o.toString())
     }
 
     /**
@@ -513,7 +534,8 @@ class TrackingService : Service(), TrackingUploader.Listener {
         if (step.valid) lastValid = o.eventId to l
         if (step.outcome.stationarySample) {
             // v2: kept on the phone; only the newest one leaves as a STAY_UPDATE point (see stayUpdate()).
-            TrackingStationarySamples.append(this, user, o.eventId, o.wallMs, o.lat, o.lng, o.accuracy, o.provider, sessions)
+            val u = user; val ids = sessions
+            disk.submit { TrackingStationarySamples.append(this, u, o.eventId, o.wallMs, o.lat, o.lng, o.accuracy, o.provider, ids) }
             lastStay = o.eventId to l
         }
         if (m.machine.state != MotionState.STATIONARY_CONFIRMED) { lastStay = null; stayUpdateBase = 0L }
@@ -543,9 +565,8 @@ class TrackingService : Service(), TrackingUploader.Listener {
             lastHeartbeatAt = now
             getSharedPreferences(PREFS, MODE_PRIVATE).edit().putLong("lastHeartbeatAt", now).apply()
             // gpsAt = last usable reading (time only): the server judges GPS health from it, never from the heartbeat time.
-            TrackingHeartbeats.append(this, user, "$deviceId-hb-${UUID.randomUUID()}", now, sessions, m.backendState(), lastObservedAt)
             // Phase 3e: a still phone records no point, so nothing else would send this heartbeat before movement resumes.
-            uploadPendingHeartbeats()
+            appendHeartbeat("$deviceId-hb-${UUID.randomUUID()}", now, m.backendState())
         }
         getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("motionState", m.backendState()).apply()
         noteState(System.currentTimeMillis(), false)
@@ -561,8 +582,16 @@ class TrackingService : Service(), TrackingUploader.Listener {
         if (StateNotes.interrupted(m.machine.state)) { lastNoteState = null; return }
         val state = StateNotes.due(lastNoteState, m.machine.state, movementValidated) ?: return
         lastNoteState = state
-        TrackingHeartbeats.append(this, user, "$deviceId-st-${UUID.randomUUID()}", atMs, sessions, state, lastObservedAt)
-        uploadPendingHeartbeats()
+        appendHeartbeat("$deviceId-st-${UUID.randomUUID()}", atMs, state)
+    }
+
+    /** Heartbeat / state note written on the disk thread; its upload check runs after the write (main thread, as before). */
+    private fun appendHeartbeat(eventId: String, atMs: Long, state: String) {
+        val u = user; val ids = sessions; val gpsAt = lastObservedAt
+        disk.submit {
+            TrackingHeartbeats.append(this, u, eventId, atMs, ids, state, gpsAt)
+            handler.post { uploadPendingHeartbeats() }
+        }
     }
 
     /**
@@ -802,6 +831,9 @@ class TrackingService : Service(), TrackingUploader.Listener {
     override fun onDestroy() {
         running = false
         teardown()
+        // Waiting writes finish first (bounded). Records still unwritten (disk failing) are reported, never hidden.
+        val left = disk.shutdown()
+        if (left > 0) getSharedPreferences(PREFS, MODE_PRIVATE).edit().putInt("storageUnwrittenAtStop", left).apply()
         uploader.shutdown()
         onDemand.stop()
         super.onDestroy()
@@ -895,6 +927,14 @@ class TrackingService : Service(), TrackingUploader.Listener {
                 "uploadError" to (if (mine) p.getString("uploadError", null) else null),
                 "fault" to (if (mine) p.getString("fault", null) else null),
                 "pending" to TrackingInbox.count(ctx, user),
+                // Storage (status only): the queue file could not be written; records wait in memory and are written first next time.
+                "storageError" to (if (mine) p.getString("storageError", null) else null),
+                "storageWaiting" to (if (mine) p.getInt("storageWaiting", 0) else 0),
+                "storageLost" to (if (mine) p.getInt("storageLost", 0) else 0),
+                "storageFirstLostId" to (if (mine) p.getString("storageFirstLostId", null) else null),
+                "storageLastLostId" to (if (mine) p.getString("storageLastLostId", null) else null),
+                "storageSkippedLocal" to (if (mine) p.getInt("storageSkippedLocal", 0) else 0),
+                "storageUnwrittenAtStop" to (if (mine) p.getInt("storageUnwrittenAtStop", 0) else 0),
                 "gpsOn" to try { lm.isProviderEnabled(LocationManager.GPS_PROVIDER) } catch (_: Exception) { false },
                 "permission" to perm,
                 // Diagnostics only (never coordinates / tokens): why Android may have stopped the service.
