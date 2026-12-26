@@ -236,6 +236,48 @@ class RefusalUnavailableNote extends StatelessWidget {
   }
 }
 
+/// The top banner of a live shop while its refusal is the current workflow state (see [refusalBannerOf]); it takes the place of the
+/// recce status banner, which would otherwise show a false "waiting for Business Team approval" (2026-12-26). The team is the role
+/// the server stored for that very decision; an unknown role shows no team.
+class RefusalTopBanner extends StatelessWidget {
+  const RefusalTopBanner({super.key, required this.kind, this.team});
+  final RefusalBannerKind kind;
+  final String? team;
+
+  @override
+  Widget build(BuildContext context) {
+    final (color, icon, plain, withTeam) = switch (kind) {
+      RefusalBannerKind.pending => (AdinnColors.warning, Icons.hourglass_top, 'Shop Refusal Waiting for Review', null),
+      RefusalBannerKind.approved => (AdinnColors.success, Icons.check_circle, 'Shop Refusal Approved', 'Shop Refusal Approved by {0}'),
+      RefusalBannerKind.rejected => (AdinnColors.red, Icons.cancel, 'Shop Refusal Rejected', 'Shop Refusal Rejected by {0}'),
+      RefusalBannerKind.reverted => (AdinnColors.warning, Icons.undo, 'Shop Refusal Reverted', 'Shop Refusal Reverted by {0}'),
+    };
+    final t = team;
+    final title = t == null || withTeam == null ? context.ui(plain) : context.uf(withTeam, [context.ui(t)]);
+    return Container(
+      key: ValueKey('refusal-banner-${kind.name}'),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: color.withValues(alpha: 0.3)),
+      ),
+      child: Row(children: [
+        Icon(icon, color: color),
+        const SizedBox(width: 8),
+        Expanded(child: Text(title, style: TextStyle(color: color, fontWeight: FontWeight.w800))),
+      ]),
+    );
+  }
+}
+
+/// [RefusalTopBanner] for [d], or null when the normal recce banner should show.
+Widget? refusalTopBannerFor(ShopDetail? d) {
+  if (d == null) return null;
+  final b = refusalBannerOf(d.refusal, d.version);
+  return b == null ? null : RefusalTopBanner(kind: b.kind, team: b.team);
+}
+
 class RefusalStatusCard extends StatelessWidget {
   const RefusalStatusCard({super.key, required this.state});
   final ShopRefusalState? state;

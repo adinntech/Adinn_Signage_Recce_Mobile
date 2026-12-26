@@ -77,7 +77,7 @@ String _unitNameL(BuildContext context, Board b, SignageUnit u) {
 }
 
 class ShopDetailScreen extends StatelessWidget {
-  const ShopDetailScreen({super.key, required this.shopId, this.afterDetails = const [], this.bottomExtra});
+  const ShopDetailScreen({super.key, required this.shopId, this.afterDetails = const [], this.bottomExtra, this.topBanner});
 
   final String shopId;
 
@@ -86,6 +86,9 @@ class ShopDetailScreen extends StatelessWidget {
 
   /// An extra action in the bottom bar next to Review & Submit (live shops: "Shop Refused" when the server allows it). Null = none.
   final Widget? bottomExtra;
+
+  /// Takes the place of the recce status banner (live shops: the shop refusal banner while the refusal is current). Null = [StatusBanner].
+  final Widget? topBanner;
 
   void _openBoard(BuildContext context, String boardId, {BoardIssue? issue}) {
     Navigator.of(context).push(
@@ -209,7 +212,7 @@ class ShopDetailScreen extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
         children: [
-          StatusBanner(shop: shop),
+          topBanner ?? StatusBanner(shop: shop),
           const SizedBox(height: 12),
           SectionCard(
             title: context.ui('Shop details'),

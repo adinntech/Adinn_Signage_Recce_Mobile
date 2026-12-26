@@ -218,6 +218,7 @@ class _LiveSaranShopScreenState extends State<LiveSaranShopScreen> with WidgetsB
           children: [
             ShopDetailScreen(
               shopId: widget.siteId,
+              topBanner: refusalTopBannerFor(detail),
               afterDetails: [
                 if (detail != null) ShopDirectionsCard(detail: detail),
                 if (detail?.refusal?.status != null) RefusalStatusCard(state: detail!.refusal),

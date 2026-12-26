@@ -66,6 +66,7 @@ class ShopRefusalState {
     this.rejectionReason,
     this.reopenedAt,
     this.reopenReason,
+    this.reopenedRole,
     this.reasons = defaultRefusalReasons,
   });
 
@@ -86,6 +87,9 @@ class ShopRefusalState {
   /// The last refusal was reverted by a reviewer: the shop is back to normal recce (fresh contact verification first).
   final DateTime? reopenedAt;
   final String? reopenReason;
+
+  /// The role of the reviewer who reverted (server `reopened.role`). Null on older servers.
+  final String? reopenedRole;
   final List<RefusalReason> reasons;
 
   bool get pending => status == RefusalStatus.pendingReview;
@@ -117,9 +121,35 @@ class ShopRefusalState {
       rejectionReason: _s(cur['rejectionReason']),
       reopenedAt: _dt(reopened['at']),
       reopenReason: _s(reopened['reason']),
+      reopenedRole: _s(reopened['role']),
       reasons: reasons.isEmpty ? defaultRefusalReasons : reasons,
     );
   }
+}
+
+/// What the top banner of a live shop says about its refusal (2026-12-26). Null = no refusal banner: the normal recce banner shows.
+enum RefusalBannerKind { pending, approved, rejected, reverted }
+
+/// The team of a reviewer role as the server stored it for that decision. Null = unknown role: no team is guessed.
+String? refusalTeamOf(String? role) => switch (role) {
+      'OPERATIONS' || 'RECCE_COORDINATOR' => 'Operations Team',
+      'CLIENT_SERVICING' => 'Client Servicing Team',
+      'SUPER_ADMIN' => 'Admin Team',
+      _ => null,
+    };
+
+/// The refusal banner of a shop and the team that took THAT decision. [shopVersion] = the shop's recce submission version
+/// (server `version` = currentVersion). A refusal can only be sent while the shop was never submitted (currentVersion 0), and a reject or
+/// revert does not submit, so a version above 0 means a recce was submitted after the refusal: the normal recce banner takes over then.
+({RefusalBannerKind kind, String? team})? refusalBannerOf(ShopRefusalState? s, int shopVersion) {
+  if (s == null) return null;
+  if (s.pending) return (kind: RefusalBannerKind.pending, team: null);
+  if (s.approved) return (kind: RefusalBannerKind.approved, team: refusalTeamOf(s.decidedRole));
+  if (shopVersion > 0) return null;
+  if (s.rejected) return (kind: RefusalBannerKind.rejected, team: refusalTeamOf(s.decidedRole));
+  // The revert's own actor: `decidedRole` is still the original approver here and is never used for a revert.
+  if (s.reverted) return (kind: RefusalBannerKind.reverted, team: refusalTeamOf(s.reopenedRole));
+  return null;
 }
 
 /// One stored refusal (history, no money).

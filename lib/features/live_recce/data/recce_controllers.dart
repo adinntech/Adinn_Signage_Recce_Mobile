@@ -161,6 +161,9 @@ class ShopDetailController extends ChangeNotifier {
   /// Signed photo links live for SIGNED_URL_TTL_SECONDS (default 600 s, the server does not send the end time). A detail read
   /// longer ago than this may carry dead links, so it is read again when the app comes back or a picture fails to load.
   static const urlLifetime = Duration(minutes: 8);
+
+  /// Least time between two status reads of a refused shop when the app comes back to the front.
+  static const statusRefreshGap = Duration(seconds: 30);
   static const _imageRefreshGap = Duration(seconds: 20);
 
   final RecceApi _api;
@@ -197,6 +200,10 @@ class ShopDetailController extends ChangeNotifier {
   int _versionsLoadedFor = -1;
   var _disposed = false;
   DateTime? _fetchedAt;
+
+  /// Number of the latest shop read: an answer of an older read is dropped.
+  int _loadSeq = 0;
+  Future<void>? _statusRun;
   DateTime? _lastImageRefresh;
   Future<String?>? _saveRun;
   Future<SubmitOutcome>? _submitRun;
@@ -840,9 +847,11 @@ class ShopDetailController extends ChangeNotifier {
 
   /// Reads the shop again and keeps unsaved local edits. False when it could not be read (or the screen is gone).
   Future<bool> _reload() async {
+    final seq = ++_loadSeq;
     try {
       final d = await _api.detail(siteId);
-      if (_disposed) return false;
+      // A newer read was started while this one was on its way: its answer wins, this older one is dropped.
+      if (_disposed || seq != _loadSeq) return false;
       _adopt(d, keepLocal: true);
       _notify();
       return true;
@@ -855,6 +864,7 @@ class ShopDetailController extends ChangeNotifier {
     loading = true;
     loadError = null;
     _notify();
+    final seq = ++_loadSeq;
     try {
       var d = await _api.detail(siteId);
       if (_disposed) return;
@@ -865,9 +875,10 @@ class ShopDetailController extends ChangeNotifier {
         d = await _api.detail(siteId);
         if (_disposed) return;
       }
-      _adopt(d, keepLocal: false);
+      // An older answer never replaces a newer read (2026-12-26).
+      if (seq == _loadSeq) _adopt(d, keepLocal: false);
     } catch (e) {
-      if (!_disposed) loadError = errorText(e);
+      if (!_disposed && seq == _loadSeq) loadError = errorText(e);
     } finally {
       loading = false;
       _notify();
@@ -892,9 +903,22 @@ class ShopDetailController extends ChangeNotifier {
     return t != null && _clock().difference(t) >= urlLifetime;
   }
 
-  /// App came back to the front: read the shop again only when its photo links may have expired.
+  /// App came back to the front: read the shop again when its photo links may have expired. A shop with a refusal is also read again
+  /// (at most once per [statusRefreshGap]) so a review decision taken on the web shows without waiting for the links to run out
+  /// (2026-12-26). Shops without a refusal keep the photo-link rule only, so their pictures are not fetched again on every resume.
   Future<void> refreshIfStale() async {
-    if (!_disposed && detail != null && urlsStale) await refreshAll();
+    if (_disposed || detail == null) return;
+    if (urlsStale) return refreshAll();
+    final t = _fetchedAt;
+    if (detail!.refusal?.status == null || (t != null && _clock().difference(t) < statusRefreshGap)) return;
+    final running = _statusRun;
+    if (running != null) return running;
+    final run = _statusRun = refresh();
+    try {
+      await run;
+    } finally {
+      _statusRun = null;
+    }
   }
 
   /// A picture failed to load (an expired signed link is the usual reason): read the shop again, at most once per 20 seconds.
