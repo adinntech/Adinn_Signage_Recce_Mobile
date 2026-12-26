@@ -53,19 +53,25 @@ class OnDemandCapture(private val ctx: Context, private val host: Host) {
         exec.execute {
             try {
                 val (code, text) = http("GET", "$base/recce/tracking/capture-requests", grant, null)
-                if (code !in 200..299) return@execute
+                if (code !in 200..299) { finalFromCache(user); return@execute }
                 val data = JSONObject(text).getJSONObject("data")
                 val list = data.optJSONArray("requests") ?: return@execute
                 // Automatic End (additive, only a server that has it answers `autoEnd`): ONE final reading just before the cutoff.
                 // Remembering the server also lets the uploader send the new capture reason only to a server that knows it.
                 val ae = data.optJSONObject("autoEnd")
+                val prefs = ctx.getSharedPreferences(TrackingService.PREFS, Context.MODE_PRIVATE)
                 if (ae != null) {
-                    ctx.getSharedPreferences(TrackingService.PREFS, Context.MODE_PRIVATE).edit().putString(PREF_FINAL_SERVER, base).apply()
                     val cutoff = parseTime(ae.optString("at")); val lead = ae.optLong("leadSeconds", 90L) * 1000L
+                    // Phase 2 (2026-12-26): the cutoff and lead are remembered, so a phone that is OFFLINE near the cutoff still takes the
+                    // same one final reading (finalFromCache). Only the server's own values are kept; nothing is computed from the phone clock.
+                    prefs.edit().putString(PREF_FINAL_SERVER, base).putLong(PREF_FINAL_CUTOFF, cutoff).putLong(PREF_FINAL_LEAD, lead).apply()
                     if (user == host.user() && finalDue(cutoff, lead, System.currentTimeMillis(), handledIds())) {
                         handler.post { begin(Pick("$FINAL_PREFIX$cutoff", "", cutoff)) }
                         return@execute
                     }
+                } else {
+                    // The server answered without `autoEnd` (switched off): the remembered cutoff is forgotten.
+                    prefs.edit().remove(PREF_FINAL_CUTOFF).remove(PREF_FINAL_LEAD).apply()
                 }
                 for (i in 0 until list.length()) {
                     val r = list.getJSONObject(i)
@@ -78,10 +84,26 @@ class OnDemandCapture(private val ctx: Context, private val host: Host) {
                 }
             } catch (_: Exception) {
                 // offline / server down: nothing is pretended; the request simply expires on the server
+                finalFromCache(user)
             } finally {
                 polling.set(false)
             }
         }
+    }
+
+    /**
+     * Offline near the automatic End: the last cutoff the SERVER sent (rolled forward by whole days, the cutoff is a fixed daily time)
+     * decides whether the one final reading is due now. Same event id ("autoend:<cutoff>") as the online path, so it is taken at most
+     * once and the server stores it at most once. The reading waits in the inbox with its own capture time until the phone is online.
+     */
+    private fun finalFromCache(user: String) {
+        try {
+            val prefs = ctx.getSharedPreferences(TrackingService.PREFS, Context.MODE_PRIVATE)
+            val now = System.currentTimeMillis()
+            val cutoff = nextCachedCutoff(prefs.getLong(PREF_FINAL_CUTOFF, 0L), now)
+            val lead = prefs.getLong(PREF_FINAL_LEAD, 0L)
+            if (user == host.user() && finalDue(cutoff, lead, now, handledIds())) handler.post { begin(Pick("$FINAL_PREFIX$cutoff", "", cutoff)) }
+        } catch (_: Exception) {}
     }
 
     @SuppressLint("MissingPermission", "WakelockTimeout")
@@ -227,6 +249,16 @@ class OnDemandCapture(private val ctx: Context, private val host: Host) {
         const val GOOD_M = 20f
         const val FINAL_PREFIX = "autoend:"
         const val PREF_FINAL_SERVER = "autoEndFinalServer"
+        const val PREF_FINAL_CUTOFF = "autoEndFinalCutoffMs"
+        const val PREF_FINAL_LEAD = "autoEndFinalLeadMs"
+        private const val DAY_MS = 86_400_000L
+
+        /** Pure rule (unit-testable): the first cutoff after [nowMs] at the same daily time as the cutoff the server last sent; 0 = none. */
+        @JvmStatic fun nextCachedCutoff(cachedMs: Long, nowMs: Long): Long {
+            if (cachedMs <= 0L) return 0L
+            if (cachedMs > nowMs) return cachedMs
+            return cachedMs + ((nowMs - cachedMs) / DAY_MS + 1) * DAY_MS
+        }
         /** The reading window (25 s) must end before the cutoff, so a poll later than this before the cutoff takes none. */
         const val FINAL_MIN_LEFT_MS = 30_000L
 
