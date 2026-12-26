@@ -14,6 +14,7 @@ import '../data/live_services.dart';
 import '../data/recce_controllers.dart';
 import '../data/shop_contact_controller.dart';
 import '../data/shop_refusal_controller.dart';
+import '../presentation/board_review_banner.dart';
 import '../presentation/live_shop_screen.dart';
 import '../presentation/live_widgets.dart';
 import '../presentation/shop_contact_section.dart';
@@ -82,6 +83,7 @@ class _LiveSaranShopScreenState extends State<LiveSaranShopScreen> with WidgetsB
     unawaited(s.catalog.refresh());
     unawaited(_ctrl.load().then((_) async {
       _bridge.hydrate();
+      if ((_ctrl.detail?.version ?? 0) > 0) unawaited(_ctrl.loadUnitHistory()); // board-wise review status for the top banner
       await _bridge.restoreJournal(); // an unsent draft of an earlier visit (no network, app closed) is shown and sent again
       final note = await _bridge.retryPendingReport(); // the report PDF of a submit that could not send it
       if (note != null && mounted) _messenger?.showSnackBar(SnackBar(content: Text(note)));
@@ -218,7 +220,8 @@ class _LiveSaranShopScreenState extends State<LiveSaranShopScreen> with WidgetsB
           children: [
             ShopDetailScreen(
               shopId: widget.siteId,
-              topBanner: refusalTopBannerFor(detail),
+              // An active refusal keeps its own banner; otherwise the board-wise review summary once a board is decided (2026-12-26).
+              topBanner: refusalTopBannerFor(detail) ?? boardReviewBannerFor(_ctrl.boardReview),
               afterDetails: [
                 if (detail != null) ShopDirectionsCard(detail: detail),
                 if (detail?.refusal?.status != null) RefusalStatusCard(state: detail!.refusal),

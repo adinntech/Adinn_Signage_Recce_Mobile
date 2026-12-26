@@ -14,6 +14,7 @@ part 'suspense_models.dart';
 part 'notification_models.dart';
 part 'shop_contact_models.dart';
 part 'shop_refusal_models.dart';
+part 'board_review_summary.dart';
 
 typedef Json = Map<String, dynamic>;
 

@@ -332,24 +332,33 @@ class ShopDetailController extends ChangeNotifier {
   bool unitHistoryLoading = false;
   String? unitHistoryError;
   bool _unitHistoryLoaded = false;
+  DateTime? _unitHistoryAt;
+  int _unitSeq = 0;
 
+  /// Reads the unit history. A call while one is running does nothing (no duplicate request). Only the newest answer is kept, and a
+  /// failed read keeps the last good list (the board-wise banner does not disappear on a network error).
   Future<void> loadUnitHistory({bool force = false}) async {
     if (_disposed || unitHistoryLoading || (!force && _unitHistoryLoaded)) return;
+    final seq = ++_unitSeq;
     unitHistoryLoading = true;
     unitHistoryError = null;
     _notify();
     try {
       final list = await _api.unitVersions(siteId);
-      if (_disposed) return;
+      if (_disposed || seq != _unitSeq) return;
       unitHistory = list;
       _unitHistoryLoaded = true;
+      _unitHistoryAt = _clock();
     } catch (e) {
-      if (!_disposed) unitHistoryError = errorText(e);
+      if (!_disposed && seq == _unitSeq) unitHistoryError = errorText(e);
     } finally {
-      unitHistoryLoading = false;
+      if (seq == _unitSeq) unitHistoryLoading = false;
       _notify();
     }
   }
+
+  /// The board-wise review summary for the top banner, or null (no board decided yet, or no unit history read).
+  List<BoardReviewLine>? get boardReview => boardReviewSummary(unitHistory);
 
   /// Loads the version list. [force] reloads even when this version was already read.
   Future<void> loadVersions({bool force = false}) async {
@@ -908,6 +917,10 @@ class ShopDetailController extends ChangeNotifier {
   /// (2026-12-26). Shops without a refusal keep the photo-link rule only, so their pictures are not fetched again on every resume.
   Future<void> refreshIfStale() async {
     if (_disposed || detail == null) return;
+    // Board review decisions taken on the web (2026-12-26): only the unit history is read again, at most once per [statusRefreshGap];
+    // the shop itself (and its photos) is not fetched for this.
+    final ut = _unitHistoryAt;
+    if (!urlsStale && detail!.version > 0 && (ut == null || _clock().difference(ut) >= statusRefreshGap)) unawaited(loadUnitHistory(force: true));
     if (urlsStale) return refreshAll();
     final t = _fetchedAt;
     if (detail!.refusal?.status == null || (t != null && _clock().difference(t) < statusRefreshGap)) return;

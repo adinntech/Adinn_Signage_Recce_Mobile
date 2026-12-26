@@ -24,8 +24,11 @@ class UnitVersionPhoto {
 }
 
 class UnitVersionReview {
-  const UnitVersionReview({this.stageLabel = '', this.decision = '', this.reviewer, this.comment = '', this.decidedAt});
+  const UnitVersionReview({this.stageLabel = '', this.decision = '', this.reviewer, this.reviewerRole, this.comment = '', this.decidedAt});
   final String stageLabel;
+  /// The role of the person who actually decided (server `reviewerRole`, from the login). Null before a decision and on older servers;
+  /// the team is never guessed from [stageLabel] (an Admin override is stored on the OPS / CS stage).
+  final String? reviewerRole;
   final String decision;
   final String? reviewer;
   final String comment;
@@ -35,6 +38,7 @@ class UnitVersionReview {
         stageLabel: _s(j['stageLabel']) ?? _s(j['stage']) ?? '',
         decision: _s(j['decision']) ?? '',
         reviewer: _s(j['reviewer']),
+        reviewerRole: _s(j['reviewerRole']),
         comment: _s(j['comment']) ?? '',
         decidedAt: _dt(j['decidedAt']),
       );
