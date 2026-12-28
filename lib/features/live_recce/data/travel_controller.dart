@@ -13,7 +13,9 @@ import 'travel_models.dart';
 /// the same idempotency key. The evidence of an attempt (photo file, typed reading, GPS) is kept in memory until it succeeds, so a
 /// failed call can be retried without taking the photo again (it is lost when the app is closed).
 class TravelController extends ChangeNotifier {
-  TravelController(this._api, this._lifecycle);
+  TravelController(this._api, this._lifecycle) {
+    _lifecycle.onTravelEndSent = (projectId, travel) => _store(projectId, travel); // an offline travel End that reached the server later
+  }
 
   final RecceApi _api;
   final ProjectLifecycleController _lifecycle;
@@ -174,15 +176,27 @@ class TravelController extends ChangeNotifier {
   }
 
   /// End (or Complete & End) through the travel record. [evidence] is required exactly when a bike journey is open.
-  Future<bool> end(String projectId, LocationService? location, {OdometerEvidence? evidence, bool complete = false, bool? returnTravelPending}) {
+  Future<bool> end(String projectId, LocationService? location, {OdometerEvidence? evidence, bool complete = false, bool? returnTravelPending}) async {
     final slot = slotOf(projectId, complete ? 'complete-end' : 'end');
-    return _act(projectId, slot, () async {
-      final l = await _lifecycle.endLocationFor(location, projectId: projectId);
+    final sid = _lifecycle.of(projectId)?.activeSessionId;
+    final pressedAt = DateTime.now().toUtc();
+    ({Map<String, dynamic>? gps, Map<String, dynamic>? unavailable}) l = (gps: null, unavailable: null);
+    String? key;
+    final ok = await _act(projectId, slot, () async {
+      l = await _lifecycle.endLocationFor(location, projectId: projectId);
+      key = _key(slot, evidence);
       final r = await _api.travelEnd(projectId,
-          idempotencyKey: _key(slot, evidence), complete: complete, gps: l.gps, locationUnavailable: l.unavailable, deviceId: _lifecycle.deviceId, odometer: evidence, returnTravelPending: returnTravelPending);
+          idempotencyKey: key!, complete: complete, gps: l.gps, locationUnavailable: l.unavailable, deviceId: _lifecycle.deviceId, odometer: evidence, returnTravelPending: returnTravelPending);
       _store(projectId, r.travel);
       if (r.lifecycle != null) _lifecycle.adopt(r.lifecycle!);
     });
+    if (ok || sid == null || key == null || !_lost.contains(projectId)) return ok;
+    // No answer (offline): the person pressed End, so GPS stops now; the same key and the same odometer evidence go later, once.
+    _lost.remove(projectId);
+    _errors.remove(projectId);
+    await _lifecycle.keepOfflineTravelEnd(projectId, sessionId: sid, complete: complete, key: key!, pressedAt: pressedAt, gps: l.gps, unavailable: l.unavailable, odometer: evidence, returnTravelPending: returnTravelPending);
+    notifyListeners();
+    return true;
   }
 
   Future<bool> startJourney(String projectId, String kind, OdometerEvidence evidence) {

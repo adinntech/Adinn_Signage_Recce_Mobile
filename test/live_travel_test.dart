@@ -163,7 +163,7 @@ class _Api extends RecceApi {
   }
 
   @override
-  Future<TravelResult> travelEnd(String projectId, {required String idempotencyKey, required bool complete, Map<String, dynamic>? gps, Map<String, dynamic>? locationUnavailable, String? deviceId, OdometerEvidence? odometer, bool? returnTravelPending}) async {
+  Future<TravelResult> travelEnd(String projectId, {required String idempotencyKey, required bool complete, Map<String, dynamic>? gps, Map<String, dynamic>? locationUnavailable, String? deviceId, OdometerEvidence? odometer, bool? returnTravelPending, Map<String, dynamic>? offline}) async {
     calls.add('${complete ? 'complete-end' : 'end'}:${odometer == null ? 'no-odometer' : 'odometer'}');
     keys.add(idempotencyKey);
     lastEvidence = odometer;
@@ -198,7 +198,7 @@ class _Api extends RecceApi {
   }
 
   @override
-  Future<ProjectLifecycle> endProject(String projectId, {required String idempotencyKey, Map<String, dynamic>? gps, Map<String, dynamic>? locationUnavailable, String? deviceId}) async {
+  Future<ProjectLifecycle> endProject(String projectId, {required String idempotencyKey, Map<String, dynamic>? gps, Map<String, dynamic>? locationUnavailable, String? deviceId, Map<String, dynamic>? offline}) async {
     lifecycleEnds++;
     throw const ApiException(code: 'X', message: 'not expected', statusCode: 500);
   }

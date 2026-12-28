@@ -2,9 +2,56 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb, TargetPlatform;
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:path_provider/path_provider.dart';
 
-/// The GPS points, tracking faults and shop interaction events waiting to reach the server: one JSON line per entry, in a file of
+/// Encryption at rest of queue lines. [seal] never loses a line (a failure keeps it plain, like the native queue); [open] gives null
+/// for a sealed line it cannot open (other key / damaged) and returns plain lines unchanged (files written before encryption).
+abstract class TrackingLineCodec {
+  Future<List<String>> seal(List<String> lines);
+  Future<List<String?>> open(List<String> lines);
+  static const sealedPrefix = 'e1|';
+}
+
+/// No encryption (tests, non-Android builds).
+class PlainLineCodec implements TrackingLineCodec {
+  const PlainLineCodec();
+  @override
+  Future<List<String>> seal(List<String> lines) async => lines;
+  @override
+  Future<List<String?>> open(List<String> lines) async => [for (final l in lines) l.startsWith(TrackingLineCodec.sealedPrefix) ? null : l];
+}
+
+/// Android: AES-GCM with the Android Keystore key of the native tracking queue (`TrackingCrypto` through `adinn/tracking`).
+class KeystoreLineCodec implements TrackingLineCodec {
+  static const _ch = MethodChannel('adinn/tracking');
+  @override
+  Future<List<String>> seal(List<String> lines) async {
+    if (lines.isEmpty) return lines;
+    try {
+      final r = await _ch.invokeListMethod<String>('sealLines', {'lines': lines});
+      return r != null && r.length == lines.length ? r : lines;
+    } catch (_) {
+      return lines; // plugin unavailable: stored as before, never lost
+    }
+  }
+
+  @override
+  Future<List<String?>> open(List<String> lines) async {
+    if (!lines.any((l) => l.startsWith(TrackingLineCodec.sealedPrefix))) return lines;
+    try {
+      final r = await _ch.invokeListMethod<String?>('openLines', {'lines': lines});
+      if (r != null && r.length == lines.length) return r;
+    } catch (_) {}
+    return const PlainLineCodec().open(lines);
+  }
+}
+
+TrackingLineCodec defaultTrackingLineCodec() => !kIsWeb && defaultTargetPlatform == TargetPlatform.android ? KeystoreLineCodec() : const PlainLineCodec();
+
+/// The GPS points, tracking faults and shop interaction events waiting to reach the server: one JSON line per entry (sealed with the
+/// Android Keystore key on Android, [TrackingLineCodec]; plain lines from older versions are still read), in a file of
 /// its own for EACH signed-in person, inside the app's private support folder (other apps cannot read it; it is removed with the app).
 ///
 /// - Another person signing in never deletes or reads these files: each person's queue waits until that same person signs in again.
@@ -13,10 +60,12 @@ import 'package:path_provider/path_provider.dart';
 /// - Every write replaces the file through a temporary copy + rename, one write at a time, so a crash leaves the old or the new file,
 ///   never a mix, and two quick changes cannot lose an entry.
 class TrackingStore {
-  TrackingStore({Future<Directory> Function()? directory, this.maxEntries = 20000, this.maxHeld = 5000})
-      : _directory = directory ?? getApplicationSupportDirectory;
+  TrackingStore({Future<Directory> Function()? directory, this.maxEntries = 20000, this.maxHeld = 5000, TrackingLineCodec? codec})
+      : _directory = directory ?? getApplicationSupportDirectory,
+        _codec = codec ?? (directory == null ? defaultTrackingLineCodec() : const PlainLineCodec());
 
   final Future<Directory> Function() _directory;
+  final TrackingLineCodec _codec;
 
   /// Upper bound of the live queue (about 140 days of 10-minute points). Beyond it the OLDEST entries move to the held file.
   final int maxEntries;
@@ -50,8 +99,14 @@ class TrackingStore {
       if (!file.existsSync() && tmp.existsSync()) tmp.renameSync(file.path);
       if (file.existsSync()) {
         final bad = <String>[];
-        for (final line in file.readAsLinesSync()) {
-          if (line.trim().isEmpty) continue;
+        final raw = file.readAsLinesSync().where((l) => l.trim().isNotEmpty).toList();
+        final opened = await _codec.open(raw);
+        for (var i = 0; i < raw.length; i++) {
+          final line = opened[i];
+          if (line == null) {
+            bad.add(raw[i]); // sealed with a key this install cannot open: kept aside as it is, never deleted
+            continue;
+          }
           try {
             final m = jsonDecode(line);
             if (m is Map && m['eventId'] != null) {
@@ -141,7 +196,7 @@ class TrackingStore {
       try {
         final f = File('${dir.path}${Platform.pathSeparator}${_name(u, '.held')}');
         final old = f.existsSync() ? f.readAsLinesSync().where((l) => l.trim().isNotEmpty).toList() : <String>[];
-        final all = [...old, ...items.map(jsonEncode)];
+        final all = [...old, ...await _codec.seal(items.map(jsonEncode).toList())];
         final keep = all.length > maxHeld ? all.sublist(all.length - maxHeld) : all;
         await _atomic(f, keep.join('\n') + (keep.isEmpty ? '' : '\n'));
       } catch (_) {}
@@ -153,10 +208,11 @@ class TrackingStore {
     final u = _user;
     final dir = _dir;
     if (u == null || dir == null) return _writing;
-    final text = _entries.map(jsonEncode).join('\n') + (_entries.isEmpty ? '' : '\n');
+    final plain = _entries.map(jsonEncode).toList(); // snapshot NOW; sealing happens inside the write chain (order kept)
     return _writing = _writing.then((_) async {
       try {
-        await _atomic(File('${dir.path}${Platform.pathSeparator}${_name(u)}'), text);
+        final lines = await _codec.seal(plain);
+        await _atomic(File('${dir.path}${Platform.pathSeparator}${_name(u)}'), lines.join('\n') + (lines.isEmpty ? '' : '\n'));
       } catch (_) {
         // disk full / unavailable: the memory copy stays and the next change writes again
       }

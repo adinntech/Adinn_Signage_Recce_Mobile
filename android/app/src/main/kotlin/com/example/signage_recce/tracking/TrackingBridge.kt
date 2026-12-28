@@ -46,6 +46,9 @@ class TrackingBridge(private val ctx: Context, messenger: BinaryMessenger) {
                     "drain" -> { val u = call.argument<String>("userId") ?: ""; offMain(result) { TrackingInbox.drain(ctx, u) } }
                     "ack" -> { val u = call.argument<String>("userId") ?: ""; offMain(result) { TrackingInbox.ack(ctx, u); true } }
                     "status" -> { val u = call.argument<String>("userId") ?: ""; offMain(result) { TrackingService.status(ctx, u) } }
+                    // Phase 4: the Flutter hand-over queue is sealed with the same Keystore key as the native queue (plain lines stay readable).
+                    "sealLines" -> { val l = call.argument<List<String>>("lines") ?: emptyList(); offMain(result) { TrackingCrypto.ensure(); l.map { TrackingCrypto.seal(it) } } }
+                    "openLines" -> { val l = call.argument<List<String>>("lines") ?: emptyList(); offMain(result) { TrackingCrypto.ensure(); l.map { TrackingCrypto.open(it) } } }
                     "takeLaunchRoute" -> { val r = pendingRoute; pendingRoute = null; result.success(r) }
                     else -> result.notImplemented()
                 }

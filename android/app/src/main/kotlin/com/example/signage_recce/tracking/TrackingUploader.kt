@@ -30,67 +30,120 @@ class TrackingUploader(private val ctx: Context, private val listener: Listener)
         if (!running.compareAndSet(false, true)) return
         exec.execute {
             try {
-                while (true) {
+                var rounds = 0
+                while (rounds++ < MAX_ROUNDS) {
+                    // Capabilities the server announced in its last answer (per address). Unknown fields are never sent to an older server.
+                    val caps = TrackingCapabilities.of(ctx, baseUrl)
                     val lines = TrackingInbox.take(ctx, user, BATCH)
-                    // Heartbeats (status only) ride along with the last, partly filled batch: GPS points always go first.
+                    // Heartbeats (status only) and stop summaries ride along with the last, partly filled batch: GPS points always go first.
                     val hbLines = if (lines.size < BATCH) TrackingHeartbeats.take(ctx, user, HB_BATCH) else emptyList()
-                    if (lines.isEmpty() && hbLines.isEmpty()) break
+                    val sumLines = if (lines.size < BATCH && "stationarySummaryUpload" in caps) TrackingSummaries.take(ctx, user, SUMMARY_BATCH) else emptyList()
+                    if (lines.isEmpty() && hbLines.isEmpty() && sumLines.isEmpty()) break
                     val heartbeats = JSONArray()
                     val hbIds = mutableSetOf<String>()
                     // `gpsAt` only for a server that announced it (an older server refuses unknown fields: the whole batch would bounce).
-                    val gpsField = gpsAtSupported(baseUrl)
+                    val gpsField = "heartbeatGps" in caps
+                    val readingFields = "heartbeatReading" in caps
+                    val seqFields = "streamSeq" in caps
                     val finalSupported = ctx.getSharedPreferences(TrackingService.PREFS, Context.MODE_PRIVATE).getString(OnDemandCapture.PREF_FINAL_SERVER, "") == baseUrl
                     for (l in hbLines) {
                         val o = try { JSONObject(l) } catch (_: Exception) { null } ?: continue
                         hbIds += o.optString("eventId")
                         val h = JSONObject().put("eventId", o.getString("eventId")).put("at", o.getString("at")).put("motionState", o.getString("motionState")).put("sessionIds", o.getJSONArray("sessionIds"))
                         if (gpsField && o.has("gpsAt")) h.put("gpsAt", if (o.isNull("gpsAt")) JSONObject.NULL else o.getString("gpsAt"))
+                        if (readingFields) {
+                            if (o.has("lastReadingAt")) h.put("lastReadingAt", if (o.isNull("lastReadingAt")) JSONObject.NULL else o.getString("lastReadingAt"))
+                            for (k in listOf("lastReadingAccuracyM", "gpsAccuracyM")) if (o.has(k)) h.put(k, if (o.isNull(k)) JSONObject.NULL else o.getDouble(k))
+                            if (o.has("pending")) h.put("pending", o.getInt("pending"))
+                        }
                         heartbeats.put(h)
                     }
                     val fixes = JSONArray()
                     val faults = JSONArray()
+                    // Lines that cannot be read (damaged / other key) go to the held file: before, they stayed first in the queue and the
+                    // loop sent an empty batch for them again and again.
+                    val unreadable = ArrayList<String>()
                     for (l in lines) {
-                        val o = try { JSONObject(l) } catch (_: Exception) { null } ?: continue
-                        if (o.optString("kind") == "fault") {
-                            faults.put(JSONObject().put("eventId", o.getString("eventId")).put("at", o.getString("at")).put("reason", o.getString("reason")).put("sessionIds", o.getJSONArray("sessionIds")))
-                        } else {
-                            val f = JSONObject().put("eventId", o.getString("eventId")).put("capturedAt", o.getString("capturedAt"))
-                                .put("lat", o.getDouble("lat")).put("lng", o.getDouble("lng")).put("accuracy", o.getDouble("accuracy"))
-                                .put("source", if (o.optString("source") == "ON_DEMAND") "ON_DEMAND" else "PERIODIC").put("sessionIds", o.getJSONArray("sessionIds"))
-                            if (o.optString("source") == "ON_DEMAND" && o.has("captureRequestId")) f.put("captureRequestId", o.getString("captureRequestId"))
-                            for (k in listOf("provider", "captureReason")) if (o.has(k)) {
-                                // The final-reading reason is sent only to a server that announced the automatic End (older ones refuse unknown values).
-                                if (k == "captureReason" && o.getString(k) == "AUTO_END_FINAL" && !finalSupported) continue
-                                f.put(k, o.getString(k))
+                        val o = try { JSONObject(l) } catch (_: Exception) { null }
+                        if (o == null || o.optString("eventId").isEmpty()) { unreadable += l; continue }
+                        try {
+                            if (o.optString("kind") == "fault") {
+                                val f = JSONObject().put("eventId", o.getString("eventId")).put("at", o.getString("at")).put("reason", o.getString("reason")).put("sessionIds", o.getJSONArray("sessionIds"))
+                                if (seqFields) seqOf(o, f)
+                                faults.put(f)
+                            } else {
+                                val f = JSONObject().put("eventId", o.getString("eventId")).put("capturedAt", o.getString("capturedAt"))
+                                    .put("lat", o.getDouble("lat")).put("lng", o.getDouble("lng")).put("accuracy", o.getDouble("accuracy"))
+                                    .put("source", if (o.optString("source") == "ON_DEMAND") "ON_DEMAND" else "PERIODIC").put("sessionIds", o.getJSONArray("sessionIds"))
+                                if (o.optString("source") == "ON_DEMAND" && o.has("captureRequestId")) f.put("captureRequestId", o.getString("captureRequestId"))
+                                for (k in listOf("provider", "captureReason")) if (o.has(k)) {
+                                    // The final-reading reason is sent only to a server that announced the automatic End (older ones refuse unknown values).
+                                    if (k == "captureReason" && o.getString(k) == "AUTO_END_FINAL" && !finalSupported) continue
+                                    f.put(k, o.getString(k))
+                                }
+                                for (k in listOf("speed", "bearing")) if (o.has(k)) f.put(k, o.getDouble(k))
+                                if (o.has("fixAgeMs")) f.put("fixAgeMs", o.getLong("fixAgeMs"))
+                                if (o.has("mock")) f.put("mock", o.getBoolean("mock"))
+                                // MOTION only (the service writes them only under a MOTION grant, so the server knows these fields).
+                                for (k in listOf("captureMode", "motionState")) if (o.has(k)) f.put(k, o.getString(k))
+                                if (seqFields) {
+                                    seqOf(o, f)
+                                    if (o.has("configVersion")) f.put("configVersion", o.getInt("configVersion"))
+                                }
+                                fixes.put(f)
                             }
-                            for (k in listOf("speed", "bearing")) if (o.has(k)) f.put(k, o.getDouble(k))
-                            if (o.has("fixAgeMs")) f.put("fixAgeMs", o.getLong("fixAgeMs"))
-                            if (o.has("mock")) f.put("mock", o.getBoolean("mock"))
-                            // MOTION only (the service writes them only under a MOTION grant, so the server knows these fields).
-                            for (k in listOf("captureMode", "motionState")) if (o.has(k)) f.put(k, o.getString(k))
-                            fixes.put(f)
-                        }
+                        } catch (_: Exception) { unreadable += l }
+                    }
+                    if (unreadable.isNotEmpty()) TrackingInbox.hold(ctx, user, unreadable, "UNREADABLE")
+                    val summaries = JSONArray()
+                    val sumIds = mutableSetOf<String>()
+                    var sumToMs = 0L
+                    for (l in sumLines) {
+                        val o = try { JSONObject(l) } catch (_: Exception) { null } ?: continue
+                        val id = o.optString("eventId").ifEmpty { null } ?: continue
+                        sumIds += id
+                        sumToMs = maxOf(sumToMs, runCatching { java.time.Instant.parse(o.optString("to")).toEpochMilli() }.getOrDefault(0L))
+                        o.remove("kind")
+                        if (!seqFields) { o.remove("seq"); o.remove("streamId") }
+                        summaries.put(o)
+                    }
+                    if (fixes.length() == 0 && faults.length() == 0 && heartbeats.length() == 0 && summaries.length() == 0) {
+                        if (unreadable.isNotEmpty()) continue // only unreadable lines in this batch: they are held now, take the next ones
+                        break
                     }
                     val body = JSONObject().put("fixes", fixes).put("faults", faults).put("deviceId", deviceId)
                     if (heartbeats.length() > 0) body.put("heartbeats", heartbeats)
+                    if (summaries.length() > 0) body.put("stationarySummaries", summaries)
+                    val sentIds = lines.filter { it !in unreadable }.mapNotNull { try { JSONObject(it).optString("eventId").ifEmpty { null } } catch (_: Exception) { null } }.toSet()
+                    if (seqFields) {
+                        // pending = records still on the phone once this batch is taken (the server shows "pending sync" while > 0).
+                        val (streamId, highest) = TrackingSequence.current(java.io.File(ctx.filesDir, "tracking_native"), user)
+                        if (highest > 0) body.put("stream", JSONObject().put("id", streamId).put("highestSeq", highest).put("pending", maxOf(0, TrackingInbox.count(ctx, user) - sentIds.size)))
+                    }
                     val (code, text) = post("${baseUrl.trimEnd('/')}/recce/tracking/device-fixes", grant, body.toString())
                     when {
                         code in 200..299 -> {
                             // Everything in a 200 answer is final for the server (taken, repeated, or refused one by one).
-                            TrackingInbox.remove(ctx, user, lines.mapNotNull { try { JSONObject(it).optString("eventId") } catch (_: Exception) { null } }.toSet())
+                            TrackingInbox.remove(ctx, user, sentIds)
                             TrackingHeartbeats.remove(ctx, user, hbIds)
+                            TrackingSummaries.remove(ctx, user, sumIds)
+                            // Retention: raw stationary samples covered by an acknowledged summary may go after 30 days.
+                            if (sumToMs > 0) TrackingStationarySamples.noteAcked(ctx, user, sumToMs)
+                            TrackingStationarySamples.prune(ctx, user, System.currentTimeMillis())
                             val ended = mutableSetOf<String>()
                             try {
                                 val data = JSONObject(text).getJSONObject("data")
-                                noteGpsAtSupport(baseUrl, data.optBoolean("heartbeatGps", false))
+                                TrackingCapabilities.note(ctx, baseUrl, data)
                                 val list = data.optJSONArray("sessions") ?: JSONArray()
                                 for (i in 0 until list.length()) { val s = list.getJSONObject(i); if (!s.optBoolean("active", true)) ended.add(s.optString("id")) }
                             } catch (_: Exception) {}
                             listener.onUploaded(ended)
                         }
                         code == 400 || code == 422 -> {
-                            if (lines.isNotEmpty()) TrackingInbox.hold(ctx, user, lines, "REFUSED_$code")
+                            val sent = lines.filter { it !in unreadable }
+                            if (sent.isNotEmpty()) TrackingInbox.hold(ctx, user, sent, "REFUSED_$code")
                             TrackingHeartbeats.remove(ctx, user, hbIds) // status only: a refused heartbeat is dropped, never retried forever
+                            if (sumIds.isNotEmpty()) TrackingSummaries.hold(ctx, user, sumIds) // evidence: kept aside, never deleted
                             listener.onFailed("REFUSED")
                         }
                         code == 401 -> { listener.onFailed(if (text.contains("GRANT_EXPIRED")) "AUTH_EXPIRED" else "AUTH_REVOKED"); break }
@@ -126,19 +179,14 @@ class TrackingUploader(private val ctx: Context, private val listener: Listener)
         }
     }
 
-    /** The server this phone uploads to announced (in its last answer) that heartbeats may carry `gpsAt`. Kept per server address. */
-    private fun gpsAtSupported(baseUrl: String): Boolean =
-        ctx.getSharedPreferences(TrackingService.PREFS, Context.MODE_PRIVATE).getString(PREF_HB_GPS, null) == baseUrl.trimEnd('/')
-
-    private fun noteGpsAtSupport(baseUrl: String, supported: Boolean) {
-        val p = ctx.getSharedPreferences(TrackingService.PREFS, Context.MODE_PRIVATE)
-        val key = baseUrl.trimEnd('/')
-        val known = p.getString(PREF_HB_GPS, null)
-        if (supported && known != key) p.edit().putString(PREF_HB_GPS, key).apply()
-        else if (!supported && known == key) p.edit().remove(PREF_HB_GPS).apply() // the server was rolled back: stop sending the field
+    /** Copies the queue position of a record (Phase 4), only when both values are valid for the server's strict body. */
+    private fun seqOf(from: JSONObject, to: JSONObject) {
+        val seq = from.optLong("seq", 0L)
+        val id = from.optString("streamId")
+        if (seq >= 1 && id.length in 4..80) to.put("seq", seq).put("streamId", id)
     }
 
     fun shutdown() = exec.shutdown()
 
-    companion object { const val BATCH = 100; const val HB_BATCH = 50; const val PREF_HB_GPS = "heartbeatGpsServer" }
+    companion object { const val BATCH = 100; const val HB_BATCH = 50; const val SUMMARY_BATCH = 20; const val MAX_ROUNDS = 1000; const val PREF_HB_GPS = "heartbeatGpsServer" }
 }

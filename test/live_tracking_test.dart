@@ -43,7 +43,7 @@ class _Api extends RecceApi {
   }
 
   @override
-  Future<ProjectLifecycle> endProject(String projectId, {required String idempotencyKey, Map<String, dynamic>? gps, Map<String, dynamic>? locationUnavailable, String? deviceId}) async {
+  Future<ProjectLifecycle> endProject(String projectId, {required String idempotencyKey, Map<String, dynamic>? gps, Map<String, dynamic>? locationUnavailable, String? deviceId, Map<String, dynamic>? offline}) async {
     endGps = gps;
     endUnavailable = locationUnavailable;
     return ProjectLifecycle.fromJson({'projectId': projectId, 'sessionState': 'ENDED'});

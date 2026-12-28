@@ -25,12 +25,19 @@ object TrackingHeartbeats {
     private fun file(ctx: Context, user: String): File =
         File(File(ctx.filesDir, "tracking_native").also { it.mkdirs() }, "heartbeat_${user.replace(safe, "_")}.jsonl")
 
-    fun append(ctx: Context, user: String, eventId: String, atMs: Long, sessions: JSONArray, motionState: String, gpsAtMs: Long = 0L) {
+    /**
+     * Phase 3 fields (time + accuracy only, never a coordinate): [readingAtMs]/[readingAccuracyM] = newest reading of ANY quality,
+     * [gpsAccuracyM] = accuracy of the last usable reading, [pending] = points still waiting on the phone. Uploaded only to a server
+     * that announced `heartbeatReading`.
+     */
+    fun append(ctx: Context, user: String, eventId: String, atMs: Long, sessions: JSONArray, motionState: String, gpsAtMs: Long = 0L,
+               readingAtMs: Long = 0L, readingAccuracyM: Double? = null, gpsAccuracyM: Double? = null, pending: Int? = null) {
         if (user.isEmpty()) return
-        synchronized(lock) { write(ctx, user, eventId, atMs, sessions, motionState, gpsAtMs) }
+        synchronized(lock) { write(ctx, user, eventId, atMs, sessions, motionState, gpsAtMs, readingAtMs, readingAccuracyM, gpsAccuracyM, pending) }
     }
 
-    private fun write(ctx: Context, user: String, eventId: String, atMs: Long, sessions: JSONArray, motionState: String, gpsAtMs: Long) {
+    private fun write(ctx: Context, user: String, eventId: String, atMs: Long, sessions: JSONArray, motionState: String, gpsAtMs: Long,
+                      readingAtMs: Long, readingAccuracyM: Double?, gpsAccuracyM: Double?, pending: Int?) {
         try {
             val line = JSONObject()
                 .put("kind", "heartbeat")
@@ -39,6 +46,10 @@ object TrackingHeartbeats {
                 .put("motionState", motionState)
                 .put("sessionIds", sessions)
                 .put("gpsAt", if (gpsAtMs > 0) java.time.Instant.ofEpochMilli(gpsAtMs).toString() else JSONObject.NULL)
+                .put("lastReadingAt", if (readingAtMs > 0) java.time.Instant.ofEpochMilli(readingAtMs).toString() else JSONObject.NULL)
+                .put("lastReadingAccuracyM", readingAccuracyM?.takeIf { it.isFinite() && it >= 0 } ?: JSONObject.NULL)
+                .put("gpsAccuracyM", gpsAccuracyM?.takeIf { it.isFinite() && it >= 0 } ?: JSONObject.NULL)
+                .apply { if (pending != null && pending >= 0) put("pending", pending) }
                 .toString()
             val f = file(ctx, user)
             val old = if (f.exists()) f.readLines().filter { it.isNotBlank() } else emptyList()

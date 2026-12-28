@@ -109,9 +109,28 @@ class LiveAuthController extends ChangeNotifier {
   Future<void> confirmReset(String identifier, String code, AuthCredential credential, {bool confirmReuse = false}) =>
       _repo.confirmReset(identifier, code, credential, confirmReuse: confirmReuse);
 
-  /// New MPIN, then sign out: the server ended every session. Throws [AuthFailure].
+  /// True while a project session of this login is running (set by LiveServices). Used only by [changeMpin].
+  bool Function()? hasActiveSessions;
+
+  /// New MPIN. The server ends every sign-in session (refresh tokens) on a credential change.
+  /// - No project running: sign out (unchanged): the person signs in again with the new MPIN.
+  /// - A project running: sign in again at once with the new MPIN instead of signing out, because a sign out is not allowed while a
+  ///   project runs and the old app's logout (with the already revoked token) silently cut the tracking upload. If that sign in fails,
+  ///   the old behaviour (sign out) applies. Throws [AuthFailure] when the change itself is refused.
   Future<void> changeMpin(String current, String next) async {
     await _repo.changeOwnMpin(current, next);
+    final u = _user;
+    if (u != null && u.email.isNotEmpty && (hasActiveSessions?.call() ?? false)) {
+      try {
+        final again = await _repo.login(u.email, MpinCredential(next));
+        _user = again;
+        _error = null;
+        notifyListeners();
+        return;
+      } catch (e) {
+        debugPrint('LiveAuthController: sign in after MPIN change failed: $e');
+      }
+    }
     await logout();
   }
 

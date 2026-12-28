@@ -1,5 +1,8 @@
 package com.example.signage_recce.tracking
 
+import com.example.signage_recce.tracking.motion.EvaluationWindow
+import com.example.signage_recce.tracking.motion.StationarySummaryBuilder
+
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.AlarmManager
@@ -104,6 +107,14 @@ class TrackingService : Service(), TrackingUploader.Listener {
     private var appliedVersion = 1
     /** v2: newest stationary sample (event id + reading) not yet sent as a STAY_UPDATE point. */
     private var lastStay: Pair<String, Location>? = null
+    /** Phase 3 heartbeat fields (time + accuracy only): newest reading of any quality, and the accuracy of the last usable one. */
+    private var lastReadingAt = 0L
+    private var lastReadingAcc: Double? = null
+    private var lastValidAcc: Double? = null
+    /** Phase 4: the confirmed stop being summarised (null = not stationary). */
+    private var summary: StationarySummaryBuilder? = null
+    /** Phase 6 (config v3): best reading of the current 30 s movement window while GPS runs at 10 s. */
+    private var evalWindow: EvaluationWindow<Pair<Observation, Location>>? = null
     /** v2: elapsed time the stay-update clock runs from (stop confirmation or last stay update); 0 = not stationary. */
     private var stayUpdateBase = 0L
     /** Wall time of the last 10-minute safety reconciliation. */
@@ -168,6 +179,7 @@ class TrackingService : Service(), TrackingUploader.Listener {
     override fun onCreate() {
         super.onCreate()
         running = true
+        TrackingCrypto.ensure() // Phase 4: queue lines are encrypted at rest (plain JSON when the Keystore is not usable)
         lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
         uploader = TrackingUploader(applicationContext, this)
         onDemand = OnDemandCapture(applicationContext, object : OnDemandCapture.Host {
@@ -366,6 +378,7 @@ class TrackingService : Service(), TrackingUploader.Listener {
         if (mode == CaptureMode.MOTION) {
             o.put("captureMode", CaptureMode.MOTION.name)
             motion?.let { o.put("motionState", motionState ?: it.backendState()) }
+            o.put("configVersion", configVersion) // sent only to a server that announced it (Phase 4+ capabilities)
         }
         appendQueued(o.toString())
     }
@@ -427,6 +440,8 @@ class TrackingService : Service(), TrackingUploader.Listener {
             val m = MotionCapture(MotionConfig.forVersion(configVersion))
             motion = m
             lastStay = null; stayUpdateBase = 0L
+            summary = null; lastReadingAt = 0L; lastReadingAcc = null; lastValidAcc = null
+            evalWindow = m.cfg.evaluationIntervalMs?.let { w -> EvaluationWindow(w, { it.first.accuracy }, { it.first.elapsedMs }) }
             restoreStop(m)
             motionApplied = Monitoring.NONE
             lastObservedAt = 0L; lastHeartbeatAt = 0L; lastNoteState = null; lastValid = null
@@ -446,7 +461,9 @@ class TrackingService : Service(), TrackingUploader.Listener {
         }
     }
 
-    private fun stopCapture() {
+    private fun stopCapture(summaryEnd: String = "SERVICE_STOPPED") {
+        finishSummary(summaryEnd)
+        evalWindow = null
         handler.removeCallbacks(tick)
         handler.removeCallbacks(finishAcq)
         handler.removeCallbacks(motionTick)
@@ -511,6 +528,14 @@ class TrackingService : Service(), TrackingUploader.Listener {
             wallMs = if (l.time > 0) l.time else now,
             lat = l.latitude, lng = l.longitude, accuracy = l.accuracy.toDouble(), provider = l.provider ?: "unknown",
         )
+        lastReadingAt = now; lastReadingAcc = o.accuracy
+        // Config v3: while GPS runs at 10 s (HIGH_ACCURACY), movement is judged once per 30 s window on its most accurate reading.
+        val w = evalWindow
+        val (oj, lj) = if (w != null && motionApplied == Monitoring.HIGH_ACCURACY) (w.offer(o to l) ?: return) else { w?.reset(); o to l }
+        judge(m, oj, lj, now)
+    }
+
+    private fun judge(m: MotionCapture, o: Observation, l: Location, now: Long) {
         val step = m.onReading(o)
         markLoopAlive()
         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("motionState", m.backendState())
@@ -525,6 +550,7 @@ class TrackingService : Service(), TrackingUploader.Listener {
         }
         if (step.valid) {
             lastObservedAt = now
+            lastValidAcc = o.accuracy
             captureAlerted = false
             faultReason = null // a usable reading proves capture works again (INTERVAL clears it on its stored point)
             prefs.putLong("lastObservedAt", now).remove("fault")
@@ -546,6 +572,7 @@ class TrackingService : Service(), TrackingUploader.Listener {
             lastStay = o.eventId to l
         }
         if (m.machine.state != MotionState.STATIONARY_CONFIRMED) { lastStay = null; stayUpdateBase = 0L }
+        trackSummary(m, o, step.valid)
         persistStop(m, o)
         noteState(o.wallMs, StateNotes.movementValidated(step.record, step.outcome.reason))
         applyMonitoring(step.monitoring)
@@ -555,8 +582,8 @@ class TrackingService : Service(), TrackingUploader.Listener {
         val m = motion ?: return
         markLoopAlive()
         when {
-            !hasPermission() -> { if (m.machine.state != MotionState.PERMISSION_DENIED) { m.interrupt(MotionState.PERMISSION_DENIED, "PERMISSION_DENIED"); applyMonitoring(Monitoring.NONE) }; fault("PERMISSION_DENIED"); noteState(System.currentTimeMillis(), false); return }
-            !gpsOn() && !netOn() -> { if (m.machine.state != MotionState.GPS_UNAVAILABLE) { m.interrupt(MotionState.GPS_UNAVAILABLE, "GPS_DISABLED"); applyMonitoring(Monitoring.NONE) }; fault("GPS_DISABLED"); noteState(System.currentTimeMillis(), false); return }
+            !hasPermission() -> { if (m.machine.state != MotionState.PERMISSION_DENIED) { m.interrupt(MotionState.PERMISSION_DENIED, "PERMISSION_DENIED"); applyMonitoring(Monitoring.NONE) }; fault("PERMISSION_DENIED"); finishSummary("INTERRUPTED"); noteState(System.currentTimeMillis(), false); return }
+            !gpsOn() && !netOn() -> { if (m.machine.state != MotionState.GPS_UNAVAILABLE) { m.interrupt(MotionState.GPS_UNAVAILABLE, "GPS_DISABLED"); applyMonitoring(Monitoring.NONE) }; fault("GPS_DISABLED"); finishSummary("INTERRUPTED"); noteState(System.currentTimeMillis(), false); return }
             m.machine.state == MotionState.PERMISSION_DENIED || m.machine.state == MotionState.GPS_UNAVAILABLE || m.machine.state == MotionState.INTERRUPTED -> {
                 m.resume(); faultReason = null
                 getSharedPreferences(PREFS, MODE_PRIVATE).edit().remove("fault").apply()
@@ -596,10 +623,33 @@ class TrackingService : Service(), TrackingUploader.Listener {
     /** Heartbeat / state note written on the disk thread; its upload check runs after the write (main thread, as before). */
     private fun appendHeartbeat(eventId: String, atMs: Long, state: String) {
         val u = user; val ids = sessions; val gpsAt = lastObservedAt
+        val readingAt = lastReadingAt; val readingAcc = lastReadingAcc; val gpsAcc = lastValidAcc
         disk.submit {
-            TrackingHeartbeats.append(this, u, eventId, atMs, ids, state, gpsAt)
+            TrackingHeartbeats.append(this, u, eventId, atMs, ids, state, gpsAt, readingAt, readingAcc, gpsAcc, TrackingInbox.count(this, u))
             handler.post { uploadPendingHeartbeats() }
         }
+    }
+
+    /**
+     * Phase 4 stop summary: starts when a stop is confirmed, collects every reading judged while the person stays (usable or not), and
+     * is written when the person leaves (DEPARTED), the monitoring breaks (INTERRUPTED) or capture stops. Built from real readings only.
+     */
+    private fun trackSummary(m: MotionCapture, o: Observation, usable: Boolean) {
+        val st = m.machine.state
+        if (st == MotionState.STATIONARY_CONFIRMED) {
+            val b = summary ?: StationarySummaryBuilder(o.wallMs, JSONArray(sessions.toString())).also { summary = it }
+            b.add(o, usable)
+        } else if (summary != null) {
+            finishSummary(if (st == MotionState.MOVING || st == MotionState.STATIONARY_CANDIDATE || st == MotionState.INITIALIZING) "DEPARTED" else "INTERRUPTED", o.wallMs)
+        }
+    }
+
+    private fun finishSummary(reason: String, atMs: Long = System.currentTimeMillis()) {
+        val b = summary ?: return
+        summary = null
+        val u = user
+        val json = b.build("$deviceId-sm-${UUID.randomUUID()}", atMs, reason, configVersion) ?: return
+        disk.submit { TrackingSummaries.append(this, u, json.toString()) }
     }
 
     /**
@@ -868,6 +918,7 @@ class TrackingService : Service(), TrackingUploader.Listener {
     }
 
     private fun stopTracking() {
+        finishSummary("SESSION_ENDED") // the stop the person was at when the session ended is summarised before capture stops
         stopSaver.stop()
         // The upload permission ends with tracking; points still waiting stay in the queue for the app to take over.
         getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("active", false).putString("grant", "").remove("tickAt").remove("interruptedFrom").remove("interruptedTo").remove("motionState").remove(STOP_KEY).apply()

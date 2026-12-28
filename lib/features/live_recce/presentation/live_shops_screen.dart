@@ -257,6 +257,13 @@ class _LiveShopsScreenState extends State<LiveShopsScreen> {
     if (lc == null) return;
     final id = widget.projectId!;
     _handoff.submitting(); // immediate feedback, also while the battery check runs
+    final notifyOk = await ensureTrackingNotifications(context);
+    if (!mounted) return;
+    if (!notifyOk) {
+      _handoff.reset();
+      _say(context.ui('Allow notifications to start the project.'));
+      return;
+    }
     final batteryOk = await ensureBatteryUnrestricted(context);
     if (!mounted) return;
     if (!batteryOk) {
@@ -660,11 +667,19 @@ class _TrackingStatusState extends State<_TrackingStatus> {
             // Opens the same status screen as the "Location Not Updated" notification (cause + what to do).
             onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const TrackingStatusScreen())),
             child: Text(
-              off ? context.ui('Live Tracking Interrupted. Check GPS, internet and the app.') : context.ui('Live Tracking ON'),
+              t.recoveryRequired
+                  ? context.ui('Live tracking was stopped by the phone. Resume tracking or End the project.')
+                  : off ? context.ui('Live Tracking Interrupted. Check GPS, internet and the app.') : context.ui('Live Tracking ON'),
               key: const ValueKey('tracking-state'),
               textAlign: TextAlign.center,
               style: style?.copyWith(color: off ? Theme.of(context).colorScheme.error : null, fontWeight: FontWeight.w600),
             ),
+          ),
+        // Phase 5: visible, person-controlled recovery (never a silent restart after Force Stop / phone restart).
+        if (t != null && t.recoveryRequired)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: FilledButton.icon(key: const ValueKey('tracking-resume-inline'), onPressed: () => t.resumeRecovery(), icon: const Icon(Icons.play_arrow), label: Text(context.ui('Resume tracking'))),
           ),
         if (last != null) Text('${context.ui('Last GPS')} ${_time(last)}', textAlign: TextAlign.center, style: style),
         if (pending > 0) Text(context.uf('{0} location point(s) waiting to sync', [pending]), key: const ValueKey('tracking-pending'), textAlign: TextAlign.center, style: style),

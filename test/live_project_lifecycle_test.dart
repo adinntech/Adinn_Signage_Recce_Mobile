@@ -73,7 +73,7 @@ class _Api extends RecceApi {
   }
 
   @override
-  Future<ProjectLifecycle> endProject(String projectId, {required String idempotencyKey, Map<String, dynamic>? gps, Map<String, dynamic>? locationUnavailable, String? deviceId}) async {
+  Future<ProjectLifecycle> endProject(String projectId, {required String idempotencyKey, Map<String, dynamic>? gps, Map<String, dynamic>? locationUnavailable, String? deviceId, Map<String, dynamic>? offline}) async {
     calls.add('end:$projectId:$idempotencyKey');
     endGps = gps;
     if (endHold != null) await endHold!.future;
@@ -84,7 +84,7 @@ class _Api extends RecceApi {
   }
 
   @override
-  Future<ProjectLifecycle> completeProject(String projectId, {required String idempotencyKey, Map<String, dynamic>? gps, Map<String, dynamic>? locationUnavailable, String? deviceId}) async {
+  Future<ProjectLifecycle> completeProject(String projectId, {required String idempotencyKey, Map<String, dynamic>? gps, Map<String, dynamic>? locationUnavailable, String? deviceId, Map<String, dynamic>? offline}) async {
     calls.add('complete:$projectId');
     state[projectId] = _lc(projectId, lifecycle: 'COMPLETED', session: 'ENDED', canStart: false, submitted: 2);
     return ProjectLifecycle.fromJson(state[projectId]!);

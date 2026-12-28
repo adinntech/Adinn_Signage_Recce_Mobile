@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../../../l10n/l10n.dart';
 
 import '../domain/auth_models.dart';
 import '../domain/auth_rules.dart';
@@ -45,7 +46,15 @@ class _LiveChangeMpinScreenState extends State<LiveChangeMpinScreen> {
     setState(() => _busy = true);
     final auth = context.read<LiveAuthController>();
     try {
-      await auth.changeMpin(cur, nxt); // signs out; the gate shows the login
+      await auth.changeMpin(cur, nxt); // signs out (the gate shows the login), or signs in again while a project runs
+      if (!mounted || auth.user == null) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(context.ui('MPIN changed'))));
+      final nav = Navigator.of(context);
+      if (nav.canPop()) {
+        nav.pop();
+      } else {
+        setState(() => _busy = false);
+      }
     } on AuthFailure catch (e) {
       if (!mounted) return;
       setState(() {

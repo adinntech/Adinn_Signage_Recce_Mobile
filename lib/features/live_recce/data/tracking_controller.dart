@@ -61,14 +61,72 @@ class GeolocatorPositionSource implements PositionSource {
   }
 }
 
+/// Metadata keys the Android service records on a reading (kept through the Flutter hand-over queue; Phase 2 fix).
+const nativeFixMeta = ['provider', 'speed', 'bearing', 'mock', 'fixAgeMs', 'captureReason', 'motionState', 'captureMode', 'elapsedMs', 'seq', 'streamId', 'configVersion'];
+
+/// Reasons every tracking server accepts; newer ones (final reading before the automatic End, stationary stay update) only after the
+/// server announced it understands them (an older server refuses the whole batch on an unknown value).
+const _baseReasons = {'SCHEDULED', 'REFINED', 'RESUMED'};
+const _newerReasons = {'AUTO_END_FINAL', 'STAY_UPDATE'};
+
+/// The metadata of one queued reading that may go to the server (strict body: only known fields, valid types and ranges).
+Map<String, Object?> fixMetaForUpload(Map<String, dynamic> e, bool serverKnowsMotion) {
+  final out = <String, Object?>{};
+  final provider = e['provider'];
+  if (provider is String && provider.isNotEmpty) out['provider'] = provider.length > 30 ? provider.substring(0, 30) : provider;
+  final speed = e['speed'];
+  if (speed is num && speed >= 0 && speed <= 300) out['speed'] = speed;
+  final bearing = e['bearing'];
+  if (bearing is num && bearing >= 0 && bearing <= 360) out['bearing'] = bearing;
+  if (e['mock'] is bool) out['mock'] = e['mock'];
+  final age = e['fixAgeMs'];
+  if (age is int && age >= 0 && age <= 24 * 3600 * 1000) out['fixAgeMs'] = age;
+  final reason = e['captureReason'];
+  if (reason is String && (_baseReasons.contains(reason) || (serverKnowsMotion && _newerReasons.contains(reason)))) out['captureReason'] = reason;
+  if (serverKnowsMotion) {
+    for (final k in ['motionState', 'captureMode']) {
+      if (e[k] is String) out[k] = e[k];
+    }
+    // Phase 4: the queue position from the Android service (the server shows holes in the sequence) and the config version.
+    final seq = e['seq'], stream = e['streamId'], cv = e['configVersion'];
+    if (seq is int && seq >= 1 && stream is String && stream.length >= 4 && stream.length <= 80) {
+      out['seq'] = seq;
+      out['streamId'] = stream;
+    }
+    if (cv is int && cv >= 1 && cv <= 9) out['configVersion'] = cv;
+  }
+  return out;
+}
+
 /// Why tracking is not working right now, as far as the phone can tell. Never guessed: [unknown] when nothing points to a cause.
-enum TrackingCause { none, gpsDisabled, permissionDenied, offline, syncPending, serviceInterrupted, unknown }
+enum TrackingCause { none, gpsDisabled, permissionDenied, notificationDenied, recoveryRequired, offline, syncPending, serviceInterrupted, unknown }
+
+/// Fault set by the phone itself when Android refuses the notification permission: the mandatory visible tracking notification
+/// cannot be shown, so no location is collected (never silent tracking). Cleared by [TrackingController.restart] once allowed.
+const kNotificationDenied = 'NOTIFICATION_DENIED';
+
+/// Phase 5: the app found a started project whose tracking service is no longer running (Force Stop, phone restart, or the phone
+/// ended it). Nothing restarts it silently: the person chooses Resume tracking or End project. Reported to the server as a fault.
+const kRecoveryRequired = 'RECOVERY_REQUIRED';
+const kRecoveryResumed = 'RECOVERY_RESUMED';
+const _recoveryFaults = {kRecoveryRequired, kRecoveryResumed};
+
+/// Android 13+ notification permission (older Android grants it at install). Any error = not allowed (fail closed).
+Future<bool> systemNotificationAllowed() async {
+  try {
+    return (await Permission.notification.status).isGranted;
+  } catch (_) {
+    return false;
+  }
+}
 
 /// Live GPS tracking of every ACTIVE project session of this login: one device service, one saved queue per person,
 /// server-validated sessions. Lives in [LiveServices] (not in a widget), so moving between screens never stops it.
 class TrackingController extends ChangeNotifier with WidgetsBindingObserver {
-  TrackingController(this._api, {PositionSource? source, NativeTracking? native, TrackingStore? store, this.captureInterval = const Duration(minutes: 10), this.alertAfter = const Duration(minutes: 15), DateTime Function()? clock, this.batchSize = 100, this.captureMode = TrackingCaptureMode.interval})
+  TrackingController(this._api, {PositionSource? source, NativeTracking? native, TrackingStore? store, this.captureInterval = const Duration(minutes: 10), this.alertAfter = const Duration(minutes: 15), DateTime Function()? clock, this.batchSize = 100, this.captureMode = TrackingCaptureMode.interval, Future<bool> Function()? notificationAllowed})
       : _source = source ?? GeolocatorPositionSource(),
+        // The real notification check runs only with the real collectors (an injected fake source means a test or another platform).
+        _notificationAllowed = notificationAllowed ?? (source == null && defaultTargetPlatform == TargetPlatform.android ? systemNotificationAllowed : null),
         // The Android service is used only with the real source (an injected fake source means a test or another platform).
         _native = native ?? (source == null && MethodChannelNativeTracking.supported ? MethodChannelNativeTracking() : null),
         _store = store ?? TrackingStore(),
@@ -76,6 +134,7 @@ class TrackingController extends ChangeNotifier with WidgetsBindingObserver {
 
   final RecceApi _api;
   final PositionSource _source;
+  final Future<bool> Function()? _notificationAllowed;
   final NativeTracking? _native;
   var _nativeOn = false;
   Timer? _drainTimer;
@@ -112,6 +171,8 @@ class TrackingController extends ChangeNotifier with WidgetsBindingObserver {
   var _n = 0;
   var _failures = 0;
   var _flushing = false;
+  /// The server answered with capability flags (it understands motion state and the newer capture reasons).
+  var _serverKnowsMotion = false;
   Timer? _retry;
   DateTime? _lastFixAt, _since, _lastSyncAt;
   String? _fault;
@@ -204,6 +265,10 @@ class TrackingController extends ChangeNotifier with WidgetsBindingObserver {
         return TrackingCause.permissionDenied;
       case 'SERVICE_INTERRUPTED':
         return TrackingCause.serviceInterrupted;
+      case kNotificationDenied:
+        return TrackingCause.notificationDenied;
+      case kRecoveryRequired:
+        return TrackingCause.recoveryRequired;
     }
     if (_offline) return TrackingCause.offline;
     if (interrupted) return TrackingCause.unknown;
@@ -229,7 +294,11 @@ class TrackingController extends ChangeNotifier with WidgetsBindingObserver {
   /// The signed-in person. Opens ONLY their queue; another person's waiting points stay on the phone, unread and unsent.
   Future<void> bind(String userId) async {
     if (_user == userId) return;
+    // The same person signs in again after an expired login: the running service is kept and taken over (no stop, no gap).
+    final adopt = _detachedFor == userId;
+    if (adopt) _detachedFor = null;
     await stopAll();
+    _adopting = adopt;
     await _ensureDeviceId();
     _user = userId;
     await _store.bind(userId);
@@ -258,7 +327,13 @@ class TrackingController extends ChangeNotifier with WidgetsBindingObserver {
     _sessions
       ..clear()
       ..addAll(active);
-    if (_sessions.isNotEmpty && !_tracking) {
+    if (_adopting && _sessions.isEmpty) {
+      // The service left running while signed out has no active session any more (ended by the server meanwhile): stop it now.
+      _adopting = false;
+      await _native?.stop();
+      await drainNative(force: true);
+    } else if (_sessions.isNotEmpty && !_tracking) {
+      _adopting = false;
       _startSource();
     } else if (_sessions.isEmpty && _tracking) {
       await _stopService();
@@ -274,6 +349,28 @@ class TrackingController extends ChangeNotifier with WidgetsBindingObserver {
     _tracking = true;
     _fault = null;
     _since = _now();
+    if (_notificationAllowed != null) {
+      unawaited(_gatedStart());
+      return;
+    }
+    _beginCollection();
+  }
+
+  /// Phase 2: the tracking notification must be visible. Without the permission nothing is collected and the fault is shown
+  /// (the person allows it on the Tracking Status screen; [restart] then starts collecting).
+  Future<void> _gatedStart() async {
+    final gen = _generation;
+    final ok = await _notificationAllowed!();
+    if (gen != _generation || !_tracking) return;
+    if (!ok) {
+      _fault = kNotificationDenied;
+      notifyListeners();
+      return;
+    }
+    _beginCollection();
+  }
+
+  void _beginCollection() {
     final native = _native;
     if (native != null && _user.isNotEmpty) {
       unawaited(_startNative(native));
@@ -282,9 +379,42 @@ class TrackingController extends ChangeNotifier with WidgetsBindingObserver {
     _source.start(interval: captureInterval, onFix: _onFix, onFault: _onFault);
   }
 
+  /// True while a started project waits for the person to resume tracking after the phone stopped the service (see [resumeRecovery]).
+  bool get recoveryRequired => _fault == kRecoveryRequired;
+  var _userStart = false;
+
+  /// The person pressed Start (or Resume) just now: the next service start is theirs, never a recovery prompt.
+  void noteUserStart() => _userStart = true;
+
+  /// "Resume tracking" on the recovery prompt: the service starts again (visible notification) and the server is told.
+  Future<void> resumeRecovery() async {
+    if (!recoveryRequired || _sessions.isEmpty) return;
+    _fault = null;
+    _userStart = true;
+    _queueFault(kRecoveryResumed);
+    await restart();
+  }
+
+  void _queueFault(String reason) {
+    if (_user.isEmpty || _sessions.isEmpty) return;
+    unawaited(_store.add({'kind': 'fault', 'eventId': _eventId(), 'at': _now().toUtc().toIso8601String(), 'reason': reason, 'sessionIds': _sessions.keys.toList()}).then((_) => flush()));
+  }
+
   /// The Android service is the ONLY collector while it runs; the in-app stream is the fallback when it cannot start.
   Future<void> _startNative(NativeTracking native) async {
     final gen = _generation;
+    if (!_userStart) {
+      // Phase 5: the saved configuration says tracking runs, but the service is gone (Force Stop / restart / killed). Ask, never restart.
+      final st = await native.status(_user);
+      if (gen != _generation || !_tracking) return;
+      if (st['active'] == true && st['running'] == false) {
+        _fault = kRecoveryRequired;
+        _queueFault(kRecoveryRequired);
+        notifyListeners();
+        return;
+      }
+    }
+    _userStart = false;
     _grant = await _fetchGrant();
     if (gen != _generation || !_tracking) return;
     final ok = await native.start(userId: _user, deviceId: deviceId, interval: captureInterval, sessionIds: _sessions.keys.toList(), baseUrl: ApiConfig.baseUrl, grant: _grant, captureMode: effectiveCaptureMode, configVersion: effectiveConfigVersion);
@@ -425,7 +555,8 @@ class TrackingController extends ChangeNotifier with WidgetsBindingObserver {
         final manual = e['source'] == 'ON_DEMAND'; // a manual reading is not a scheduled one: it never moves the periodic bookkeeping
         if (!manual && (newestFix == null || at.isAfter(newestFix))) newestFix = at;
         if (!manual) lastFault = null;
-        await _store.add({'eventId': e['eventId'], 'capturedAt': e['capturedAt'], 'lat': e['lat'], 'lng': e['lng'], 'accuracy': e['accuracy'], 'source': manual ? 'ON_DEMAND' : 'PERIODIC', if (manual) 'captureRequestId': e['captureRequestId'], 'sessionIds': e['sessionIds'] ?? []});
+        // Phase 2: every reading keeps the metadata the service recorded (provider, speed, bearing, motion state, capture reason...).
+        await _store.add({'eventId': e['eventId'], 'capturedAt': e['capturedAt'], 'lat': e['lat'], 'lng': e['lng'], 'accuracy': e['accuracy'], 'source': manual ? 'ON_DEMAND' : 'PERIODIC', if (manual) 'captureRequestId': e['captureRequestId'], 'sessionIds': e['sessionIds'] ?? [], for (final k in nativeFixMeta) if (e[k] != null) k: e[k]});
       }
     }
     await native.ack(user); // only after they are saved in the Flutter queue
@@ -452,7 +583,9 @@ class TrackingController extends ChangeNotifier with WidgetsBindingObserver {
   /// "Try again" after the person turned GPS on / allowed the permission: the same stream is opened again. No session is created.
   Future<void> restart() async {
     if (_sessions.isEmpty) return;
-    if (_tracking) {
+    if (_tracking && (_fault == kNotificationDenied || _fault == kRecoveryRequired) && !_nativeOn) {
+      // Nothing was collecting (blocked by the notification permission): just try the gated start again.
+    } else if (_tracking) {
       if (_nativeOn) {
         await drainNative();
         _nativeOn = false;
@@ -496,8 +629,49 @@ class TrackingController extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  /// Login expired or ended by the server while a project session is still running (Phase 2 logout guard): the visible Android
+  /// service keeps collecting and uploading with its own tracking grant (the server keeps the grants of a field user who has an
+  /// active session). Flutter only lets go of it: timers stop, the queue file stays. The next sign-in of the SAME person takes the
+  /// service over again; another person signing in stops it. Without a running service this is a normal [stopAll].
+  Future<void> detach() async {
+    if (!_nativeOn || _user.isEmpty) return stopAll();
+    _generation++;
+    _retry?.cancel();
+    _drainTimer?.cancel();
+    try {
+      WidgetsBinding.instance.removeObserver(this);
+    } catch (_) {}
+    _detachedFor = _user;
+    _nativeOn = false;
+    _nativeUploads = false;
+    _grant = '';
+    _nativePending = 0;
+    _tracking = false;
+    _sessions.clear();
+    _openShop = null;
+    await _store.unbind();
+    _user = '';
+    _failures = 0;
+    _offline = false;
+    notifyListeners();
+  }
+
+  /// Person whose service was left running by [detach] (null = none).
+  String? get detachedFor => _detachedFor;
+  String? _detachedFor;
+  /// The service of this person was left running and is taken over on the next session answer (or stopped when none is active).
+  var _adopting = false;
+
   /// Sign out, token revoked or another account: the service stops at once. The queue file stays for that same person.
   Future<void> stopAll() async {
+    if (_detachedFor != null) {
+      // A service left running for a person who is not taken over (another sign-in / explicit stop): it stops now.
+      final who = _detachedFor!;
+      _detachedFor = null;
+      _adopting = false;
+      await _native?.stop();
+      if (_user == who) await drainNative(force: true);
+    }
     _generation++;
     _retry?.cancel();
     _sessions.clear();
@@ -576,11 +750,14 @@ class TrackingController extends ChangeNotifier with WidgetsBindingObserver {
       final shop = batch.where((e) => e['kind'] == 'shop').toList();
       final res = await _api.postTrackingFixes({
         if (deviceId.isNotEmpty) 'deviceId': deviceId,
-        'fixes': fixes.map((e) => {'eventId': e['eventId'], 'capturedAt': e['capturedAt'], 'lat': e['lat'], 'lng': e['lng'], 'accuracy': e['accuracy'], 'source': e['source'] == 'ON_DEMAND' ? 'ON_DEMAND' : 'PERIODIC', if (e['source'] == 'ON_DEMAND') 'captureRequestId': e['captureRequestId'], 'sessionIds': e['sessionIds'], 'elapsedMs': e['elapsedMs']}).toList(),
-        'faults': faults.map((e) => {'eventId': e['eventId'], 'at': e['at'], 'reason': e['reason'], 'sessionIds': e['sessionIds']}).toList(),
+        'fixes': fixes.map((e) => {'eventId': e['eventId'], 'capturedAt': e['capturedAt'], 'lat': e['lat'], 'lng': e['lng'], 'accuracy': e['accuracy'], 'source': e['source'] == 'ON_DEMAND' ? 'ON_DEMAND' : 'PERIODIC', if (e['source'] == 'ON_DEMAND') 'captureRequestId': e['captureRequestId'], 'sessionIds': e['sessionIds'], 'elapsedMs': e['elapsedMs'], ...fixMetaForUpload(e, _serverKnowsMotion)}).toList(),
+        // Recovery faults only to a server that announced it understands them (an older one refuses the whole batch on an unknown reason).
+        'faults': faults.where((e) => _serverKnowsMotion || !_recoveryFaults.contains(e['reason'])).map((e) => {'eventId': e['eventId'], 'at': e['at'], 'reason': e['reason'], 'sessionIds': e['sessionIds']}).toList(),
         'shopEvents': shop.map((e) => {'eventId': e['eventId'], 'at': e['at'], 'kind': e['type'], 'reason': e['reason'], 'siteId': e['siteId'], 'sessionIds': e['sessionIds']}).toList(),
       });
       if (gen != _generation) return;
+      // A server that answers with the capability flags understands every additive metadata field (motion state, newer reasons).
+      if (res['heartbeatGps'] == true || res['offlineEnd'] == true) _serverKnowsMotion = true;
       // Everything in the answer is final for the server (taken, repeated, or refused one by one), so it leaves the queue.
       await _store.remove(ids);
       _failures = 0;

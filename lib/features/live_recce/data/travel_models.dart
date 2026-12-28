@@ -96,6 +96,18 @@ class OdometerEvidence {
         'gps': {'lat': lat, 'lng': lng, 'accuracy': accuracy, 'fixAt': fixAt.toUtc().toIso8601String()},
       };
 
+  /// Saved with an End pressed offline (the photo file stays in the app's own media folder until it is sent).
+  Map<String, dynamic> toStored() => {...toMeta(), 'path': path};
+  static OdometerEvidence? fromStored(Object? m) {
+    if (m is! Map) return null;
+    final g = m['gps'];
+    try {
+      return OdometerEvidence(path: m['path'] as String, km: (m['km'] as num).toDouble(), capturedAt: DateTime.parse(m['capturedAt'] as String), lat: ((g as Map)['lat'] as num).toDouble(), lng: (g['lng'] as num).toDouble(), accuracy: (g['accuracy'] as num).toDouble(), fixAt: DateTime.parse(g['fixAt'] as String));
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Same photo and same reading (a retry of the same attempt keeps its idempotency key only then).
   bool sameAs(OdometerEvidence? o) => o != null && o.path == path && o.km == km;
 }

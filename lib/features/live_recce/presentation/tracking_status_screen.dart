@@ -8,6 +8,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../l10n/l10n.dart';
 import '../data/project_lifecycle_controller.dart';
 import '../data/tracking_controller.dart';
+import 'battery_prompt.dart';
 import 'tracking_details_section.dart';
 
 /// Device checks for the status screen (a fake in tests). Nothing here turns GPS on by itself: the person does it in Settings.
@@ -83,7 +84,8 @@ class _TrackingStatusScreenState extends State<TrackingStatusScreen> with Widget
       _checking = false;
     });
     final t = context.read<TrackingController?>();
-    if (resume && t != null && t.tracking && on == true && _allowed(perm) && (t.interrupted || t.fault != null)) await t.restart();
+    // Never for a recovery prompt: after a Force Stop / restart only the person's own "Resume tracking" starts the service again.
+    if (resume && t != null && t.tracking && on == true && _allowed(perm) && (t.interrupted || t.fault != null) && !t.recoveryRequired) await t.restart();
   }
 
   static String _fmt(DateTime d) {
@@ -129,6 +131,10 @@ class _TrackingStatusScreenState extends State<TrackingStatusScreen> with Widget
           message = context.ui('No internet connection. Location points are saved on this phone and upload when you are back online.');
         case TrackingCause.syncPending:
           message = context.uf('{0} location point(s) are waiting to upload.', [t?.pending ?? 0]);
+        case TrackingCause.recoveryRequired:
+          message = context.ui('Live tracking of your started project was stopped by the phone (app force-stopped, phone restarted or the app was closed by the system). Nothing was recorded since then. Resume tracking, or press End on the project if you have finished.');
+        case TrackingCause.notificationDenied:
+          message = context.ui('Notifications are not allowed for this app. Live tracking needs its visible notification, so no location is recorded until you allow notifications.');
         case TrackingCause.serviceInterrupted:
         case TrackingCause.unknown:
         case TrackingCause.gpsDisabled: // reported earlier but GPS is on now
@@ -137,7 +143,11 @@ class _TrackingStatusScreenState extends State<TrackingStatusScreen> with Widget
         case TrackingCause.none:
           message = context.ui('Live tracking is working.');
       }
-      if (t != null && (t.interrupted || t.fault != null || t.pending > 0)) {
+      if (t?.cause == TrackingCause.recoveryRequired) {
+        action = FilledButton.icon(key: const ValueKey('tracking-resume'), onPressed: () => t!.resumeRecovery(), icon: const Icon(Icons.play_arrow), label: Text(context.ui('Resume tracking')));
+      } else if (t?.cause == TrackingCause.notificationDenied) {
+        action = FilledButton.icon(key: const ValueKey('tracking-allow-notifications'), onPressed: () async { await requestTrackingNotifications(); await _check(resume: true); }, icon: const Icon(Icons.notifications_active_outlined), label: Text(context.ui('Allow notifications')));
+      } else if (t != null && (t.interrupted || t.fault != null || t.pending > 0)) {
         action = FilledButton.icon(key: const ValueKey('tracking-try-again'), onPressed: () async { await t.restart(); await t.flush(); }, icon: const Icon(Icons.refresh), label: Text(context.ui('Try again')));
       }
     }

@@ -13,13 +13,15 @@ class _Server implements HttpClientAdapter {
   void close({bool force = false}) {}
   @override
   Future<ResponseBody> fetch(RequestOptions o, Stream<List<int>>? s, Future<void>? c) async {
-    final b = Map<String, dynamic>.from(o.data is String ? jsonDecode(o.data as String) as Map : o.data as Map);
+    final raw = o.data is FormData ? (o.data as FormData).fields.firstWhere((f) => f.key == 'meta').value : o.data;
+    final b = Map<String, dynamic>.from(raw is String ? jsonDecode(raw) as Map : raw as Map);
     bodies.add(b);
     const json = {Headers.contentTypeHeader: ['application/json']};
     if (refuseVersion && b.containsKey('trackingConfigVersion')) {
-      return ResponseBody.fromString(jsonEncode({'success': false, 'error': {'code': 'VALIDATION_ERROR', 'message': 'Invalid input', 'details': [{'code': 'unrecognized_keys', 'keys': ['trackingConfigVersion']}]}}), 422, headers: json);
+      return ResponseBody.fromString(jsonEncode({'success': false, 'error': {'code': 'VALIDATION_ERROR', 'message': 'Invalid input', 'details': [{'code': 'unrecognized_keys', 'keys': ['trackingConfigVersion'], 'path': '', 'message': 'Unrecognized key: "trackingConfigVersion"'}]}}), 422, headers: json);
     }
-    return ResponseBody.fromString(jsonEncode({'success': true, 'data': {'projectId': 'p1', 'lifecycle': 'ACTIVE', 'sessionState': 'IN_PROGRESS'}}), 200, headers: json);
+    final lc = {'projectId': 'p1', 'lifecycle': 'ACTIVE', 'sessionState': 'IN_PROGRESS'};
+    return ResponseBody.fromString(jsonEncode({'success': true, 'data': o.path.contains('/travel/') ? {'lifecycle': lc, 'travel': {'projectId': 'p1'}} : lc}), 200, headers: json);
   }
 }
 
@@ -43,5 +45,19 @@ void main() {
     expect(srv.bodies, hasLength(2));
     expect(srv.bodies.last.containsKey('trackingConfigVersion'), isFalse);
     expect(srv.bodies.last['idempotencyKey'], srv.bodies.first['idempotencyKey']);
+  });
+
+  test('travel Start (in-house) sends the same capability, and retries once without it on an older server', () async {
+    for (final refuse in [false, true]) {
+      final srv = _Server(refuse);
+      final dio = Dio(BaseOptions(baseUrl: 'http://test/api/v1'))..httpClientAdapter = srv;
+      await RecceApi(dio).travelStart('p1', idempotencyKey: 'travel-key-1234', mode: 'PUBLIC_TRANSPORT', lat: 9.9, lng: 78.1, accuracy: 10, deviceId: 'dev-1');
+      expect(srv.bodies.first['trackingConfigVersion'], RecceApi.supportedTrackingConfigVersion);
+      expect(srv.bodies, hasLength(refuse ? 2 : 1));
+      if (refuse) {
+        expect(srv.bodies.last.containsKey('trackingConfigVersion'), isFalse);
+        expect(srv.bodies.last['idempotencyKey'], 'travel-key-1234');
+      }
+    }
   });
 }

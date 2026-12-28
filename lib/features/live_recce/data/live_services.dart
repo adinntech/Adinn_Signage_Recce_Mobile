@@ -51,6 +51,8 @@ class LiveServices {
     // The thread read in a shop also reads that shop's message notifications; new "shops added" news reads the shop list again.
     salesManagers = SalesManagerHub(api);
     travel = travelPart ?? TravelController(api, lifecycle);
+    // An MPIN change while a project runs signs in again with the new MPIN instead of signing out (tracking keeps uploading).
+    auth.hasActiveSessions ??= () => lifecycle.activeProjects.isNotEmpty || (tracking?.activeSessionIds.isNotEmpty ?? false);
     chat.onThreadRead ??= notifications.markSiteMessagesRead;
     notifications.onNewShops ??= () => shops.load(silent: true);
     notifications.onReviewed ??= () {
@@ -150,6 +152,9 @@ class LiveServices {
   /// the many auth notifications of one session (busy, error, ...) can never start a second load.
   String? _activeUser;
 
+  /// True during an explicit sign out (stops tracking); false for an expired / server-ended login (keeps a running project's service).
+  var _signingOut = false;
+
   /// Restores the session and the saved upload queue. Never throws.
   Future<void> init() async {
     auth.addListener(_onAuth);
@@ -163,7 +168,9 @@ class LiveServices {
     final id = auth.user?.id;
     if (id == null) {
       _activeUser = null; // signed out or expired: the next sign in (even the same person) loads the shops again
-      clearLive();
+      // Phase 2: an expired / server-ended login is not an End. A running project keeps its visible tracking service (it uploads with
+      // its own grant); only an explicit sign out (allowed only without a running project) stops it.
+      clearLive(keepTracking: !_signingOut);
       return;
     }
     if (id == _activeUser) return; // same session, only a status change (busy, error ...)
@@ -195,11 +202,12 @@ class LiveServices {
 
   /// Everything of the signed-in person is dropped: shops, open chats (their timers stop), unread counts, dashboard numbers and
   /// notifications (the poll stops). Safe to call twice.
-  void clearLive() {
+  void clearLive({bool keepTracking = false}) {
+    final keep = keepTracking && lifecycle.activeProjects.isNotEmpty;
     shops.reset();
     lifecycle.reset();
     travel.reset();
-    unawaited(tracking?.stopAll());
+    unawaited(keep ? tracking?.detach() : tracking?.stopAll());
     salesManagers.reset();
     chat.reset();
     dashboard.reset();
@@ -212,6 +220,7 @@ class LiveServices {
     final running = lifecycle.activeProjects;
     if (running.isNotEmpty) throw ActiveSessionsBlock(running.map((p) => p.projectCode.isEmpty ? p.projectId : p.projectCode).toList());
     // The server decides too (a session started on another phone): it refuses before anything is cleared here.
+    _signingOut = true;
     try {
       await auth.logout();
     } on AuthFailure catch (e) {
@@ -220,6 +229,8 @@ class LiveServices {
         throw ActiveSessionsBlock(const []);
       }
       rethrow;
+    } finally {
+      _signingOut = false;
     }
     await push?.unregister(); // while the token still works; the server removes only this person's own token
     clearLive();

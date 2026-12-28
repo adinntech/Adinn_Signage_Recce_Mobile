@@ -1,12 +1,15 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../core/network/api_exception.dart';
 import '../../../data/services/location_service.dart';
 import 'project_lifecycle_models.dart';
 import 'recce_api.dart';
 import 'tracking_controller.dart';
+import 'travel_models.dart';
 import 'upload_queue.dart';
 
 /// Start / End / Complete & End of the signed-in person's projects. Every answer comes from the server; a failed call never changes
@@ -19,6 +22,7 @@ class ProjectLifecycleController extends ChangeNotifier {
   ProjectLifecycleController(this._api, {UploadQueue? queue, TrackingController? tracking}) : _queue = queue, _tracking = tracking {
     _tracking?.onSessionsEnded = (_) => unawaited(loadAll()); // Operations ended it (or another phone did): the server answer is the truth
     _tracking?.onResumed = resumed;
+    unawaited(_restorePending()); // read the Ends kept on this phone once, in the background (loadAll never waits for it)
   }
 
   DateTime? _lastResumeLoad;
@@ -64,8 +68,172 @@ class ProjectLifecycleController extends ChangeNotifier {
   }
 
   /// The projects this login has started right now (session id + code): used for the tracking service and the sign out block.
-  List<ProjectLifecycle> get activeProjects => _byProject.values.where((p) => p.started).toList();
-  bool get hasActive => _byProject.values.any((p) => p.started);
+  /// A session whose End is waiting to reach the server (Phase 5) no longer counts as running on this phone: its GPS stopped.
+  List<ProjectLifecycle> get activeProjects => _byProject.values.where((p) => p.started && !_pendingEnds.containsKey(p.activeSessionId)).toList();
+  bool get hasActive => activeProjects.isNotEmpty;
+
+  /* ------------------------------ Phase 5: End pressed while offline ------------------------------ */
+
+  /// Ends that did not get a server answer (offline / lost answer), by session id. GPS stopped on the phone at once; the End is sent
+  /// again (same idempotency key, with the time it was pressed) until the server answers, so it is never applied twice. Saved on the phone.
+  final _pendingEnds = <String, Map<String, dynamic>>{};
+  static const _pendingPrefsKey = 'pending_offline_ends';
+  Future<void>? _restoring;
+  Timer? _pendingTimer;
+
+  /// True when this project's End was pressed on this phone and still waits to reach the server.
+  bool pendingEnd(String projectId) => _pendingEnds.values.any((e) => e['projectId'] == projectId);
+  int get pendingEndCount => _pendingEnds.length;
+
+  Future<void> _restorePending() => _restoring ??= _readPending();
+
+  Future<void> _readPending() async {
+    try {
+      final raw = (await SharedPreferences.getInstance()).getString(_pendingPrefsKey);
+      final m = raw == null ? null : jsonDecode(raw);
+      if (m is Map) {
+        for (final e in m.entries) {
+          if (e.value is Map) _pendingEnds.putIfAbsent(e.key.toString(), () => Map<String, dynamic>.from(e.value as Map));
+        }
+      }
+    } catch (_) {/* unreadable: nothing to resend */}
+    if (_pendingEnds.isEmpty) return;
+    // Restored after a restart: the session is not shown as running and its GPS stays off; the End goes as soon as the server answers.
+    notifyListeners();
+    if (_loaded) _syncTracking(); // before the first server read there is nothing to compare with: loadAll syncs
+    unawaited(sendPendingEnds());
+  }
+
+  Future<void> _savePending() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (_pendingEnds.isEmpty) {
+        await prefs.remove(_pendingPrefsKey);
+      } else {
+        await prefs.setString(_pendingPrefsKey, jsonEncode(_pendingEnds));
+      }
+    } catch (_) {}
+  }
+
+  void _schedulePending() {
+    _pendingTimer?.cancel();
+    if (_pendingEnds.isEmpty) return;
+    _pendingTimer = Timer(const Duration(seconds: 60), () => unawaited(sendPendingEnds()));
+  }
+
+  /// Sends every waiting End once (sign in, list reload, app resume and every 60 s while some wait). Never ends anything new.
+  Future<void> sendPendingEnds() async {
+    // One run at a time; a call during a run waits for it and then runs once more (an answer may have arrived meanwhile).
+    while (_pendingRun != null) {
+      await _pendingRun;
+    }
+    final run = _sendPendingOnce();
+    _pendingRun = run;
+    try {
+      await run;
+    } finally {
+      _pendingRun = null;
+    }
+  }
+
+  Future<void>? _pendingRun;
+
+  Future<void> _sendPendingOnce() async {
+    await _restorePending();
+    if (_pendingEnds.isEmpty) return;
+    try {
+      for (final sid in _pendingEnds.keys.toList()) {
+        final e = _pendingEnds[sid]!;
+        final projectId = e['projectId'].toString();
+        final offline = e['noOffline'] == true ? null : {'endedAt': e['endedAt'], 'sessionId': sid};
+        try {
+          final gps = e['gps'] is Map ? Map<String, dynamic>.from(e['gps'] as Map) : null;
+          final un = e['unavailable'] is Map ? Map<String, dynamic>.from(e['unavailable'] as Map) : null;
+          final key = e['key'].toString();
+          final travel = e['travel'];
+          final ProjectLifecycle? p;
+          if (travel is Map) {
+            // End pressed on the travel screen (in-house): same route, same key, the odometer photo kept on the phone.
+            final r = await _api.travelEnd(projectId, idempotencyKey: key, complete: e['kind'] == 'complete-end', gps: gps, locationUnavailable: un, deviceId: _tracking?.deviceId,
+                odometer: OdometerEvidence.fromStored(travel['odometer']), returnTravelPending: travel['returnTravelPending'] as bool?, offline: offline);
+            p = r.lifecycle;
+            onTravelEndSent?.call(projectId, r.travel);
+          } else {
+            p = e['kind'] == 'complete-end'
+                ? await _api.completeProject(projectId, idempotencyKey: key, gps: gps, locationUnavailable: un, deviceId: _tracking?.deviceId, offline: offline)
+                : await _api.endProject(projectId, idempotencyKey: key, gps: gps, locationUnavailable: un, deviceId: _tracking?.deviceId, offline: offline);
+          }
+          _pendingEnds.remove(sid);
+          _keys.remove('$projectId:${e['kind']}');
+          if (p != null) {
+            _byProject[projectId] = p;
+          } else {
+            unawaited(load(projectId));
+          }
+          _errors.remove(projectId);
+        } on ApiException catch (x) {
+          if (isLostAnswer(x) || x.statusCode == 401 || x.statusCode == 429) continue; // still offline / token renewing: later
+          if (x.statusCode == 422 && offline != null && !'${x.code} ${x.message}'.contains('OFFLINE_END_TIME_INVALID')) {
+            // An older server that does not know the offline field: sent once more as a plain End (time = when it arrives).
+            e['noOffline'] = true;
+            continue;
+          }
+          // Any other server answer is final (session already ended elsewhere, not this person's, time invalid): the truth is re-read.
+          _pendingEnds.remove(sid);
+          _keys.remove('$projectId:${e['kind']}');
+          unawaited(load(projectId));
+        }
+      }
+    } finally {
+      await _savePending();
+      notifyListeners();
+      _syncTracking();
+      _schedulePending();
+    }
+  }
+
+  /// End / Complete & End: the server answer as before; without an answer the End is kept on the phone (GPS stops now) and sent later.
+  Future<bool> _endAction(String projectId, String action, LocationService? location) async {
+    final sid = of(projectId)?.activeSessionId;
+    final pressedAt = DateTime.now().toUtc();
+    ({Map<String, dynamic>? gps, Map<String, dynamic>? unavailable}) l = (gps: null, unavailable: null);
+    final ok = await _act(projectId, action, () async {
+      l = await _endLocation(location);
+      _noteEnd(projectId, l);
+      final key = _key(projectId, action);
+      return action == 'complete-end'
+          ? _api.completeProject(projectId, idempotencyKey: key, gps: l.gps, locationUnavailable: l.unavailable, deviceId: _tracking?.deviceId)
+          : _api.endProject(projectId, idempotencyKey: key, gps: l.gps, locationUnavailable: l.unavailable, deviceId: _tracking?.deviceId);
+    });
+    if (ok || sid == null || !_lost.contains(projectId)) return ok;
+    // No answer: the person pressed End, so collection stops at once. The same key goes again later (never a second End).
+    _pendingEnds[sid] = {'projectId': projectId, 'kind': action, 'key': _key(projectId, action), 'endedAt': pressedAt.toIso8601String(), 'gps': ?l.gps, 'unavailable': ?l.unavailable};
+    _lost.remove(projectId);
+    _errors[projectId] = 'Ended on this phone. It will be sent to the server when the connection is back.';
+    await _savePending();
+    notifyListeners();
+    _syncTracking();
+    _schedulePending();
+    return true;
+  }
+
+  /// Travel screen hook: the travel End reached no server, so it is kept exactly like a plain offline End (GPS stops now, same key later).
+  void Function(String projectId, TravelState travel)? onTravelEndSent;
+
+  Future<bool> keepOfflineTravelEnd(String projectId, {required String sessionId, required bool complete, required String key, required DateTime pressedAt, Map<String, dynamic>? gps, Map<String, dynamic>? unavailable, OdometerEvidence? odometer, bool? returnTravelPending}) async {
+    await _restorePending();
+    if (_pendingEnds.containsKey(sessionId)) return true;
+    _pendingEnds[sessionId] = {
+      'projectId': projectId, 'kind': complete ? 'complete-end' : 'end', 'key': key, 'endedAt': pressedAt.toUtc().toIso8601String(), 'gps': ?gps, 'unavailable': ?unavailable,
+      'travel': {'odometer': ?odometer?.toStored(), 'returnTravelPending': ?returnTravelPending},
+    };
+    _errors[projectId] = 'Ended on this phone. It will be sent to the server when the connection is back.';
+    await _savePending();
+    notifyListeners();
+    _syncTracking();
+    _schedulePending();
+    return true;
+  }
 
   void _syncTracking() {
     final t = _tracking;
@@ -97,6 +265,7 @@ class ProjectLifecycleController extends ChangeNotifier {
       _loaded = true;
       notifyListeners();
       _syncTracking();
+      if (_pendingEnds.isNotEmpty) unawaited(sendPendingEnds()); // the connection works again: Ends pressed offline go now
     } on ApiException {
       // offline / server trouble: the last answer stays (read only until the server says Started)
     }
@@ -124,6 +293,7 @@ class ProjectLifecycleController extends ChangeNotifier {
   /// Start: the device location is read FIRST; without a fix nothing is sent.
   Future<bool> start(String projectId, LocationService location) => _act(projectId, 'start', () async {
         final fix = await startFixOf(location);
+        _tracking?.noteUserStart(); // the service start that follows is the person's own Start, never a recovery prompt
         return _api.startProject(projectId, idempotencyKey: _key(projectId, 'start'), lat: fix.latitude, lng: fix.longitude, accuracy: fix.accuracyM, deviceTime: fix.capturedAt, deviceId: _tracking?.deviceId);
       }, afterOk: () => _queue?.retryWaitingForStart());
 
@@ -149,6 +319,7 @@ class ProjectLifecycleController extends ChangeNotifier {
 
   /// The lifecycle answer of a travel start / end (the travel endpoints return it too): stored exactly like a lifecycle answer.
   void adopt(ProjectLifecycle p, {bool started = false}) {
+    if (started) _tracking?.noteUserStart();
     _byProject[p.projectId] = p;
     _errors.remove(p.projectId);
     notifyListeners();
@@ -165,17 +336,9 @@ class ProjectLifecycleController extends ChangeNotifier {
 
   String? get deviceId => _tracking?.deviceId;
 
-  Future<bool> end(String projectId, {LocationService? location}) => _act(projectId, 'end', () async {
-        final l = await _endLocation(location);
-        _noteEnd(projectId, l);
-        return _api.endProject(projectId, idempotencyKey: _key(projectId, 'end'), gps: l.gps, locationUnavailable: l.unavailable, deviceId: _tracking?.deviceId);
-      });
+  Future<bool> end(String projectId, {LocationService? location}) => _endAction(projectId, 'end', location);
 
-  Future<bool> completeAndEnd(String projectId, {LocationService? location}) => _act(projectId, 'complete-end', () async {
-        final l = await _endLocation(location);
-        _noteEnd(projectId, l);
-        return _api.completeProject(projectId, idempotencyKey: _key(projectId, 'complete-end'), gps: l.gps, locationUnavailable: l.unavailable, deviceId: _tracking?.deviceId);
-      });
+  Future<bool> completeAndEnd(String projectId, {LocationService? location}) => _endAction(projectId, 'complete-end', location);
 
   Future<bool> _act(String projectId, String action, Future<ProjectLifecycle> Function() call, {VoidCallback? afterOk}) async {
     if (_busy.contains(projectId)) return false; // duplicate tap

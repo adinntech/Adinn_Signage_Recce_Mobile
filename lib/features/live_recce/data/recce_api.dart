@@ -469,7 +469,8 @@ class RecceApi {
   Future<ProjectLifecycle> projectLifecycle(String projectId) => _run(() async => ProjectLifecycle.fromJson(_data(await _dio.get<dynamic>('/recce/projects/$projectId/lifecycle'))));
   /// Highest tracking config version this app's native engine runs (F3). The server decides each session's version from it, the
   /// person's grant and the server setting; it is only a capability, never a claim that the session IS v2.
-  static const int supportedTrackingConfigVersion = 2;
+  /// Highest tracking config the Android service runs (v3 = Phase 6: 10 s GPS / 30 s movement window; v2 and v1 kept).
+  static const int supportedTrackingConfigVersion = 3;
 
   Future<ProjectLifecycle> startProject(String projectId, {required String idempotencyKey, required double lat, required double lng, required double accuracy, DateTime? deviceTime, String? deviceId}) => _run(() async {
         Map<String, dynamic> body(bool withVersion) => {'idempotencyKey': idempotencyKey, 'gps': {'lat': lat, 'lng': lng, 'accuracy': accuracy, if (deviceTime != null) 'deviceTime': deviceTime.toUtc().toIso8601String()}, 'deviceId': ?deviceId, if (withVersion) 'trackingConfigVersion': supportedTrackingConfigVersion};
@@ -484,16 +485,18 @@ class RecceApi {
       });
   /// End / Complete & End. [gps] is a FRESH reading taken for this End; without one the reason it could not be read is sent instead
   /// ([locationUnavailable]), never the Start location.
-  Map<String, dynamic> _endBody(String key, Map<String, dynamic>? gps, Map<String, dynamic>? unavailable, String? deviceId) => {
+  Map<String, dynamic> _endBody(String key, Map<String, dynamic>? gps, Map<String, dynamic>? unavailable, String? deviceId, Map<String, dynamic>? offline) => {
         'idempotencyKey': key,
         'gps': ?gps,
         'locationUnavailable': ?unavailable,
         'deviceId': ?deviceId,
+        // Phase 5 (additive): an End pressed while offline, sent later with the time it was pressed and its session.
+        'offline': ?offline,
       };
-  Future<ProjectLifecycle> endProject(String projectId, {required String idempotencyKey, Map<String, dynamic>? gps, Map<String, dynamic>? locationUnavailable, String? deviceId}) =>
-      _run(() async => ProjectLifecycle.fromJson(_data(await _dio.post<dynamic>('/recce/projects/$projectId/lifecycle/end', data: _endBody(idempotencyKey, gps, locationUnavailable, deviceId)))));
-  Future<ProjectLifecycle> completeProject(String projectId, {required String idempotencyKey, Map<String, dynamic>? gps, Map<String, dynamic>? locationUnavailable, String? deviceId}) =>
-      _run(() async => ProjectLifecycle.fromJson(_data(await _dio.post<dynamic>('/recce/projects/$projectId/lifecycle/complete-end', data: _endBody(idempotencyKey, gps, locationUnavailable, deviceId)))));
+  Future<ProjectLifecycle> endProject(String projectId, {required String idempotencyKey, Map<String, dynamic>? gps, Map<String, dynamic>? locationUnavailable, String? deviceId, Map<String, dynamic>? offline}) =>
+      _run(() async => ProjectLifecycle.fromJson(_data(await _dio.post<dynamic>('/recce/projects/$projectId/lifecycle/end', data: _endBody(idempotencyKey, gps, locationUnavailable, deviceId, offline)))));
+  Future<ProjectLifecycle> completeProject(String projectId, {required String idempotencyKey, Map<String, dynamic>? gps, Map<String, dynamic>? locationUnavailable, String? deviceId, Map<String, dynamic>? offline}) =>
+      _run(() async => ProjectLifecycle.fromJson(_data(await _dio.post<dynamic>('/recce/projects/$projectId/lifecycle/complete-end', data: _endBody(idempotencyKey, gps, locationUnavailable, deviceId, offline)))));
 
   /* ---- in-house bike travel (RECCE_EXECUTIVE only; odometer evidence) ---- */
   String _travel(String projectId) => '/recce/travel/projects/${Uri.encodeComponent(projectId)}';
@@ -519,21 +522,30 @@ class RecceApi {
   TravelState _travelOnly(Json d, String projectId) => TravelState.fromJson(d['travel'] is Map ? Map<String, dynamic>.from(d['travel'] as Map) : d, projectId: projectId);
   TravelResult _travelResult(Json d, String projectId) => TravelResult(d['lifecycle'] is Map ? ProjectLifecycle.fromJson(Map<String, dynamic>.from(d['lifecycle'] as Map)) : null, _travelOnly(d, projectId));
 
-  Future<TravelResult> travelStart(String projectId, {required String idempotencyKey, required String mode, required double lat, required double lng, required double accuracy, DateTime? deviceTime, String? deviceId, OdometerEvidence? odometer}) async => _travelResult(
-        await _travelForm('${_travel(projectId)}/start', {
+  Future<TravelResult> travelStart(String projectId, {required String idempotencyKey, required String mode, required double lat, required double lng, required double accuracy, DateTime? deviceTime, String? deviceId, OdometerEvidence? odometer}) async {
+    Map<String, dynamic> meta(bool withVersion) => {
           'idempotencyKey': idempotencyKey,
           'mode': mode,
           'gps': {'lat': lat, 'lng': lng, 'accuracy': accuracy, if (deviceTime != null) 'deviceTime': deviceTime.toUtc().toIso8601String()},
           'deviceId': ?deviceId,
           if (odometer != null) 'odometer': odometer.toMeta(),
-        }, photoPath: odometer?.path),
-        projectId,
-      );
+          // Same capability as the plain Start: the server snapshots the session's tracking config from it.
+          if (withVersion) 'trackingConfigVersion': supportedTrackingConfigVersion,
+        };
+    final path = '${_travel(projectId)}/start';
+    try {
+      return _travelResult(await _travelForm(path, meta(true), photoPath: odometer?.path), projectId);
+    } on ApiException catch (e) {
+      // An older server refuses the unknown field (strict meta, 422): the same Start (same idempotency key) once more without it.
+      if (e.statusCode != 422 || !'${e.message} ${e.details}'.contains('trackingConfigVersion')) rethrow;
+      return _travelResult(await _travelForm(path, meta(false), photoPath: odometer?.path), projectId);
+    }
+  }
 
   /// End or Complete & End through the travel record ([complete] picks `/complete-end`).
-  Future<TravelResult> travelEnd(String projectId, {required String idempotencyKey, required bool complete, Map<String, dynamic>? gps, Map<String, dynamic>? locationUnavailable, String? deviceId, OdometerEvidence? odometer, bool? returnTravelPending}) async => _travelResult(
+  Future<TravelResult> travelEnd(String projectId, {required String idempotencyKey, required bool complete, Map<String, dynamic>? gps, Map<String, dynamic>? locationUnavailable, String? deviceId, OdometerEvidence? odometer, bool? returnTravelPending, Map<String, dynamic>? offline}) async => _travelResult(
         await _travelForm('${_travel(projectId)}/${complete ? 'complete-end' : 'end'}', {
-          ..._endBody(idempotencyKey, gps, locationUnavailable, deviceId),
+          ..._endBody(idempotencyKey, gps, locationUnavailable, deviceId, offline),
           if (odometer != null) 'odometer': odometer.toMeta(),
           'returnTravelPending': ?returnTravelPending,
         }, photoPath: odometer?.path),
@@ -578,7 +590,7 @@ class RecceApi {
         final m = d['captureMode'];
         lastGrantCaptureMode = m is String ? m : null;
         final v = d['trackingConfigVersion'];
-        lastGrantConfigVersion = v is num && v.toInt() >= 2 ? 2 : 1;
+        lastGrantConfigVersion = v is num ? v.toInt().clamp(1, supportedTrackingConfigVersion) : 1;
         final t = d['token'];
         return t is String && t.startsWith('trk_') ? t : null;
       });

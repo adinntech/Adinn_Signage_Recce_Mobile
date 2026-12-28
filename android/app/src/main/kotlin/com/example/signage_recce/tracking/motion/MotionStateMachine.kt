@@ -93,6 +93,13 @@ data class MotionConfig(
     val stationarySampleMs: Long? = null,
     /** Tracking config v2: while confirmed stationary, the newest stationary sample is uploaded this often (stay update, 10 min). */
     val stayUpdateMs: Long = 600_000L,
+    /** Tracking config v3: the status-only heartbeat runs in every working state (moving too), not only while stationary. */
+    val heartbeatAllStates: Boolean = false,
+    /**
+     * Tracking config v3: GPS is asked every [movingIntervalMs] (10 s) while moving, but movement is judged once per this window on
+     * the most accurate reading of the window (see EvaluationWindow, applied by the service). Null = every reading is judged (v1/v2).
+     */
+    val evaluationIntervalMs: Long? = null,
 ) {
     init {
         require(stationaryRadiusM in 5.0..movementThresholdM) { "stationary radius must not exceed the movement threshold" }
@@ -100,7 +107,8 @@ data class MotionConfig(
         require(lowPowerRecoveryMs > 0 && recoveryBurstMs > 0) { "recovery timings must be positive" }
         require(departureProgressRatio in 0.1..1.0) { "departure progress ratio must be between 0.1 and 1" }
         require(departureMarginM in 0.0..100.0) { "departure margin must be between 0 and 100 m" }
-        require(stationarySampleMs == null || stationarySampleMs in 5_000L..movingIntervalMs) { "stationary sample interval must be 5 s..moving interval" }
+        require(stationarySampleMs == null || stationarySampleMs in 5_000L..maxOf(movingIntervalMs, evaluationIntervalMs ?: 0L)) { "stationary sample interval must be 5 s..moving / evaluation interval" }
+        require(evaluationIntervalMs == null || evaluationIntervalMs in movingIntervalMs..300_000L) { "evaluation window must be at least the GPS interval" }
         require(stayUpdateMs >= 60_000L) { "stay update interval must be at least 60 s" }
     }
 
@@ -111,8 +119,21 @@ data class MotionConfig(
         /** Approved 2026-12-24 (tracking config v2): 25 m movement, 25 m / 2 min stationary, 20 s stationary GPS + network, 10 min stay update. */
         fun v2(): MotionConfig = MotionConfig(movementThresholdM = 25.0, stationaryRadiusM = 25.0, departureMarginM = 10.0, stationarySampleMs = 20_000L)
 
-        /** Profile for a server-issued tracking config version (unknown / older = v1). */
-        fun forVersion(version: Int): MotionConfig = if (version >= 2) v2() else MotionConfig()
+        /**
+         * Approved Phase 6 (tracking config v3): GPS every 10 s while moving, movement judged every 30 s, 25 m threshold, 10 m departure
+         * margin, 25 m / 2 min stationary, 30 s stationary GPS + network, stay update every 2 min, 5 min heartbeat in every state.
+         */
+        fun v3(): MotionConfig = MotionConfig(
+            movingIntervalMs = 10_000L, evaluationIntervalMs = 30_000L, movementThresholdM = 25.0, stationaryRadiusM = 25.0, departureMarginM = 10.0,
+            stationarySampleMs = 30_000L, stayUpdateMs = 120_000L, heartbeatIntervalMs = 300_000L, heartbeatAllStates = true,
+        )
+
+        /** Profile for a server-issued tracking config version (unknown / older = v1; newer than 3 = v3). */
+        fun forVersion(version: Int): MotionConfig = when {
+            version >= 3 -> v3()
+            version == 2 -> v2()
+            else -> MotionConfig()
+        }
     }
 }
 
@@ -258,7 +279,8 @@ class MotionStateMachine(val cfg: MotionConfig = MotionConfig()) {
      */
     fun heartbeatDue(nowElapsedMs: Long): Boolean {
         val base = heartbeatBaseMs ?: return false
-        return state == MotionState.STATIONARY_CONFIRMED && nowElapsedMs - base >= cfg.heartbeatIntervalMs
+        val working = if (cfg.heartbeatAllStates) state in HEARTBEAT_STATES else state == MotionState.STATIONARY_CONFIRMED
+        return working && nowElapsedMs - base >= cfg.heartbeatIntervalMs
     }
 
     /** The service sent a heartbeat: the next one is due a full interval later. Ignored when none is due. */
@@ -270,6 +292,11 @@ class MotionStateMachine(val cfg: MotionConfig = MotionConfig()) {
 
     /** Starts the heartbeat clock when a stop is confirmed; clears it when the person is no longer confirmed stationary. */
     private fun syncHeartbeat(atElapsedMs: Long) {
+        if (cfg.heartbeatAllStates) {
+            // v3: one clock for the whole run; a broken state (no GPS / permission / interrupted) sends nothing (see heartbeatDue).
+            if (state !in HEARTBEAT_STATES) heartbeatBaseMs = null else if (heartbeatBaseMs == null) heartbeatBaseMs = atElapsedMs
+            return
+        }
         if (state != MotionState.STATIONARY_CONFIRMED) heartbeatBaseMs = null
         else if (heartbeatBaseMs == null) heartbeatBaseMs = atElapsedMs
     }
@@ -526,6 +553,8 @@ class MotionStateMachine(val cfg: MotionConfig = MotionConfig()) {
         private const val R = 6_371_000.0
         /** Readings that passed the validity and accuracy rules (usable evidence), whatever the motion verdict. */
         private val USABLE = setOf(Verdict.ACCEPTED, Verdict.SUSPECT_PENDING, Verdict.SUSPECT_CONFIRMED, Verdict.SUSPECT_DISCARDED)
+        /** States in which a v3 heartbeat may be sent: the service works (a broken state must never look like proof that tracking runs). */
+        val HEARTBEAT_STATES = setOf(MotionState.INITIALIZING, MotionState.RESUMED, MotionState.MOVING, MotionState.STATIONARY_CANDIDATE, MotionState.STATIONARY_CONFIRMED)
 
         fun valid(o: Observation): Boolean =
             o.lat.isFinite() && o.lng.isFinite() && o.accuracy.isFinite() &&
