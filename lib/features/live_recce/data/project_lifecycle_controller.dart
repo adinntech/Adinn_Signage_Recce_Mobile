@@ -47,8 +47,22 @@ class ProjectLifecycleController extends ChangeNotifier {
   var _loaded = false;
   var _generation = 0; // bumped on sign out: an answer for the previous person is dropped
   var _n = 0;
+  /// Request order: a read takes its number when it is SENT, a write (Start / End answer) when it is stored. An answer older than
+  /// the one already shown for that project is dropped, so a slow list read can never put back a button the person already changed.
+  var _seq = 0;
+  final _applied = <String, int>{};
+  final _inFlight = <String, Future<void>>{};
+
+  bool _put(ProjectLifecycle p, int seq) {
+    if (seq < (_applied[p.projectId] ?? -1)) return false;
+    _applied[p.projectId] = seq;
+    _byProject[p.projectId] = p;
+    return true;
+  }
 
   bool get loaded => _loaded;
+  /// A read of [projectId] is on its way (the screen shows placeholders while nothing is known yet).
+  bool loading(String projectId) => _inFlight.containsKey(projectId);
   ProjectLifecycle? of(String? projectId) => projectId == null ? null : _byProject[projectId];
   bool busy(String projectId) => _busy.contains(projectId);
   String? error(String projectId) => _errors[projectId];
@@ -166,7 +180,7 @@ class ProjectLifecycleController extends ChangeNotifier {
           _pendingEnds.remove(sid);
           _keys.remove('$projectId:${e['kind']}');
           if (p != null) {
-            _byProject[projectId] = p;
+            _put(p, ++_seq);
           } else {
             unawaited(load(projectId));
           }
@@ -244,6 +258,8 @@ class ProjectLifecycleController extends ChangeNotifier {
   void reset() {
     _generation++;
     _byProject.clear();
+    _applied.clear();
+    _inFlight.clear();
     _busy.clear();
     _errors.clear();
     _lost.clear();
@@ -256,11 +272,12 @@ class ProjectLifecycleController extends ChangeNotifier {
   /// Every project of this login (project list, pull-to-refresh, resume, sign in).
   Future<void> loadAll({bool silent = false}) async {
     final gen = _generation;
+    final seq = ++_seq;
     try {
       final all = await _api.projectLifecycles();
       if (gen != _generation) return;
       for (final p in all) {
-        _byProject[p.projectId] = p;
+        _put(p, seq);
       }
       _loaded = true;
       notifyListeners();
@@ -271,20 +288,35 @@ class ProjectLifecycleController extends ChangeNotifier {
     }
   }
 
-  Future<void> load(String projectId) async {
+  /// One read per project at a time: a second call while one runs waits for that same read (rapid pulls, screen open + resume).
+  Future<void> load(String projectId) {
+    final running = _inFlight[projectId];
+    if (running != null) return running;
     final gen = _generation;
+    late final Future<void> f;
+    f = _load(projectId).whenComplete(() {
+      if (!identical(_inFlight[projectId], f)) return; // a sign out cleared it meanwhile
+      _inFlight.remove(projectId);
+      if (gen == _generation) notifyListeners();
+    });
+    _inFlight[projectId] = f;
+    return f;
+  }
+
+  Future<void> _load(String projectId) async {
+    final gen = _generation;
+    final seq = ++_seq;
+    scheduleMicrotask(() {
+      if (gen == _generation) notifyListeners(); // loading(projectId) is now true (never while a widget is building)
+    });
     try {
       final p = await _api.projectLifecycle(projectId);
       if (gen != _generation) return;
-      _byProject[projectId] = p;
+      _put(p, seq);
       _errors.remove(projectId);
-      notifyListeners();
       _syncTracking();
     } on ApiException catch (e) {
-      if (gen == _generation) {
-        _errors[projectId] = e.message;
-        notifyListeners();
-      }
+      if (gen == _generation) _errors[projectId] = e.message;
     }
   }
 
@@ -320,7 +352,7 @@ class ProjectLifecycleController extends ChangeNotifier {
   /// The lifecycle answer of a travel start / end (the travel endpoints return it too): stored exactly like a lifecycle answer.
   void adopt(ProjectLifecycle p, {bool started = false}) {
     if (started) _tracking?.noteUserStart();
-    _byProject[p.projectId] = p;
+    _put(p, ++_seq);
     _errors.remove(p.projectId);
     notifyListeners();
     _syncTracking();
@@ -355,7 +387,7 @@ class ProjectLifecycleController extends ChangeNotifier {
     try {
       final p = await call();
       if (gen != _generation) return false;
-      _byProject[projectId] = p;
+      _put(p, ++_seq);
       _keys.remove('$projectId:$action');
       ok = true;
       _syncTracking();

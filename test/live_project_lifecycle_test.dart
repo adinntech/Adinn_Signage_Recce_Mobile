@@ -58,8 +58,18 @@ class _Api extends RecceApi {
   @override
   Future<List<ProjectLifecycle>> projectLifecycles() async => [for (final j in state.values) ProjectLifecycle.fromJson(j)];
 
+  /// Per-read control: each read waits for the next completer in [readHolds] (if any) and may fail with [readError].
+  final readHolds = <Completer<void>>[];
+  Object? readError;
+  var reads = 0;
   @override
-  Future<ProjectLifecycle> projectLifecycle(String projectId) async => ProjectLifecycle.fromJson(state[projectId]!);
+  Future<ProjectLifecycle> projectLifecycle(String projectId) async {
+    reads++;
+    final snapshot = Map<String, dynamic>.of(state[projectId]!); // the answer is what the server had when the read was SENT
+    if (readHolds.isNotEmpty) await readHolds.removeAt(0).future;
+    if (readError != null) throw readError!;
+    return ProjectLifecycle.fromJson(snapshot);
+  }
 
   @override
   Future<ProjectLifecycle> startProject(String projectId, {required String idempotencyKey, required double lat, required double lng, required double accuracy, DateTime? deviceTime, String? deviceId}) async {
@@ -175,6 +185,7 @@ String _endLabel(WidgetTester t) => (t.widget<FilledButton>(_end).child as Text)
 bool _endEnabled(WidgetTester t) => t.widget<FilledButton>(_end).onPressed != null;
 
 void main() {
+  _loadingGroups();
   testWidgets('before Start: filled Start above the first shop card, bottom action disabled', (tester) async {
     await _pump(tester, _pA);
     expect(_start, findsOneWidget);
@@ -527,4 +538,84 @@ class _UploadApi extends RecceApi {
   Future<void> uploadPhoto(UploadItem u, {required void Function(double) onProgress, CancelToken? cancel}) async {
     if (!allow) throw const ApiException(code: 'PROJECT_NOT_STARTED', message: 'Start this project first.', statusCode: 409);
   }
+
+}
+
+void _loadingGroups() {
+  group('coordinated project loading', () {
+    testWidgets('placeholders until the lifecycle is known; then exactly one correct Start, no End guessed', (t) async {
+      final api = _Api();
+      final hold = Completer<void>();
+      api.readHolds.add(hold);
+      await _pump(t, _pA, api: api);
+      expect(find.byKey(const ValueKey('shop-skeleton')), findsOneWidget);
+      expect(find.byKey(const ValueKey('action-skeleton')), findsOneWidget);
+      expect(find.byKey(const ValueKey('project-start')), findsNothing);
+      expect(find.byKey(const ValueKey('project-end')), findsNothing);
+      expect(find.textContaining('(1)'), findsNothing); // no filter counts before the project is ready
+      hold.complete();
+      await t.pump();
+      await t.pump();
+      expect(find.byKey(const ValueKey('shop-skeleton')), findsNothing);
+      expect(find.byKey(const ValueKey('project-start')), findsOneWidget);
+      expect(find.byKey(const ValueKey('project-end')), findsOneWidget);
+    });
+
+    testWidgets('a failed read shows Retry, never a Start or End; Retry loads it', (t) async {
+      final api = _Api()..readError = const ApiException(code: ApiException.networkCode, message: 'No connection');
+      await _pump(t, _pA, api: api);
+      await t.pump();
+      expect(find.text('No connection'), findsOneWidget);
+      expect(find.byKey(const ValueKey('project-start')), findsNothing);
+      expect(find.byKey(const ValueKey('project-end')), findsNothing);
+      api.readError = null;
+      await t.tap(find.text('Retry'));
+      await t.pump();
+      await t.pump();
+      expect(find.byKey(const ValueKey('project-start')), findsOneWidget);
+    });
+
+    testWidgets('pull-to-refresh: icon-only animated strip (no text), placeholders, one refresh for rapid pulls', (t) async {
+      final api = _Api();
+      final rig = await _pump(t, _pA, api: api);
+      await t.pump();
+      final before = api.reads;
+      final hold = Completer<void>();
+      api.readHolds.add(hold);
+      unawaited(t.state<RefreshIndicatorState>(find.byType(RefreshIndicator)).show()); // same path as a pull
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 300));
+      expect(find.byKey(const ValueKey('refresh-strip')), findsOneWidget);
+      expect(find.descendant(of: find.byKey(const ValueKey('refresh-strip')), matching: find.byType(Text)), findsNothing);
+      expect(find.byKey(const ValueKey('shop-skeleton')), findsOneWidget);
+      expect(find.byKey(const ValueKey('project-start')), findsNothing);
+      unawaited(rig.life.load(_pA)); // a second ask joins the same read
+      unawaited(t.state<RefreshIndicatorState>(find.byType(RefreshIndicator)).show()); // a second pull joins the same refresh
+      await t.pump();
+      expect(api.reads, before + 1);
+      hold.complete();
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 300));
+      await t.pump(const Duration(milliseconds: 300));
+      expect(find.byKey(const ValueKey('refresh-strip')), findsNothing);
+      expect(find.byKey(const ValueKey('project-start')), findsOneWidget);
+    });
+  });
+
+  group('lifecycle answers in order', () {
+    test('an older list answer never puts back a state that a newer answer (Start) replaced', () async {
+      final api = _Api();
+      final c = ProjectLifecycleController(api);
+      final slow = Completer<void>();
+      await c.loadAll();
+      api.state[_pA] = _lc(_pA, session: 'IN_PROGRESS', canStart: false, bottom: 'END');
+      api.readHolds.add(slow);
+      final older = c.load(_pA); // sent now (server says IN_PROGRESS), answered after the newer write
+      c.adopt(ProjectLifecycle.fromJson(_lc(_pA, session: 'ENDED', canStart: true))); // a newer write (the End answer)
+      slow.complete();
+      await older;
+      expect(c.of(_pA)!.started, isFalse); // the older read did not revert the End
+      c.dispose();
+    });
+  });
 }

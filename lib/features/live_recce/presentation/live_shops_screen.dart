@@ -21,6 +21,7 @@ import 'travel_screens.dart';
 import '../data/tracking_controller.dart';
 import '../data/tracking_health.dart';
 import 'tracking_status_screen.dart';
+import 'project_loading.dart';
 import '../data/project_lifecycle_models.dart';
 import '../data/upload_queue.dart';
 import '../../../data/services/location_service.dart';
@@ -84,11 +85,21 @@ class _LiveShopsScreenState extends State<LiveShopsScreen> {
   Future<void> _loadLifecycle() async {
     final id = widget.projectId;
     if (!mounted || id == null || id.isEmpty) return;
+    _askedOf = context.read<ProjectLifecycleController?>();
     final travel = isInHouseTravelUser(context) ? context.read<TravelController>().load(id) : null;
+    final sw = Stopwatch()..start();
     await Future.wait([
-      ?context.read<ProjectLifecycleController?>()?.load(id),
-      ?travel,
+      ?context.read<ProjectLifecycleController?>()?.load(id).whenComplete(() => _debugTiming('lifecycle', sw)),
+      ?travel?.whenComplete(() => _debugTiming('travel', sw)),
     ]);
+  }
+
+  /// Debug builds only: how long each read took (no ids, tokens or coordinates).
+  void _debugTiming(String what, Stopwatch sw) {
+    assert(() {
+      debugPrint('[project-load] $what ${sw.elapsedMilliseconds} ms');
+      return true;
+    }());
   }
 
   /// In-house login on one project: its suspense is read when the screen opens and on pull-to-refresh (never on a rebuild).
@@ -105,7 +116,43 @@ class _LiveShopsScreenState extends State<LiveShopsScreen> {
     await context.read<FieldDashboardController>().loadProject(widget.projectId!);
   }
 
-  Future<void> _refresh(ShopListController list) => Future.wait([list.load(), _loadSuspense(), _loadLifecycle()]);
+  /// One refresh at a time: a pull while one runs joins it (no second set of requests).
+  Future<void>? _refreshing;
+  Future<void> _refresh(ShopListController list) => _refreshing ??= _runRefresh(list);
+  Future<void> _runRefresh(ShopListController list) async {
+    setState(() {});
+    try {
+      await Future.wait([list.load(), _loadSuspense(), _loadLifecycle()]);
+    } finally {
+      _refreshing = null;
+      if (mounted) setState(() {});
+    }
+  }
+
+  /// A project screen is ready when its shops AND its lifecycle state (Start / End) are known. Until then placeholders are shown
+  /// instead of a Start or End that might be wrong. Screens without a project (all shops) or without the live lifecycle are ready
+  /// with their shop list.
+  bool _ready(ShopListController list) {
+    if (_refreshing != null) return false;
+    if (!list.loaded && list.loading) return false;
+    final lc = _lc(context, watch: true);
+    final id = widget.projectId;
+    if (lc == null || id == null) return true;
+    if (lc.of(id) == null && !lc.loading(id) && lc.error(id) == null && !identical(_askedOf, lc)) {
+      // Nothing known, nothing asked yet from THIS controller (e.g. a new sign in under the same screen): ask once now.
+      _askedOf = lc;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _loadLifecycle());
+    }
+    return lc.of(id) != null;
+  }
+  Object? _askedOf;
+
+  /// Lifecycle could not be read and nothing is known yet: retry, never a guessed Start / End.
+  bool _lifecycleFailed() {
+    final lc = _lc(context);
+    final id = widget.projectId;
+    return lc != null && id != null && lc.of(id) == null && !lc.loading(id) && lc.error(id) != null;
+  }
 
   /// Project Suspense: the six figures of THIS project only (never the overall amount, never another project's).
   Widget? _suspenseHeader(BuildContext context) {
@@ -505,7 +552,8 @@ class _LiveShopsScreenState extends State<LiveShopsScreen> {
     final id = widget.projectId;
     if (lc == null || id == null) return null;
     final p = lc.of(id);
-    if (p == null) return null;
+    if (_refreshing != null || (p == null && !_lifecycleFailed())) return const ActionBarSkeleton();
+    if (p == null) return null; // read failed: the Retry is in the list; no End is guessed
     final spinning = lc.busy(id);
     final complete = p.bottomAction == 'COMPLETE_END';
     final text = p.completed ? 'Completed' : complete ? 'Complete & End' : 'End';
@@ -546,6 +594,7 @@ class _LiveShopsScreenState extends State<LiveShopsScreen> {
     context.watch<NotificationsController>();
     final scoped = widget.projectId == null ? list.shops : list.shops.where((s) => s.projectId == widget.projectId).toList();
     final shown = list.filtered(query: _search.text, filter: _filter, projectId: widget.projectId);
+    final ready = _ready(list);
     return Scaffold(
       appBar: AppBar(title: Text(widget.title)),
       bottomNavigationBar: _bottomBar(context),
@@ -576,7 +625,7 @@ class _LiveShopsScreenState extends State<LiveShopsScreen> {
                   Padding(
                     padding: const EdgeInsets.only(right: 8),
                     child: ChoiceChip(
-                      label: Text('${f.label} (${scoped.where(f.matchesShop).length})'),
+                      label: Text(ready ? '${f.label} (${scoped.where(f.matchesShop).length})' : f.label),
                       selected: _filter == f,
                       onSelected: (_) => setState(() => _filter = f),
                     ),
@@ -584,24 +633,34 @@ class _LiveShopsScreenState extends State<LiveShopsScreen> {
               ],
             ),
           ),
-          Expanded(child: _body(list, shown)),
+          if (_refreshing != null) const RefreshStrip(),
+          Expanded(child: _body(list, shown, ready)),
         ],
       ),
     );
   }
 
-  Widget _body(ShopListController list, List<ShopSummary> shown) {
-    if (!list.loaded && list.loading) return const Center(child: CircularProgressIndicator());
-    if (!list.loaded && list.error != null) return ErrorRetry(message: list.error!, onRetry: list.load);
+  Widget _body(ShopListController list, List<ShopSummary> shown, bool ready) {
+    if (!list.loaded && list.error != null && _refreshing == null) return ErrorRetry(message: list.error!, onRetry: list.load);
+    if (_lifecycleFailed() && _refreshing == null && list.loaded) {
+      final lc = _lc(context)!;
+      return ErrorRetry(message: lc.error(widget.projectId!)!, onRetry: _loadLifecycle);
+    }
+    if (!ready) {
+      // Pull-to-refresh stays usable on the placeholders (it joins the refresh already running).
+      return RefreshIndicator.noSpinner(
+        onRefresh: () => _refresh(list),
+        child: ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 24), children: const [ShopListSkeleton()]),
+      );
+    }
     final suspense = _suspenseHeader(context);
     final start = _startBar(context);
     final travelCard = widget.projectId != null && isInHouseTravelUser(context) ? TravelCard(projectId: widget.projectId!) : null;
     final tops = <Widget>[?start, ?travelCard, ?suspense];
     final header = tops.isEmpty ? null : (tops.length == 1 ? tops.first : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: tops));
     final skip = header == null ? 0 : 1;
-    return RefreshIndicator(
+    return RefreshIndicator.noSpinner(
       onRefresh: () => _refresh(list),
-      color: AdinnColors.red,
       child: shown.isEmpty
           ? ListView(padding: header == null ? null : const EdgeInsets.fromLTRB(16, 4, 16, 24), children: [
               ?header,
