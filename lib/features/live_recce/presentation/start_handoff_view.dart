@@ -4,8 +4,9 @@ import '../../../core/theme/app_theme.dart';
 import '../../../l10n/l10n.dart';
 import '../data/start_handoff.dart';
 
-/// Skeleton Handoff Loader: takes the place of the Start bar while a Start is on its way. Only the Start bar is replaced; the rest
-/// of the shop list stays usable (read only, as before Start).
+/// Inline loader of a Start: the Start button itself shows a small spinner and "Starting..." while the request (and the hand-over to
+/// live tracking) is on its way. Same button, same place, same colours; it cannot be tapped again. The rest of the screen is untouched.
+/// (The state machine behind it, [StartHandoff], is unchanged.)
 class StartHandoffLoader extends StatelessWidget {
   const StartHandoffLoader({super.key, required this.phase, this.kind = HandoffKind.start});
 
@@ -15,65 +16,41 @@ class StartHandoffLoader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final end = kind == HandoffKind.end;
-    final (title, body) = end
-        ? switch (phase) {
-            StartPhase.startConfirmed => ('Project ended', 'The server confirmed your End.'),
-            StartPhase.trackingInitializing => ('Stopping live tracking...', 'Your project is ended. Stopping location tracking for this project.'),
-            StartPhase.trackingActive => ('Project ended', 'Live tracking for this project is off.'),
-            _ => ('Ending your project...', 'Reading your final location and confirming the End with the server. Please wait.'),
-          }
-        : switch (phase) {
-      StartPhase.startConfirmed => ('Project started', 'The server confirmed your start.'),
-      StartPhase.trackingInitializing => ('Starting live tracking...', 'Your project is started. Turning on location tracking.'),
-      StartPhase.trackingActive => ('Live tracking is on', 'You can work on your shops.'),
-      _ => ('Starting your project...', 'Reading your location and confirming the start with the server. Please wait.'),
-    };
     final done = phase == StartPhase.trackingActive;
+    final text = end ? (done ? 'Ended' : 'Ending...') : (done ? 'Started' : 'Starting...');
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Semantics(
         key: ValueKey('${kind.name}-handoff-loader'),
         liveRegion: true,
-        label: '${context.ui(title)} ${context.ui(body)}',
-        child: ExcludeSemantics(
-          child: Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: done ? AdinnColors.success.withValues(alpha: 0.5) : Colors.black12),
-            ),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Row(children: [
-                done
-                    ? const Icon(Icons.check_circle, color: AdinnColors.success, size: 22)
-                    : const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.4)),
-                const SizedBox(width: 10),
-                Expanded(child: Text(context.ui(title), key: ValueKey('${kind.name}-handoff-title'), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15))),
-              ]),
-              const SizedBox(height: 6),
-              Text(context.ui(body), style: const TextStyle(fontSize: 12.5, color: AdinnColors.muted)),
-              const SizedBox(height: 12),
-              if (!done) ...[
-                ClipRRect(borderRadius: BorderRadius.circular(4), child: const LinearProgressIndicator(minHeight: 4)),
-                const SizedBox(height: 12),
-                const _Skeleton(width: double.infinity, height: 40),
-                const SizedBox(height: 8),
-                const Row(children: [Expanded(child: _Skeleton(width: double.infinity, height: 12)), SizedBox(width: 40)]),
-              ],
-            ]),
-          ),
-        ),
+        label: context.ui(text),
+        child: InlineLoadingButton(label: text, done: done, labelKey: ValueKey('${kind.name}-handoff-title')),
       ),
     );
   }
 }
 
-class _Skeleton extends StatelessWidget {
-  const _Skeleton({required this.width, required this.height});
-  final double width, height;
+/// A filled button that shows "[spinner] label" in place of its normal content. It keeps the normal (enabled) colours, is not tappable
+/// and keeps the size of an ordinary button.
+class InlineLoadingButton extends StatelessWidget {
+  const InlineLoadingButton({super.key, required this.label, this.done = false, this.labelKey});
+
+  final String label;
+  final bool done;
+  final Key? labelKey;
+
   @override
-  Widget build(BuildContext context) => Container(width: width, height: height, decoration: BoxDecoration(color: const Color(0xFFE9ECF1), borderRadius: BorderRadius.circular(8)));
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return FilledButton.icon(
+      onPressed: null,
+      style: FilledButton.styleFrom(disabledBackgroundColor: cs.primary, disabledForegroundColor: cs.onPrimary),
+      icon: done
+          ? const Icon(Icons.check, size: 18)
+          : SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, valueColor: AlwaysStoppedAnimation<Color>(cs.onPrimary))),
+      label: Text(context.ui(label), key: labelKey),
+    );
+  }
 }
 
 /// Failure / timeout / unknown status of a Start, with the only safe next step for each.

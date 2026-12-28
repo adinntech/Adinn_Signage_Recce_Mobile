@@ -260,8 +260,10 @@ void main() {
     await tester.tap(_start);
     await tester.pump();
     expect(find.byKey(const ValueKey('start-handoff-loader')), findsOneWidget);
-    expect(find.text('Starting your project...'), findsOneWidget);
-    expect(_start, findsNothing, reason: 'the Start button is replaced, so a second tap is impossible');
+    expect(find.text('Starting...'), findsOneWidget);
+    expect(_start, findsNothing, reason: 'the Start button shows the inline loader instead, so a second tap is impossible');
+    expect(find.textContaining('Please wait'), findsNothing, reason: 'no skeleton card any more');
+    expect(find.descendant(of: find.byKey(const ValueKey('start-handoff-loader')), matching: find.byType(CircularProgressIndicator)), findsOneWidget);
     expect(_started, findsNothing, reason: 'no success before the server answers');
     api.hold!.complete();
     await tester.pump();
@@ -328,7 +330,7 @@ void main() {
       final rig = await started(tester, api);
       await confirmEnd(tester);
       expect(loader, findsOneWidget);
-      expect(find.text('Ending your project...'), findsOneWidget);
+      expect(find.text('Ending...'), findsOneWidget);
       expect(_endEnabled(tester), isFalse, reason: 'no second End while one runs');
       await tester.tap(_end, warnIfMissed: false);
       await tester.pump();

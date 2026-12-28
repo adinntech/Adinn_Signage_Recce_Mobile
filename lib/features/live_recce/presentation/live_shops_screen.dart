@@ -435,7 +435,7 @@ class _LiveShopsScreenState extends State<LiveShopsScreen> {
     return ListenableBuilder(
       listenable: Listenable.merge([_handoff, _endHandoff]),
       builder: (context, _) {
-        if (_endHandoff.showsLoader) return StartHandoffLoader(phase: _endHandoff.phase, kind: HandoffKind.end);
+        // While an End is on its way the End button (bottom bar) shows the inline loader; this bar keeps its normal content.
         if (_endHandoff.showsError) {
           return StartHandoffError(kind: HandoffKind.end, phase: _endHandoff.phase, message: _endHandoff.message, onRetry: _retryEnd, onCheck: _checkEndStatus, onDismiss: _endHandoff.reset);
         }
@@ -515,9 +515,15 @@ class _LiveShopsScreenState extends State<LiveShopsScreen> {
           listenable: Listenable.merge([_handoff, _endHandoff]),
           builder: (context, _) => FilledButton(
           key: const ValueKey('project-end'),
+          // Loading keeps the normal button colours (disabled only so it cannot be tapped twice).
+          style: _endHandoff.showsLoader || (spinning && p.started)
+              ? FilledButton.styleFrom(disabledBackgroundColor: Theme.of(context).colorScheme.primary, disabledForegroundColor: Theme.of(context).colorScheme.onPrimary)
+              : null,
           // Disabled while an End (or a Start) is on its way: one End request only.
           onPressed: spinning || _endHandoff.inFlight || _handoff.inFlight || p.bottomAction == null ? null : () => _bottomAction(p),
-          child: spinning ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)) : Text(context.ui(text)),
+          child: _endHandoff.showsLoader || (spinning && p.started)
+              ? _EndLoading(done: _endHandoff.phase == StartPhase.trackingActive)
+              : spinning ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)) : Text(context.ui(text)),
         ),
         ),
       ),
@@ -685,5 +691,20 @@ class _TrackingStatusState extends State<_TrackingStatus> {
         if (pending > 0) Text(context.uf('{0} location point(s) waiting to sync', [pending]), key: const ValueKey('tracking-pending'), textAlign: TextAlign.center, style: style),
       ]),
     );
+  }
+}
+
+/// Content of the End / Complete & End button while the End is on its way: "[spinner] Ending...".
+class _EndLoading extends StatelessWidget {
+  const _EndLoading({required this.done});
+  final bool done;
+  @override
+  Widget build(BuildContext context) {
+    final on = Theme.of(context).colorScheme.onPrimary;
+    return Row(key: const ValueKey('end-handoff-loader'), mainAxisSize: MainAxisSize.min, children: [
+      done ? Icon(Icons.check, size: 18, color: on) : SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, valueColor: AlwaysStoppedAnimation<Color>(on))),
+      const SizedBox(width: 8),
+      Text(context.ui(done ? 'Ended' : 'Ending...'), key: const ValueKey('end-handoff-title')),
+    ]);
   }
 }

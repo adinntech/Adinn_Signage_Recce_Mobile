@@ -2,6 +2,9 @@
 // Kept apart from the generated ta_ui_extra.dart so a regeneration never drops it.
 const taUiLive = <String, String>{
   // Project Start: Skeleton Handoff Loader.
+  'Starting...': 'தொடங்குகிறது...',
+  'Ending...': 'முடிக்கப்படுகிறது...',
+  'Ended': 'முடிந்தது',
   'Starting your project...': 'உங்கள் திட்டம் தொடங்குகிறது...',
   'Reading your location and confirming the start with the server. Please wait.': 'உங்கள் இருப்பிடம் படிக்கப்பட்டு, சர்வரில் தொடக்கம் உறுதிசெய்யப்படுகிறது. காத்திருக்கவும்.',
   'Project started': 'திட்டம் தொடங்கியது',
