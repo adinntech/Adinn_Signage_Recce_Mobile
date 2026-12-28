@@ -1,3 +1,5 @@
+import 'dart:async';
+
 // ignore_for_file: prefer_initializing_formals
 import 'dart:convert';
 
@@ -36,14 +38,25 @@ class AuthRepository {
     }
   }
 
+  static const restoreStorageTimeout = Duration(seconds: 8);
+  static const restoreRefreshTimeout = Duration(seconds: 12);
+
   /// Tries to resume a stored session. Null when there is none or it was rejected.
   /// Returns an offline session when the network is down (never logs out for that).
   Future<RestoredSession?> restore() async {
-    final refresh = await _store.readRefreshToken();
+    // Start-up must never wait without limit: a stuck secure-storage read ends in the login screen (nothing is deleted), and a slow
+    // refresh is treated like a network problem (the existing offline policy: the cached user, server checks on the next request).
+    final refresh = await _store.readRefreshToken().timeout(restoreStorageTimeout);
     if (refresh == null) return null;
-    final cached = _decode(await _store.readUserJson());
+    final cached = _decode(await _store.readUserJson().timeout(restoreStorageTimeout));
     try {
-      final token = await _tokens.refresh();
+      final String? token;
+      try {
+        // Not cancelled on timeout: the same single-flight refresh keeps running and still saves the rotated token when it answers.
+        token = await _tokens.refresh().timeout(restoreRefreshTimeout);
+      } on TimeoutException {
+        return cached == null ? null : RestoredSession(cached, offline: true);
+      }
       if (token == null) return null; // rejected; storage already cleared
       final fresh = _decode(await _store.readUserJson()) ?? cached;
       return fresh == null ? null : RestoredSession(fresh, offline: false);
