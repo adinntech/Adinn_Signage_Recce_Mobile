@@ -195,6 +195,9 @@ class TrackingController extends ChangeNotifier with WidgetsBindingObserver {
   Set<String> get activeSessionIds => _sessions.keys.toSet();
   Set<String> get activeProjectIds => _sessions.values.toSet();
   String? get fault => _fault;
+  /// The last upload failed for lack of network (points stay on the phone).
+  bool get offline => _offline;
+  TrackingLineState get line => trackingLineOf(recoveryRequired: recoveryRequired, interrupted: interrupted, fault: _fault, pending: pending, offline: _offline, lastSyncAt: _lastSyncAt, now: _now(), diag: _diag);
 
   /// Android diagnostics from the service (no coordinates, no tokens). [batteryRestricted] true = the phone may stop the service in the
   /// background (battery optimisation); [lastExitReason] = the code Android gave when it last ended this app's process (API 30+).
@@ -395,6 +398,23 @@ class TrackingController extends ChangeNotifier with WidgetsBindingObserver {
     await restart();
   }
 
+  /// The recovery prompt is shown only while the service is really gone. When the service runs again (Android restarted it on its
+  /// own after a process kill) the prompt is withdrawn and the running service is taken over with the SAME sessions: nothing is
+  /// started here that was not already running, no session is created. Called on app resume.
+  Future<void> recheckRecovery() async {
+    final native = _native;
+    if (native == null || !recoveryRequired || _sessions.isEmpty || _user.isEmpty) return;
+    final gen = _generation;
+    final st = await native.status(_user);
+    if (gen != _generation || !recoveryRequired) return;
+    if (st['active'] == true && st['running'] == true) {
+      _fault = null;
+      _userStart = true; // the service already runs: _startNative hands it the current sessions and grant only
+      notifyListeners();
+      await _startNative(native);
+    }
+  }
+
   void _queueFault(String reason) {
     if (_user.isEmpty || _sessions.isEmpty) return;
     unawaited(_store.add({'kind': 'fault', 'eventId': _eventId(), 'at': _now().toUtc().toIso8601String(), 'reason': reason, 'sessionIds': _sessions.keys.toList()}).then((_) => flush()));
@@ -410,6 +430,11 @@ class TrackingController extends ChangeNotifier with WidgetsBindingObserver {
       if (st['active'] == true && st['running'] == false) {
         _fault = kRecoveryRequired;
         _queueFault(kRecoveryRequired);
+        // Watches app resume so a service that Android itself brought back meanwhile (START_STICKY after a process kill, never
+        // after a Force Stop) hides the prompt instead of asking the person to resume a service that already runs.
+        try {
+          WidgetsBinding.instance.addObserver(this);
+        } catch (_) {}
         notifyListeners();
         return;
       }
@@ -568,6 +593,7 @@ class TrackingController extends ChangeNotifier with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && recoveryRequired && !_nativeOn) unawaited(recheckRecovery());
     if (state == AppLifecycleState.resumed && _nativeOn) unawaited(pollNative());
     if (state == AppLifecycleState.resumed) onResumed?.call();
   }

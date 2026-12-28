@@ -147,3 +147,28 @@ TrackingHealthState? trackingHealthOf({
   if (lastSyncAt != null && (lastFixAt == null || !lastSyncAt.isBefore(lastFixAt))) return TrackingHealthState.serverSynced;
   return TrackingHealthState.monitoringActive;
 }
+
+
+/// The one-line tracking status on the project screen (Resume appears ONLY for [recoveryRequired]).
+enum TrackingLineState { recoveryRequired, locationBlocked, gpsWeak, pendingSync, interrupted, active }
+
+/// Chosen from proven facts only. GPS Weak = the service is still monitoring (fresh monitor time) but its last reading was refused for
+/// accuracy: the service is NOT reported as stopped. Pending Sync = points wait on the phone while the upload is offline / behind.
+TrackingLineState trackingLineOf({
+  required bool recoveryRequired,
+  required bool interrupted,
+  required String? fault,
+  required int pending,
+  required bool offline,
+  required DateTime? lastSyncAt,
+  required DateTime now,
+  TrackingDiagnostics? diag,
+}) {
+  if (recoveryRequired) return TrackingLineState.recoveryRequired;
+  if (diag?.permission == false || const {'PERMISSION_DENIED', 'GPS_DISABLED', 'LOCATION_UNAVAILABLE', 'NOTIFICATION_DENIED'}.contains(fault)) return TrackingLineState.locationBlocked;
+  final monitoring = diag?.lastMonitorAt != null && now.difference(diag!.lastMonitorAt!) <= const Duration(minutes: 5);
+  if (monitoring && diag.lastDecision == TrackingDecision.lowAccuracy) return TrackingLineState.gpsWeak;
+  if (pending > 0 && (offline || lastSyncAt == null || now.difference(lastSyncAt) > const Duration(minutes: 2))) return TrackingLineState.pendingSync;
+  if (interrupted) return TrackingLineState.interrupted;
+  return TrackingLineState.active;
+}

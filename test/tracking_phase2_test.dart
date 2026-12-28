@@ -17,6 +17,7 @@ import 'package:signage_recce/features/live_recce/data/project_lifecycle_control
 import 'package:signage_recce/features/live_recce/data/project_lifecycle_models.dart';
 import 'package:signage_recce/features/live_recce/data/recce_api.dart';
 import 'package:signage_recce/features/live_recce/data/tracking_controller.dart';
+import 'package:signage_recce/features/live_recce/data/tracking_health.dart';
 import 'package:signage_recce/features/live_recce/data/tracking_store.dart';
 import 'package:signage_recce/features/live_recce/data/travel_controller.dart';
 import 'package:signage_recce/features/live_recce/data/travel_models.dart';
@@ -143,6 +144,7 @@ class _Repo extends AuthRepository {
 }
 
 void main() {
+  _lineGroup();
   late Directory dir;
   setUp(() {
     SharedPreferences.setMockInitialValues({});
@@ -361,6 +363,38 @@ void main() {
       c.dispose();
     });
 
+    test('a service Android restarted on its own withdraws the prompt and is taken over with the SAME sessions', () async {
+      final api = _Api(), n = _Native()..dead = true;
+      final c = make(api, n);
+      await c.bind('u1');
+      await c.sync({'s1': 'p1'});
+      await _until(() => c.recoveryRequired);
+      await c.recheckRecovery(); // still gone: prompt stays, nothing started
+      expect(c.recoveryRequired, isTrue);
+      expect(n.starts, isEmpty);
+      n
+        ..dead = false
+        ..active = true; // START_STICKY brought it back
+      await c.recheckRecovery();
+      expect(c.recoveryRequired, isFalse);
+      expect(n.starts.single, ['s1']);
+      c.dispose();
+    });
+
+    test('Resume pressed twice starts the service once', () async {
+      final api = _Api(), n = _Native()..dead = true;
+      final c = make(api, n);
+      await c.bind('u1');
+      await c.sync({'s1': 'p1'});
+      await _until(() => c.recoveryRequired);
+      await Future.wait([c.resumeRecovery(), c.resumeRecovery()]);
+      await _until(() => n.starts.isNotEmpty);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(n.starts.length, 1);
+      expect(n.starts.single, ['s1']);
+      c.dispose();
+    });
+
     test("the person's own Start never shows the recovery prompt", () async {
       final api = _Api(), n = _Native()..dead = true;
       final c = make(api, n);
@@ -470,4 +504,28 @@ class _RevCodec implements TrackingLineCodec {
         for (final l in lines)
           !l.startsWith(TrackingLineCodec.sealedPrefix) ? l : (l.endsWith('OTHERKEY') ? null : String.fromCharCodes(l.substring('${TrackingLineCodec.sealedPrefix}id|'.length).codeUnits.reversed)),
       ];
+
+}
+
+void _lineGroup() {
+  group('tracking line', () {
+    final now = DateTime(2026, 12, 28, 13, 10);
+    TrackingDiagnostics d(TrackingDecision dec, {Duration ago = const Duration(minutes: 1)}) => TrackingDiagnostics(lastMonitorAt: now.subtract(ago), lastDecision: dec, lastAccuracyM: 100);
+    TrackingLineState of({bool rec = false, bool intr = false, String? fault, int pending = 0, bool offline = false, DateTime? sync, TrackingDiagnostics? diag}) =>
+        trackingLineOf(recoveryRequired: rec, interrupted: intr, fault: fault, pending: pending, offline: offline, lastSyncAt: sync, now: now, diag: diag);
+    test('Resume state only for a real recovery', () {
+      expect(of(rec: true), TrackingLineState.recoveryRequired);
+      expect(of(), TrackingLineState.active);
+      expect(of(intr: true), TrackingLineState.interrupted);
+    });
+    test('weak GPS while the service monitors is GPS Weak, never Resume', () {
+      expect(of(intr: true, diag: d(TrackingDecision.lowAccuracy)), TrackingLineState.gpsWeak);
+      expect(of(intr: true, diag: d(TrackingDecision.lowAccuracy, ago: const Duration(minutes: 20))), TrackingLineState.interrupted); // monitor stale
+    });
+    test('offline with waiting points is Pending Sync; blocked location wins', () {
+      expect(of(pending: 3, offline: true, sync: now), TrackingLineState.pendingSync);
+      expect(of(pending: 3, sync: now), TrackingLineState.active); // just captured, upload in time
+      expect(of(fault: 'GPS_DISABLED', pending: 3, offline: true), TrackingLineState.locationBlocked);
+    });
+  });
 }

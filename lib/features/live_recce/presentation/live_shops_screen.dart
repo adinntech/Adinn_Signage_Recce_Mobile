@@ -19,6 +19,7 @@ import '../data/travel_controller.dart';
 import '../data/travel_models.dart';
 import 'travel_screens.dart';
 import '../data/tracking_controller.dart';
+import '../data/tracking_health.dart';
 import 'tracking_status_screen.dart';
 import '../data/project_lifecycle_models.dart';
 import '../data/upload_queue.dart';
@@ -656,37 +657,60 @@ class _TrackingStatusState extends State<_TrackingStatus> {
   static String _hms(Duration d) => '${d.inHours.toString().padLeft(2, '0')}:${(d.inMinutes % 60).toString().padLeft(2, '0')}:${(d.inSeconds % 60).toString().padLeft(2, '0')}';
   static String _time(DateTime t) => '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
 
+  void _openStatus(BuildContext context) => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const TrackingStatusScreen()));
+
+  /// The tracking status lines. Resume tracking is offered ONLY when the phone really stopped the service (recovery required);
+  /// a weak GPS, an offline upload or a short gap never shows it. The project's own End button stays where it is.
+  List<Widget> _line(BuildContext context, TrackingController t, TextStyle? style) {
+    final err = Theme.of(context).colorScheme.error;
+    final warn = Colors.orange.shade800;
+    Widget title(String text, Color? color) => InkWell(
+          onTap: () => _openStatus(context),
+          child: Text(text, key: const ValueKey('tracking-state'), textAlign: TextAlign.center, style: style?.copyWith(color: color, fontWeight: FontWeight.w600)),
+        );
+    Widget note(String text, {Key? key}) => Text(text, key: key, textAlign: TextAlign.center, style: style);
+    final acc = t.diagnostics?.lastAccuracyM;
+    switch (t.line) {
+      case TrackingLineState.recoveryRequired:
+        return [
+          title(context.ui('Live tracking was interrupted'), err),
+          note(context.ui("The phone's tracking service stopped. Your previous GPS records have been preserved."), key: const ValueKey('tracking-recovery-note')),
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: FilledButton.icon(key: const ValueKey('tracking-resume-inline'), onPressed: () => t.resumeRecovery(), icon: const Icon(Icons.play_arrow), label: Text(context.ui('Resume tracking'))),
+          ),
+        ];
+      case TrackingLineState.locationBlocked:
+        return [title(context.ui('Location blocked. Tap to fix location permission or GPS.'), err)];
+      case TrackingLineState.gpsWeak:
+        return [
+          title(context.ui('GPS Weak'), warn),
+          note(acc != null ? context.uf('Tracking service is running. Last reading was ±{0} m, so it was not recorded.', [acc]) : context.ui('Tracking service is running. The last reading was not accurate enough to record.'), key: const ValueKey('tracking-weak-note')),
+        ];
+      case TrackingLineState.pendingSync:
+        return [
+          title(context.ui('Offline / Pending Sync'), warn),
+          note(t.lastSyncAt != null ? '${context.ui('Tracking continues on the phone. Last upload')} ${_time(t.lastSyncAt!)}' : context.ui('Tracking continues on the phone.')),
+        ];
+      case TrackingLineState.interrupted:
+        return [title(context.ui('Live Tracking Interrupted. Check GPS, internet and the app.'), err)];
+      case TrackingLineState.active:
+        return [title(context.ui('Tracking Active'), null)];
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = context.watch<TrackingController?>();
     final style = Theme.of(context).textTheme.bodySmall?.copyWith(color: AdinnColors.muted);
     final s = widget.startedAt;
-    final off = t != null && t.interrupted;
     final last = t?.lastFixAt ?? widget.lastFixAt;
     final pending = t?.pending ?? 0;
     return Padding(
       padding: const EdgeInsets.only(top: 6),
       child: Column(key: const ValueKey('tracking-status'), children: [
         if (s != null) Text('${context.ui('Started at')} ${_time(s)}  •  ${_hms(DateTime.now().difference(s))}', textAlign: TextAlign.center, style: style),
-        if (t != null)
-          InkWell(
-            // Opens the same status screen as the "Location Not Updated" notification (cause + what to do).
-            onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const TrackingStatusScreen())),
-            child: Text(
-              t.recoveryRequired
-                  ? context.ui('Live tracking was stopped by the phone. Resume tracking or End the project.')
-                  : off ? context.ui('Live Tracking Interrupted. Check GPS, internet and the app.') : context.ui('Live Tracking ON'),
-              key: const ValueKey('tracking-state'),
-              textAlign: TextAlign.center,
-              style: style?.copyWith(color: off ? Theme.of(context).colorScheme.error : null, fontWeight: FontWeight.w600),
-            ),
-          ),
-        // Phase 5: visible, person-controlled recovery (never a silent restart after Force Stop / phone restart).
-        if (t != null && t.recoveryRequired)
-          Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: FilledButton.icon(key: const ValueKey('tracking-resume-inline'), onPressed: () => t.resumeRecovery(), icon: const Icon(Icons.play_arrow), label: Text(context.ui('Resume tracking'))),
-          ),
+        if (t != null) ..._line(context, t, style),
         if (last != null) Text('${context.ui('Last GPS')} ${_time(last)}', textAlign: TextAlign.center, style: style),
         if (pending > 0) Text(context.uf('{0} location point(s) waiting to sync', [pending]), key: const ValueKey('tracking-pending'), textAlign: TextAlign.center, style: style),
       ]),
