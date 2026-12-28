@@ -9,14 +9,25 @@ import java.io.File
  * only to a server that announced `stationarySummaryUpload`; until then they wait here (bounded: at the limit a new summary is refused,
  * stored ones are never dropped). The raw stationary readings themselves stay in [TrackingStationarySamples].
  */
-object TrackingSummaries {
+object TrackingSummaries : EvidenceQueue("summary", 500) {
+    const val MAX_KEPT = 500
+}
+
+/**
+ * Stationary checkpoints (config v3): one record per 10-minute boundary of a confirmed stop, built by
+ * [com.example.signage_recce.tracking.motion.CheckpointScheduler]. Same rules as the summaries: per person, encrypted, sequence-numbered,
+ * removed only after the server answered, sent only to a server that announced `stationaryCheckpointUpload`.
+ */
+object TrackingCheckpoints : EvidenceQueue("checkpoint", 2000)
+
+/** Encrypted, sequence-numbered evidence file per person (one JSON record per line); shared by summaries and checkpoints. */
+open class EvidenceQueue(private val prefix: String, private val maxKept: Int) {
     private val lock = Any()
     private val safe = Regex("[^A-Za-z0-9_-]")
-    const val MAX_KEPT = 500
 
     private fun dir(ctx: Context) = File(ctx.filesDir, "tracking_native").also { it.mkdirs() }
-    private fun fileIn(dir: File, user: String) = File(dir.also { it.mkdirs() }, "summary_${user.replace(safe, "_")}.jsonl")
-    private fun heldIn(dir: File, user: String) = File(dir.also { it.mkdirs() }, "summary_${user.replace(safe, "_")}.held.jsonl")
+    private fun fileIn(dir: File, user: String) = File(dir.also { it.mkdirs() }, "${prefix}_${user.replace(safe, "_")}.jsonl")
+    private fun heldIn(dir: File, user: String) = File(dir.also { it.mkdirs() }, "${prefix}_${user.replace(safe, "_")}.held.jsonl")
 
     fun append(ctx: Context, user: String, jsonLine: String): Boolean { TrackingCrypto.ensure(); return appendIn(dir(ctx), user, jsonLine) }
 
@@ -25,7 +36,7 @@ object TrackingSummaries {
         val f = fileIn(dir, user)
         try {
             val n = if (f.exists()) f.useLines { s -> s.count { it.isNotBlank() } } else 0
-            if (n >= MAX_KEPT) return false
+            if (n >= maxKept) return false
             f.appendText(TrackingCrypto.seal(TrackingSequence.stamp(dir, user, jsonLine.replace("\n", " "))) + "\n")
             true
         } catch (_: Exception) { false }

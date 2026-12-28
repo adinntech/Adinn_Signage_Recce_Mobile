@@ -38,6 +38,7 @@ class TrackingUploader(private val ctx: Context, private val listener: Listener)
                     // Heartbeats (status only) and stop summaries ride along with the last, partly filled batch: GPS points always go first.
                     val hbLines = if (lines.size < BATCH) TrackingHeartbeats.take(ctx, user, HB_BATCH) else emptyList()
                     val sumLines = if (lines.size < BATCH && "stationarySummaryUpload" in caps) TrackingSummaries.take(ctx, user, SUMMARY_BATCH) else emptyList()
+                    val cpLines = if (lines.size < BATCH && "stationaryCheckpointUpload" in caps) TrackingCheckpoints.take(ctx, user, SUMMARY_BATCH) else emptyList()
                     if (lines.isEmpty() && hbLines.isEmpty() && sumLines.isEmpty()) break
                     val heartbeats = JSONArray()
                     val hbIds = mutableSetOf<String>()
@@ -107,13 +108,23 @@ class TrackingUploader(private val ctx: Context, private val listener: Listener)
                         if (!seqFields) { o.remove("seq"); o.remove("streamId") }
                         summaries.put(o)
                     }
-                    if (fixes.length() == 0 && faults.length() == 0 && heartbeats.length() == 0 && summaries.length() == 0) {
+                    val checkpoints = JSONArray()
+                    val cpIds = mutableSetOf<String>()
+                    for (l in cpLines) {
+                        val o = try { JSONObject(l) } catch (_: Exception) { null } ?: continue
+                        val id = o.optString("eventId").ifEmpty { null } ?: continue
+                        cpIds += id
+                        if (!seqFields) { o.remove("seq"); o.remove("streamId") }
+                        checkpoints.put(o)
+                    }
+                    if (fixes.length() == 0 && faults.length() == 0 && heartbeats.length() == 0 && summaries.length() == 0 && checkpoints.length() == 0) {
                         if (unreadable.isNotEmpty()) continue // only unreadable lines in this batch: they are held now, take the next ones
                         break
                     }
                     val body = JSONObject().put("fixes", fixes).put("faults", faults).put("deviceId", deviceId)
                     if (heartbeats.length() > 0) body.put("heartbeats", heartbeats)
                     if (summaries.length() > 0) body.put("stationarySummaries", summaries)
+                    if (checkpoints.length() > 0) body.put("stationaryCheckpoints", checkpoints)
                     val sentIds = lines.filter { it !in unreadable }.mapNotNull { try { JSONObject(it).optString("eventId").ifEmpty { null } } catch (_: Exception) { null } }.toSet()
                     if (seqFields) {
                         // pending = records still on the phone once this batch is taken (the server shows "pending sync" while > 0).
@@ -127,6 +138,7 @@ class TrackingUploader(private val ctx: Context, private val listener: Listener)
                             TrackingInbox.remove(ctx, user, sentIds)
                             TrackingHeartbeats.remove(ctx, user, hbIds)
                             TrackingSummaries.remove(ctx, user, sumIds)
+                            TrackingCheckpoints.remove(ctx, user, cpIds)
                             // Retention: raw stationary samples covered by an acknowledged summary may go after 30 days.
                             if (sumToMs > 0) TrackingStationarySamples.noteAcked(ctx, user, sumToMs)
                             TrackingStationarySamples.prune(ctx, user, System.currentTimeMillis())
@@ -144,6 +156,7 @@ class TrackingUploader(private val ctx: Context, private val listener: Listener)
                             if (sent.isNotEmpty()) TrackingInbox.hold(ctx, user, sent, "REFUSED_$code")
                             TrackingHeartbeats.remove(ctx, user, hbIds) // status only: a refused heartbeat is dropped, never retried forever
                             if (sumIds.isNotEmpty()) TrackingSummaries.hold(ctx, user, sumIds) // evidence: kept aside, never deleted
+                            if (cpIds.isNotEmpty()) TrackingCheckpoints.hold(ctx, user, cpIds)
                             listener.onFailed("REFUSED")
                         }
                         code == 401 -> { listener.onFailed(if (text.contains("GRANT_EXPIRED")) "AUTH_EXPIRED" else "AUTH_REVOKED"); break }

@@ -32,6 +32,7 @@ import androidx.core.content.ContextCompat
 import com.example.signage_recce.MainActivity
 import com.example.signage_recce.R
 import com.example.signage_recce.tracking.motion.CaptureMode
+import com.example.signage_recce.tracking.motion.CheckpointScheduler
 import com.example.signage_recce.tracking.motion.CaptureTiming
 import com.example.signage_recce.tracking.motion.Decision
 import com.example.signage_recce.tracking.motion.MotionCapture
@@ -440,6 +441,7 @@ class TrackingService : Service(), TrackingUploader.Listener {
             val m = MotionCapture(MotionConfig.forVersion(configVersion))
             motion = m
             lastStay = null; stayUpdateBase = 0L
+            loadCheckpoints(); if (checkpoints.active && appliedVersion < CheckpointScheduler.MIN_CONFIG_VERSION) { checkpoints.end(); saveCheckpoints() }
             summary = null; lastReadingAt = 0L; lastReadingAcc = null; lastValidAcc = null
             evalWindow = m.cfg.evaluationIntervalMs?.let { w -> EvaluationWindow(w, { it.first.accuracy }, { it.first.elapsedMs }) }
             restoreStop(m)
@@ -572,6 +574,7 @@ class TrackingService : Service(), TrackingUploader.Listener {
             lastStay = o.eventId to l
         }
         if (m.machine.state != MotionState.STATIONARY_CONFIRMED) { lastStay = null; stayUpdateBase = 0L }
+        checkpoint(m, o)
         trackSummary(m, o, step.valid)
         persistStop(m, o)
         noteState(o.wallMs, StateNotes.movementValidated(step.record, step.outcome.reason))
@@ -593,6 +596,7 @@ class TrackingService : Service(), TrackingUploader.Listener {
         val t = m.onTick(SystemClock.elapsedRealtime())
         noteRecovery(t)
         stayUpdate(m)
+        checkpointTick()
         reconcile()
         if (t.heartbeat) {
             // Status only: no location is read, no coordinate is reused, nothing enters the GPS queue.
@@ -672,6 +676,78 @@ class TrackingService : Service(), TrackingUploader.Listener {
      * [MotionConfig.stayUpdateMs] (10 min), so the server and web see the person is still there. It is a real reading with its own
      * time; when no usable reading arrived since the last update nothing is sent (no coordinate is reused or invented).
      */
+    /* ------------------------------ Stationary checkpoints (config v3, every 10 minutes of a stop) ------------------------------ */
+
+    private val checkpoints = CheckpointScheduler()
+    private var checkpointsLoaded = false
+
+    /** Restores the running stop's schedule after a process death (same person only); never invents a stop. */
+    private fun loadCheckpoints() {
+        if (checkpointsLoaded) return
+        checkpointsLoaded = true
+        val p = getSharedPreferences(PREFS, MODE_PRIVATE)
+        if (p.getString(CP_USER_KEY, null) == user) checkpoints.decode(p.getString(CP_KEY, null))
+    }
+
+    private fun saveCheckpoints() {
+        val e = getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+        val text = checkpoints.encode()
+        if (text == null) e.remove(CP_KEY).remove(CP_USER_KEY) else e.putString(CP_KEY, text).putString(CP_USER_KEY, user)
+        e.putLong("checkpointNextDueAt", checkpoints.nextDueAt() ?: 0L).apply()
+    }
+
+    private fun checkpoint(m: MotionCapture, o: Observation) {
+        if (configVersion < CheckpointScheduler.MIN_CONFIG_VERSION) return // v1 / v2 sessions keep their original rules
+        loadCheckpoints()
+        if (m.machine.state != MotionState.STATIONARY_CONFIRMED) {
+            if (checkpoints.active) { checkpoints.end(); saveCheckpoints() } // departure (25 m rule) or interruption: schedule closes
+            return
+        }
+        if (!checkpoints.active) checkpoints.begin("ep-${o.wallMs}-${UUID.randomUUID().toString().take(8)}", o.wallMs)
+        emitCheckpoints(checkpoints.onReading(o.wallMs, o.lat, o.lng, o.accuracy, o.provider))
+        saveCheckpoints()
+    }
+
+    private fun checkpointTick() {
+        if (configVersion < CheckpointScheduler.MIN_CONFIG_VERSION) return
+        loadCheckpoints()
+        if (!checkpoints.active) return
+        if (motion?.machine?.state != MotionState.STATIONARY_CONFIRMED) { checkpoints.end(); saveCheckpoints(); return }
+        val due = checkpoints.onTick(System.currentTimeMillis())
+        if (due.isNotEmpty()) { emitCheckpoints(due); saveCheckpoints() }
+    }
+
+    private fun endCheckpoints() {
+        loadCheckpoints()
+        emitCheckpoints(checkpoints.onTick(System.currentTimeMillis()))
+        checkpoints.end()
+        saveCheckpoints()
+    }
+
+    /** Encrypted local record per checkpoint (same queue rules as the summaries); upload starts on the main thread after the write. */
+    private fun emitCheckpoints(list: List<CheckpointScheduler.Emit>) {
+        if (list.isEmpty() || user.isEmpty()) return
+        val u = user
+        for (e in list) {
+            val o = JSONObject()
+                .put("eventId", "cp-${e.episodeId}-${e.seq}-${if (e is CheckpointScheduler.Emit.Captured) "c" else "p"}")
+                .put("episodeId", e.episodeId)
+                .put("checkpointSeq", e.seq)
+                .put("scheduledAt", java.time.Instant.ofEpochMilli(e.scheduledAt).toString())
+                .put("configVersion", configVersion)
+                .put("sessionIds", JSONArray(sessions.toString()))
+            when (e) {
+                is CheckpointScheduler.Emit.Captured -> o.put("status", "CAPTURED")
+                    .put("capturedAt", java.time.Instant.ofEpochMilli(e.capturedAt).toString())
+                    .put("lat", e.lat).put("lng", e.lng).put("accuracy", e.accuracy).put("provider", e.provider.take(30))
+                is CheckpointScheduler.Emit.Pending -> o.put("status", "PENDING").put("reason", e.reason)
+            }
+            val line = o.toString()
+            disk.submit { if (TrackingCheckpoints.append(this, u, line)) handler.post { upload() } }
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit().putLong("lastCheckpointAt", System.currentTimeMillis()).putString("lastCheckpointStatus", if (e is CheckpointScheduler.Emit.Captured) "CAPTURED" else "PENDING").apply()
+        }
+    }
+
     /* --------------------------------------- F1: confirmed stop across a restart --------------------------------------- */
 
     private val stopSaver = StopSaver(
@@ -918,6 +994,7 @@ class TrackingService : Service(), TrackingUploader.Listener {
     }
 
     private fun stopTracking() {
+        endCheckpoints() // no boundary after End; records already made stay queued for upload
         finishSummary("SESSION_ENDED") // the stop the person was at when the session ended is summarised before capture stops
         stopSaver.stop()
         // The upload permission ends with tracking; points still waiting stay in the queue for the app to take over.
@@ -945,6 +1022,8 @@ class TrackingService : Service(), TrackingUploader.Listener {
 
     companion object {
         const val STOP_KEY = "motionStop"
+        const val CP_KEY = "checkpointState"
+        const val CP_USER_KEY = "checkpointUser"
         const val STOP_REFRESH_MS = 5L * 60_000L
         /** True while this service object exists in this process (false after process death: a fresh process starts with false). */
         @Volatile @JvmStatic var running = false
