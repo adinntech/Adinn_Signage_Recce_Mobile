@@ -232,10 +232,17 @@ class LiveServices {
     } finally {
       _signingOut = false;
     }
-    await push?.unregister(); // while the token still works; the server removes only this person's own token
+    // The server logout is confirmed. Local cleanup must always finish: every step is bounded and a failure never keeps the person
+    // on the sign out screen (the old login is already gone, so nothing here can reuse it).
     clearLive();
-    await queue.clearAll();
-    await marked.clearAll();
-    await LiveDraftCache().clearAll();
+    Future<void> step(Future<void> Function() f) async {
+      try {
+        await f().timeout(const Duration(seconds: 5));
+      } catch (_) {}
+    }
+    await step(() async => await push?.unregister());
+    await step(queue.clearAll);
+    await step(marked.clearAll);
+    await step(() => LiveDraftCache().clearAll());
   }
 }

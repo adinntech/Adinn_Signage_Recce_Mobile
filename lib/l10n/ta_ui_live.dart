@@ -2,6 +2,20 @@
 // Kept apart from the generated ta_ui_extra.dart so a regeneration never drops it.
 const taUiLive = <String, String>{
   // Project Start: Skeleton Handoff Loader.
+  'Active Project Sessions': 'செயலில் உள்ள திட்ட அமர்வுகள்',
+  'You have active project sessions. End all active projects before signing out.': 'உங்களிடம் செயலில் உள்ள திட்ட அமர்வுகள் உள்ளன. வெளியேறும் முன் அனைத்தையும் முடிக்கவும்.',
+  'End All & Sign Out': 'அனைத்தையும் முடித்து வெளியேறு',
+  '{0} active project(s)': 'செயலில் உள்ள திட்டங்கள்: {0}',
+  'Checking your active projects...': 'செயலில் உள்ள திட்டங்கள் சரிபார்க்கப்படுகின்றன...',
+  'Capturing your current location...': 'உங்கள் தற்போதைய இருப்பிடம் பெறப்படுகிறது...',
+  'Ending active projects...': 'செயலில் உள்ள திட்டங்கள் முடிக்கப்படுகின்றன...',
+  'Signing out...': 'வெளியேறுகிறது...',
+  'Location Required': 'இருப்பிடம் தேவை',
+  'Your current GPS location is required to end all active project sessions and sign out.': 'அனைத்து செயலில் உள்ள திட்ட அமர்வுகளையும் முடித்து வெளியேற உங்கள் தற்போதைய GPS இருப்பிடம் தேவை.',
+  'Enable GPS': 'GPS ஐ இயக்கு',
+  'Retry Location': 'இருப்பிடத்தை மீண்டும் பெறு',
+  'Back from settings? Press Retry Location to read a new GPS location.': 'அமைப்புகளிலிருந்து திரும்பினீர்களா? புதிய GPS இருப்பிடத்தைப் பெற "இருப்பிடத்தை மீண்டும் பெறு" அழுத்தவும்.',
+  'Some projects could not be ended. You are still signed in. Retry to end the remaining projects.': 'சில திட்டங்களை முடிக்க முடியவில்லை. நீங்கள் இன்னும் உள்நுழைந்துள்ளீர்கள். மீதமுள்ளவற்றை முடிக்க மீண்டும் முயற்சிக்கவும்.',
   'Starting...': 'தொடங்குகிறது...',
   'Ending...': 'முடிக்கப்படுகிறது...',
   'Ended': 'முடிந்தது',

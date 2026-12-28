@@ -86,7 +86,7 @@ class _LcApi extends _Api {
             : {'projectId': 'p1', 'sessionState': 'ENDED'}),
       ];
   @override
-  Future<ProjectLifecycle> endProject(String projectId, {required String idempotencyKey, Map<String, dynamic>? gps, Map<String, dynamic>? locationUnavailable, String? deviceId, Map<String, dynamic>? offline}) async {
+  Future<ProjectLifecycle> endProject(String projectId, {required String idempotencyKey, Map<String, dynamic>? gps, Map<String, dynamic>? locationUnavailable, String? deviceId, Map<String, dynamic>? offline, String? endSource}) async {
     ends.add({'key': idempotencyKey, 'offline': offline});
     if (!online) throw const ApiException(code: ApiException.networkCode, message: 'offline');
     started = false;

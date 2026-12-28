@@ -193,19 +193,19 @@ class ProjectLifecycleController extends ChangeNotifier {
   }
 
   /// End / Complete & End: the server answer as before; without an answer the End is kept on the phone (GPS stops now) and sent later.
-  Future<bool> _endAction(String projectId, String action, LocationService? location) async {
+  Future<bool> _endAction(String projectId, String action, LocationService? location, {Map<String, dynamic>? presetGps, bool keepOffline = true, String? endSource}) async {
     final sid = of(projectId)?.activeSessionId;
     final pressedAt = DateTime.now().toUtc();
     ({Map<String, dynamic>? gps, Map<String, dynamic>? unavailable}) l = (gps: null, unavailable: null);
     final ok = await _act(projectId, action, () async {
-      l = await _endLocation(location);
+      l = presetGps != null ? (gps: presetGps, unavailable: null) : await _endLocation(location);
       _noteEnd(projectId, l);
       final key = _key(projectId, action);
       return action == 'complete-end'
           ? _api.completeProject(projectId, idempotencyKey: key, gps: l.gps, locationUnavailable: l.unavailable, deviceId: _tracking?.deviceId)
-          : _api.endProject(projectId, idempotencyKey: key, gps: l.gps, locationUnavailable: l.unavailable, deviceId: _tracking?.deviceId);
+          : _api.endProject(projectId, idempotencyKey: key, gps: l.gps, locationUnavailable: l.unavailable, deviceId: _tracking?.deviceId, endSource: endSource);
     });
-    if (ok || sid == null || !_lost.contains(projectId)) return ok;
+    if (ok || sid == null || !keepOffline || !_lost.contains(projectId)) return ok;
     // No answer: the person pressed End, so collection stops at once. The same key goes again later (never a second End).
     _pendingEnds[sid] = {'projectId': projectId, 'kind': action, 'key': _key(projectId, action), 'endedAt': pressedAt.toIso8601String(), 'gps': ?l.gps, 'unavailable': ?l.unavailable};
     _lost.remove(projectId);
@@ -337,6 +337,10 @@ class ProjectLifecycleController extends ChangeNotifier {
   String? get deviceId => _tracking?.deviceId;
 
   Future<bool> end(String projectId, {LocationService? location}) => _endAction(projectId, 'end', location);
+
+  /// End for the "End all projects & sign out" flow: the SAME End, with the one fresh reading taken for the sign out (never a stored
+  /// position). Without a server answer it is NOT kept for later (the sign out must see a confirmed End), so the person stays signed in.
+  Future<bool> endForSignOut(String projectId, Map<String, dynamic> gps) => _endAction(projectId, 'end', null, presetGps: gps, keepOffline: false, endSource: 'END_LOGOUT');
 
   Future<bool> completeAndEnd(String projectId, {LocationService? location}) => _endAction(projectId, 'complete-end', location);
 

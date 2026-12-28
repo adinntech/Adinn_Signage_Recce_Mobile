@@ -198,7 +198,7 @@ class _Api extends RecceApi {
   }
 
   @override
-  Future<ProjectLifecycle> endProject(String projectId, {required String idempotencyKey, Map<String, dynamic>? gps, Map<String, dynamic>? locationUnavailable, String? deviceId, Map<String, dynamic>? offline}) async {
+  Future<ProjectLifecycle> endProject(String projectId, {required String idempotencyKey, Map<String, dynamic>? gps, Map<String, dynamic>? locationUnavailable, String? deviceId, Map<String, dynamic>? offline, String? endSource}) async {
     lifecycleEnds++;
     throw const ApiException(code: 'X', message: 'not expected', statusCode: 500);
   }

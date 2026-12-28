@@ -493,8 +493,17 @@ class RecceApi {
         // Phase 5 (additive): an End pressed while offline, sent later with the time it was pressed and its session.
         'offline': ?offline,
       };
-  Future<ProjectLifecycle> endProject(String projectId, {required String idempotencyKey, Map<String, dynamic>? gps, Map<String, dynamic>? locationUnavailable, String? deviceId, Map<String, dynamic>? offline}) =>
-      _run(() async => ProjectLifecycle.fromJson(_data(await _dio.post<dynamic>('/recce/projects/$projectId/lifecycle/end', data: _endBody(idempotencyKey, gps, locationUnavailable, deviceId, offline)))));
+  Future<ProjectLifecycle> endProject(String projectId, {required String idempotencyKey, Map<String, dynamic>? gps, Map<String, dynamic>? locationUnavailable, String? deviceId, Map<String, dynamic>? offline, String? endSource}) => _run(() async {
+        final path = '/recce/projects/$projectId/lifecycle/end';
+        final body = _endBody(idempotencyKey, gps, locationUnavailable, deviceId, offline);
+        try {
+          return ProjectLifecycle.fromJson(_data(await _dio.post<dynamic>(path, data: {...body, 'endSource': ?endSource})));
+        } on DioException catch (e) {
+          // An older server refuses the unknown audit field (strict body, 422): the same End (same key) once more without it.
+          if (endSource == null || e.response?.statusCode != 422 || !'${e.response?.data}'.contains('endSource')) rethrow;
+          return ProjectLifecycle.fromJson(_data(await _dio.post<dynamic>(path, data: body)));
+        }
+      });
   Future<ProjectLifecycle> completeProject(String projectId, {required String idempotencyKey, Map<String, dynamic>? gps, Map<String, dynamic>? locationUnavailable, String? deviceId, Map<String, dynamic>? offline}) =>
       _run(() async => ProjectLifecycle.fromJson(_data(await _dio.post<dynamic>('/recce/projects/$projectId/lifecycle/complete-end', data: _endBody(idempotencyKey, gps, locationUnavailable, deviceId, offline)))));
 
