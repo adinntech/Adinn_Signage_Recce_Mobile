@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -38,6 +40,7 @@ class _Api extends RecceApi {
   final failEnd = <String>{};
   final lostEnd = <String>{};
   final ends = <Map<String, dynamic>>[];
+  final endGate = <String, Completer<void>>{};
   @override
   Future<List<ProjectLifecycle>> projectLifecycles() async => [
         for (final id in {'p1', 'p2'})
@@ -48,6 +51,7 @@ class _Api extends RecceApi {
   @override
   Future<ProjectLifecycle> endProject(String projectId, {required String idempotencyKey, Map<String, dynamic>? gps, Map<String, dynamic>? locationUnavailable, String? deviceId, Map<String, dynamic>? offline, String? endSource}) async {
     ends.add({'id': projectId, 'gps': gps, 'unavailable': locationUnavailable, 'key': idempotencyKey});
+    if (endGate[projectId] != null) await endGate[projectId]!.future;
     if (lostEnd.contains(projectId)) throw const ApiException(code: ApiException.networkCode, message: 'offline');
     if (failEnd.contains(projectId)) throw const ApiException(code: 'COMPLETE_END_REQUIRED', message: 'Complete & End this project', statusCode: 409);
     running.remove(projectId);
@@ -203,5 +207,85 @@ void main() {
     await f.run();
     expect(f.phase, EndAllPhase.endFailed);
     expect(f.message, contains('too long'));
+  });
+
+  Future<void> openDialog(WidgetTester t, EndAllSignOut f) async {
+    t.view.physicalSize = const Size(360 * 3, 900 * 3);
+    t.view.devicePixelRatio = 3;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    await t.pumpWidget(MaterialApp(home: Builder(builder: (c) => TextButton(onPressed: () => showEndAllFlowDialog(c, f), child: const Text('open')))));
+    await t.tap(find.text('open'));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 300));
+  }
+
+  testWidgets('stage 1: one card with the active project count and every project id', (t) async {
+    final r = await _rig();
+    await openDialog(t, r.f);
+    expect(find.text('End All Projects & Sign Out'), findsWidgets);
+    expect(find.byKey(const Key('endall-count')), findsOneWidget);
+    expect((t.widget<Text>(find.byKey(const Key('endall-count')))).data, '2');
+    expect((t.widget<Text>(find.byKey(const Key('endall-ids')))).data, 'PRJ-p1, PRJ-p2');
+    expect(find.byKey(const Key('endall-close')), findsOneWidget);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('stage 3: per-project states and real progress while Ends run; no close or buttons while busy', (t) async {
+    final r = await _rig();
+    final gate = Completer<void>();
+    r.api.endGate['p2'] = gate;
+    await openDialog(t, r.f);
+    await t.tap(find.byKey(const Key('endall-go')));
+    await t.pump();
+    await t.pump();
+    await t.pump();
+    expect(find.text('Ending Active Projects'), findsOneWidget);
+    expect((t.widget<Text>(find.byKey(const Key('endall-state-p1')))).data, 'Ended');
+    expect((t.widget<Text>(find.byKey(const Key('endall-state-p2')))).data, 'Ending...');
+    expect((t.widget<Text>(find.byKey(const Key('endall-progress-text')))).data, '1 of 2 ended');
+    expect(find.byKey(const Key('endall-close')), findsNothing);
+    expect(find.byKey(const Key('endall-go')), findsNothing);
+    gate.complete();
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 300));
+    expect(r.log, ['signout']);
+  });
+
+  testWidgets('failure: the failed project and its reason are shown, Retry is offered, nobody is signed out', (t) async {
+    final r = await _rig();
+    r.api.failEnd.add('p2');
+    await openDialog(t, r.f);
+    await t.tap(find.byKey(const Key('endall-go')));
+    await t.pump();
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 300));
+    expect(find.text('Sign Out Not Completed'), findsOneWidget);
+    expect((t.widget<Text>(find.byKey(const Key('endall-state-p1')))).data, 'Ended');
+    expect((t.widget<Text>(find.byKey(const Key('endall-state-p2')))).data, 'Failed');
+    expect(find.text('Complete & End this project'), findsOneWidget);
+    expect(find.text('Retry'), findsOneWidget);
+    expect(r.log, isEmpty);
+  });
+
+  testWidgets('closes as soon as the server confirmed the sign out, without waiting for the local cleanup', (t) async {
+    final api = _Api(), loc = _Loc();
+    final lc = ProjectLifecycleController(api);
+    await lc.loadAll();
+    final cleanup = Completer<void>();
+    late final EndAllSignOut f;
+    f = EndAllSignOut(lifecycle: lc, location: loc, signOut: () async {
+      f.serverLoggedOut(); // server answered
+      await cleanup.future; // local cleanup still running
+    });
+    await openDialog(t, f);
+    await t.tap(find.byKey(const Key('endall-go')));
+    await t.pump();
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 300));
+    expect(find.byKey(const Key('endall-title')), findsNothing); // dialog gone, nothing counted down
+    expect(find.text('open'), findsOneWidget);
+    cleanup.complete();
+    await t.pump();
   });
 }

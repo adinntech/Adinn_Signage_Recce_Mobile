@@ -82,11 +82,31 @@ class EndAllSignOut extends ChangeNotifier {
     }
   }
 
+  /// The server confirmed the sign out (credentials cleared, login screen showing): the dialog may close now; the bounded local
+  /// cleanup that follows does not keep it open.
+  void serverLoggedOut() {
+    _mark('server-logout');
+    if (_phase == EndAllPhase.signingOut) _set(EndAllPhase.done);
+  }
+
+  final _sw = Stopwatch();
+  /// Debug builds only: time since Confirm for each stage (no ids, tokens or coordinates).
+  void _mark(String what) {
+    assert(() {
+      debugPrint('[end-all] $what ${_sw.elapsedMilliseconds} ms');
+      return true;
+    }());
+  }
+
   Future<void> _run() async {
+    _sw
+      ..reset()
+      ..start();
     _set(EndAllPhase.loadingSessions);
     // Ends kept from an earlier offline press go first; then the server's own list of running sessions.
     if (lifecycle.pendingEndCount > 0) await lifecycle.sendPendingEnds();
     await lifecycle.loadAll(silent: true);
+    _mark('sessions');
     final running = lifecycle.activeProjects;
     for (final p in running) {
       if (items.every((i) => i.projectId != p.projectId)) items.add(EndAllItem(p.projectId, p.projectCode.isEmpty ? p.projectId : p.projectCode));
@@ -97,6 +117,7 @@ class EndAllSignOut extends ChangeNotifier {
     }
     if (todo.isNotEmpty) {
       final gps = await _capture();
+      _mark('gps');
       if (gps == null) return; // locationFailed: nothing was sent, nobody was signed out
       _set(EndAllPhase.ending);
       for (final i in todo) {
@@ -108,20 +129,16 @@ class EndAllSignOut extends ChangeNotifier {
         i.error = ok ? null : (lifecycle.error(i.projectId) ?? 'Could not end this project.');
         notifyListeners();
       }
-      await lifecycle.loadAll(silent: true); // the server is the authority, not the answers above
-      final left = lifecycle.activeProjects;
-      for (final i in items) {
-        if (left.any((p) => p.projectId == i.projectId)) {
-          i.state = EndItemState.failed;
-          i.error ??= 'This project is still running on the server.';
-        }
-      }
-      if (items.any((i) => i.state == EndItemState.failed) || left.isNotEmpty) return _set(EndAllPhase.endFailed);
+      _mark('ends');
+      // No second list read here: the server's logout refuses while ANY session is still active (409 ACTIVE_SESSIONS, handled below),
+      // so it is the authoritative zero-active check and costs no extra round trip.
+      if (items.any((i) => i.state == EndItemState.failed)) return _set(EndAllPhase.endFailed);
     }
     _set(EndAllPhase.signingOut);
     try {
       await signOut().timeout(signOutTimeout);
-      _set(EndAllPhase.done);
+      _mark('signout+cleanup');
+      if (_phase != EndAllPhase.done) _set(EndAllPhase.done);
     } on ActiveSessionsBlock catch (e) {
       // A session the server still has (another phone, a lost answer): still signed in; the list is re-read on the next try.
       for (final c in e.codes) {

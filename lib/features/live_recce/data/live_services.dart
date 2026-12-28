@@ -215,7 +215,9 @@ class LiveServices {
   }
 
   /// Explicit sign out: the queue is emptied (the screen asks first when photos are still waiting).
-  Future<void> signOut() async {
+  /// [onServerLogout] runs right after the server confirmed the sign out (credentials already cleared, login screen showing), before
+  /// the bounded local cleanup: a progress dialog closes there instead of waiting for the cleanup.
+  Future<void> signOut({void Function()? onServerLogout}) async {
     // A running project session blocks a normal sign out (the person ends the project first).
     final running = lifecycle.activeProjects;
     if (running.isNotEmpty) throw ActiveSessionsBlock(running.map((p) => p.projectCode.isEmpty ? p.projectId : p.projectCode).toList());
@@ -232,6 +234,7 @@ class LiveServices {
     } finally {
       _signingOut = false;
     }
+    onServerLogout?.call();
     // The server logout is confirmed. Local cleanup must always finish: every step is bounded and a failure never keeps the person
     // on the sign out screen (the old login is already gone, so nothing here can reuse it).
     clearLive();
