@@ -184,7 +184,7 @@ class TrackingPhase4Test {
         assertEquals(MotionConfig(), MotionConfig.forVersion(1))
         assertNull(MotionConfig.forVersion(2).evaluationIntervalMs)
         assertFalse(MotionConfig.forVersion(2).heartbeatAllStates)
-        assertEquals(MotionConfig.v3(), MotionConfig.forVersion(7)) // a newer server version falls back to the newest known profile
+        assertEquals(MotionConfig.v4(), MotionConfig.forVersion(7)) // a newer server version falls back to the newest known profile
     }
 
     @Test fun windowJudgesTheMostAccurateReadingOncePer30Seconds() {

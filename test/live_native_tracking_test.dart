@@ -79,6 +79,16 @@ class _Native implements NativeTracking {
   void onRoute(void Function(String route) listener) {}
 }
 
+/// A phone app that can send stop evidence after End (config v4).
+class _EvidenceNative extends _Native implements EvidenceUpload {
+  final flushed = <String>[];
+  @override
+  Future<bool> flushEvidence({required String userId, required String deviceId, required String baseUrl, required String grant}) async {
+    flushed.add(grant);
+    return true;
+  }
+}
+
 class _Api extends RecceApi {
   _Api({this.grant}) : super(Dio());
   String? grant;
@@ -168,6 +178,30 @@ void main() {
     await c.sync({});
     expect(n.stops, 1); // stops only when no session is left
     c.dispose();
+  });
+
+  test('stop evidence left on the phone after End is sent with a fresh permission: no service start, one try, nothing while a session runs', () async {
+    final api = _Api(grant: 'trk_${'a' * 40}'), n = _EvidenceNative(), s = _Source();
+    n.st = {'evidencePending': 3};
+    final c = make(api, n, s);
+    await c.bind('u1');
+    await c.sync({});
+    await _until(() => n.flushed.isNotEmpty);
+    expect(n.flushed, [api.grant]);
+    await c.sendWaitingEvidence(); // within 2 minutes: not again
+    expect(n.flushed, hasLength(1));
+    expect(n.starts, isEmpty);
+    expect(s.starts, 0);
+    c.dispose();
+
+    final n2 = _EvidenceNative()..st = {'evidencePending': 3, 'running': true};
+    final c2 = make(_Api(grant: 'trk_${'b' * 40}'), n2, _Source());
+    await c2.bind('u1');
+    await c2.sendWaitingEvidence(); // the running service sends its own
+    n2.st = {'evidencePending': 0};
+    await c2.sendWaitingEvidence();
+    expect(n2.flushed, isEmpty);
+    c2.dispose();
   });
 
   test('points saved by the service while the app was closed keep their eventId and capture-time sessions, then upload once', () async {

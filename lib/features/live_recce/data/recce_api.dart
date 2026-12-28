@@ -470,7 +470,7 @@ class RecceApi {
   /// Highest tracking config version this app's native engine runs (F3). The server decides each session's version from it, the
   /// person's grant and the server setting; it is only a capability, never a claim that the session IS v2.
   /// Highest tracking config the Android service runs (v3 = Phase 6: 10 s GPS / 30 s movement window; v2 and v1 kept).
-  static const int supportedTrackingConfigVersion = 3;
+  static const int supportedTrackingConfigVersion = 4;
 
   Future<ProjectLifecycle> startProject(String projectId, {required String idempotencyKey, required double lat, required double lng, required double accuracy, DateTime? deviceTime, String? deviceId}) => _run(() async {
         Map<String, dynamic> body(bool withVersion) => {'idempotencyKey': idempotencyKey, 'gps': {'lat': lat, 'lng': lng, 'accuracy': accuracy, if (deviceTime != null) 'deviceTime': deviceTime.toUtc().toIso8601String()}, 'deviceId': ?deviceId, if (withVersion) 'trackingConfigVersion': supportedTrackingConfigVersion};

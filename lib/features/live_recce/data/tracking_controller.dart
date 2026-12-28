@@ -346,6 +346,29 @@ class TrackingController extends ChangeNotifier with WidgetsBindingObserver {
     }
     notifyListeners();
     if (!_store.isEmpty) unawaited(flush());
+    if (_sessions.isEmpty && !_tracking) unawaited(sendWaitingEvidence());
+  }
+
+  DateTime? _evidenceTriedAt;
+
+  /// After End: stop evidence the service could not send any more (offline) goes out with a fresh upload permission. Collects nothing,
+  /// starts no service; at most one try every 2 minutes. What is not acknowledged stays encrypted on the phone.
+  Future<void> sendWaitingEvidence() async {
+    final native = _native;
+    if (native is! EvidenceUpload || _user.isEmpty || _disposed) return;
+    final last = _evidenceTriedAt;
+    if (last != null && _now().difference(last) < const Duration(minutes: 2)) return;
+    final user = _user;
+    final st = await native!.status(user);
+    final waiting = st['evidencePending'];
+    if (waiting is! int || waiting <= 0 || st['running'] == true || user != _user || _sessions.isNotEmpty) return;
+    _evidenceTriedAt = _now();
+    try {
+      await _ensureDeviceId();
+      final g = await _api.trackingGrant(deviceId) ?? '';
+      if (g.isEmpty || user != _user || _sessions.isNotEmpty) return;
+      await (native as EvidenceUpload).flushEvidence(userId: user, deviceId: deviceId, baseUrl: ApiConfig.baseUrl, grant: g);
+    } catch (_) {/* offline or refused: tried again on a later refresh */}
   }
 
   void _startSource() {

@@ -42,6 +42,8 @@ import com.example.signage_recce.tracking.motion.Monitoring
 import com.example.signage_recce.tracking.motion.MotionStopStore
 import com.example.signage_recce.tracking.motion.StopSaver
 import com.example.signage_recce.tracking.motion.Observation
+import com.example.signage_recce.tracking.motion.ReadingFilter
+import com.example.signage_recce.tracking.motion.Verdict
 import com.example.signage_recce.tracking.motion.StateNotes
 import org.json.JSONArray
 import org.json.JSONObject
@@ -116,6 +118,11 @@ class TrackingService : Service(), TrackingUploader.Listener {
     private var summary: StationarySummaryBuilder? = null
     /** Phase 6 (config v3): best reading of the current 30 s movement window while GPS runs at 10 s. */
     private var evalWindow: EvaluationWindow<Pair<Observation, Location>>? = null
+    /** Config v4: one reading per 10 s out of GPS + network; null for older versions. */
+    private var readingFilter: ReadingFilter? = null
+    /** Config v4: the stop the raw readings are numbered in, and the number of the newest one. */
+    private var rawEpisode: String? = null
+    private var rawSeq = 0
     /** v2: elapsed time the stay-update clock runs from (stop confirmation or last stay update); 0 = not stationary. */
     private var stayUpdateBase = 0L
     /** Wall time of the last 10-minute safety reconciliation. */
@@ -444,6 +451,8 @@ class TrackingService : Service(), TrackingUploader.Listener {
             loadCheckpoints(); if (checkpoints.active && appliedVersion < CheckpointScheduler.MIN_CONFIG_VERSION) { checkpoints.end(); saveCheckpoints() }
             summary = null; lastReadingAt = 0L; lastReadingAcc = null; lastValidAcc = null
             evalWindow = m.cfg.evaluationIntervalMs?.let { w -> EvaluationWindow(w, { it.first.accuracy }, { it.first.elapsedMs }) }
+            readingFilter = if (m.cfg.rawEvidence) ReadingFilter(m.cfg.movingIntervalMs, m.cfg.maxAccuracyM) else null
+            rawEpisode = null; rawSeq = 0
             restoreStop(m)
             motionApplied = Monitoring.NONE
             lastObservedAt = 0L; lastHeartbeatAt = 0L; lastNoteState = null; lastValid = null
@@ -531,6 +540,7 @@ class TrackingService : Service(), TrackingUploader.Listener {
             lat = l.latitude, lng = l.longitude, accuracy = l.accuracy.toDouble(), provider = l.provider ?: "unknown",
         )
         lastReadingAt = now; lastReadingAcc = o.accuracy
+        if (readingFilter?.pass(o.elapsedMs, o.accuracy, l.provider == LocationManager.GPS_PROVIDER) == false) return
         // Config v3: while GPS runs at 10 s (HIGH_ACCURACY), movement is judged once per 30 s window on its most accurate reading.
         val w = evalWindow
         val (oj, lj) = if (w != null && motionApplied == Monitoring.HIGH_ACCURACY) (w.offer(o to l) ?: return) else { w?.reset(); o to l }
@@ -566,7 +576,8 @@ class TrackingService : Service(), TrackingUploader.Listener {
         if (step.outcome.stationarySample) {
             // v2: kept on the phone; only the newest one leaves as a STAY_UPDATE point (see stayUpdate()).
             val u = user; val ids = sessions
-            val queued = disk.submit {
+            // Config v4 keeps it as raw evidence instead (rawReading below), which is uploaded after the stop.
+            val queued = m.cfg.rawEvidence || disk.submit {
                 val r = TrackingStationarySamples.append(this, u, o.eventId, o.wallMs, o.lat, o.lng, o.accuracy, o.provider, ids)
                 if (r != TrackingStationarySamples.Append.SAVED) noteSampleProblem(r)
             }
@@ -575,10 +586,55 @@ class TrackingService : Service(), TrackingUploader.Listener {
         }
         if (m.machine.state != MotionState.STATIONARY_CONFIRMED) { lastStay = null; stayUpdateBase = 0L }
         checkpoint(m, o)
+        rawReading(m, o, l, step)
         trackSummary(m, o, step.valid)
         persistStop(m, o)
         noteState(o.wallMs, StateNotes.movementValidated(step.record, step.outcome.reason))
         applyMonitoring(step.monitoring)
+    }
+
+    /**
+     * Config v4: a usable reading that did not become a point is kept (encrypted) with its own time, coordinate and accuracy. At a confirmed
+     * stop it carries the stop's id and a rising number, so the server can tell when one is missing. Uploaded after the stop.
+     */
+    private fun rawReading(m: MotionCapture, o: Observation, l: Location, step: MotionCapture.Step) {
+        if (!m.cfg.rawEvidence || step.record) return
+        if (!step.valid && step.outcome.verdict != Verdict.SUSPECT_PENDING) return
+        val still = m.machine.state == MotionState.STATIONARY_CONFIRMED
+        val line = JSONObject()
+            .put("eventId", o.eventId)
+            .put("state", if (still) "STATIONARY" else "MOVING")
+            .put("capturedAt", java.time.Instant.ofEpochMilli(o.wallMs).toString())
+            .put("lat", o.lat).put("lng", o.lng).put("accuracy", o.accuracy).put("provider", o.provider.take(30))
+            .put("configVersion", configVersion)
+            .put("sessionIds", JSONArray(sessions.toString()))
+        if (l.hasSpeed()) line.put("speed", l.speed.toDouble().coerceIn(0.0, 300.0))
+        if (l.hasBearing()) line.put("bearing", l.bearing.toDouble().coerceIn(0.0, 360.0))
+        val episode = if (still) checkpoints.state?.episodeId else null
+        if (episode != null) {
+            val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+            if (episode != rawEpisode) {
+                // Same stop after a process death: the numbering goes on where it was (saved number or newest stored reading).
+                val saved = prefs.getString(RAW_KEY, null)?.split('|')
+                rawSeq = maxOf(if (saved?.size == 2 && saved[0] == episode) saved[1].toIntOrNull() ?: 0 else 0, TrackingRawReadings.lastSeq(this, user, episode))
+                rawEpisode = episode
+            }
+            rawSeq++
+            prefs.edit().putString(RAW_KEY, "$episode|$rawSeq").apply()
+            line.put("episodeId", episode).put("episodeSeq", rawSeq)
+        }
+        val u = user; val text = line.toString()
+        val queued = disk.submit {
+            val r = TrackingRawReadings.append(this, u, text)
+            if (r != TrackingStationarySamples.Append.SAVED) noteSampleProblem(r)
+        }
+        if (!queued) noteSampleProblem(TrackingStationarySamples.Append.QUEUE_FULL)
+    }
+
+    /** The stop that is still running (its raw readings stay on the phone), read from the saved schedule so any thread may ask. */
+    private fun openEpisode(): String? {
+        val p = getSharedPreferences(PREFS, MODE_PRIVATE)
+        return if (p.getString(CP_USER_KEY, null) == user) p.getString(CP_KEY, null)?.substringBefore('|') else null
     }
 
     private fun motionHealth() {
@@ -652,7 +708,9 @@ class TrackingService : Service(), TrackingUploader.Listener {
         val b = summary ?: return
         summary = null
         val u = user
-        val json = b.build("$deviceId-sm-${UUID.randomUUID()}", atMs, reason, configVersion) ?: return
+        val json = b.build("$deviceId-sm-${UUID.randomUUID()}", atMs, reason, configVersion, rawEpisode, rawSeq)
+        rawEpisode = null // the next stop loads its own number
+        if (json == null) return
         disk.submit { TrackingSummaries.append(this, u, json.toString()) }
     }
 
@@ -699,6 +757,7 @@ class TrackingService : Service(), TrackingUploader.Listener {
     private fun checkpoint(m: MotionCapture, o: Observation) {
         if (configVersion < CheckpointScheduler.MIN_CONFIG_VERSION) return // v1 / v2 sessions keep their original rules
         loadCheckpoints()
+        if (m.machine.restorePending) return // after a restart: no accurate reading has decided yet whether the saved stop goes on
         if (m.machine.state != MotionState.STATIONARY_CONFIRMED) {
             if (checkpoints.active) { checkpoints.end(); saveCheckpoints() } // departure (25 m rule) or interruption: schedule closes
             return
@@ -711,7 +770,7 @@ class TrackingService : Service(), TrackingUploader.Listener {
     private fun checkpointTick() {
         if (configVersion < CheckpointScheduler.MIN_CONFIG_VERSION) return
         loadCheckpoints()
-        if (!checkpoints.active) return
+        if (!checkpoints.active || motion?.machine?.restorePending == true) return
         if (motion?.machine?.state != MotionState.STATIONARY_CONFIRMED) { checkpoints.end(); saveCheckpoints(); return }
         val due = checkpoints.onTick(System.currentTimeMillis())
         if (due.isNotEmpty()) { emitCheckpoints(due); saveCheckpoints() }
@@ -736,6 +795,7 @@ class TrackingService : Service(), TrackingUploader.Listener {
                 .put("scheduledAt", java.time.Instant.ofEpochMilli(e.scheduledAt).toString())
                 .put("configVersion", configVersion)
                 .put("sessionIds", JSONArray(sessions.toString()))
+            if (motion?.cfg?.rawEvidence == true) o.put("rawCount", if (rawEpisode == e.episodeId) rawSeq else 0)
             when (e) {
                 is CheckpointScheduler.Emit.Captured -> o.put("status", "CAPTURED")
                     .put("capturedAt", java.time.Instant.ofEpochMilli(e.capturedAt).toString())
@@ -813,7 +873,7 @@ class TrackingService : Service(), TrackingUploader.Listener {
         val now = System.currentTimeMillis()
         if (now - lastReconcileAt < RECONCILE_MS) return
         lastReconcileAt = now
-        if (!retryScheduled && (TrackingInbox.count(this, user) > 0 || TrackingHeartbeats.count(this, user) > 0)) upload()
+        if (!retryScheduled && (TrackingInbox.count(this, user) > 0 || TrackingHeartbeats.count(this, user) > 0 || TrackingCheckpoints.count(this, user) > 0 || TrackingSummaries.count(this, user) > 0)) upload()
     }
 
     /** Alarm backstop in MOTION: re-applies the location request when the loop was held back (Doze); never reads a location itself. */
@@ -837,7 +897,7 @@ class TrackingService : Service(), TrackingUploader.Listener {
         if (grant.isEmpty() || baseUrl.isEmpty() || user.isEmpty()) return
         handler.removeCallbacks(retry)
         retryScheduled = false
-        uploader.flush(user, baseUrl, grant, deviceId)
+        uploader.flush(user, baseUrl, grant, deviceId, openEpisode = ::openEpisode)
     }
 
     override fun onUploaded(ended: Set<String>) {
@@ -997,6 +1057,11 @@ class TrackingService : Service(), TrackingUploader.Listener {
         endCheckpoints() // no boundary after End; records already made stay queued for upload
         finishSummary("SESSION_ENDED") // the stop the person was at when the session ended is summarised before capture stops
         stopSaver.stop()
+        // Last stop's checkpoints, summary and raw readings leave once more while the permission is still in memory (after the writes above).
+        // Offline: they wait, encrypted, and the app sends them later (flushEvidence). Points keep their existing hand-over to the app.
+        val u = user; val g = grant; val b = baseUrl; val d = deviceId
+        if (g.isNotEmpty() && u.isNotEmpty()) disk.submit { uploader.flush(u, b, g, d, evidenceOnly = true) }
+        grant = ""
         // The upload permission ends with tracking; points still waiting stay in the queue for the app to take over.
         getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("active", false).putString("grant", "").remove("tickAt").remove("interruptedFrom").remove("interruptedTo").remove("motionState").remove(STOP_KEY).apply()
         TrackingWatchdogJob.cancel(this)
@@ -1024,6 +1089,7 @@ class TrackingService : Service(), TrackingUploader.Listener {
         const val STOP_KEY = "motionStop"
         const val CP_KEY = "checkpointState"
         const val CP_USER_KEY = "checkpointUser"
+        const val RAW_KEY = "rawReadingNumber"
         const val STOP_REFRESH_MS = 5L * 60_000L
         /** True while this service object exists in this process (false after process death: a fresh process starts with false). */
         @Volatile @JvmStatic var running = false
@@ -1101,6 +1167,9 @@ class TrackingService : Service(), TrackingUploader.Listener {
                 "lastAccuracyM" to (if (mine && p.contains("lastAccuracyM")) p.getInt("lastAccuracyM", 0) else null),
                 "pendingHeartbeats" to TrackingHeartbeats.count(ctx, user),
                 "configVersion" to (if (mine) p.getInt("configVersion", 1) else 1),
+                // Config v4 (counts only): raw readings on the phone, and all stop evidence that still has to reach the server.
+                "rawReadings" to TrackingRawReadings.count(ctx, user),
+                "evidencePending" to TrackingSummaries.count(ctx, user) + TrackingCheckpoints.count(ctx, user) + TrackingRawReadings.count(ctx, user),
                 "stationarySamples" to TrackingStationarySamples.count(ctx, user),
                 // F1 / F2 diagnostics (counts only, no coordinates): why a stationary sample was not kept, and the last stop restore result.
                 "samplesNotKeptFull" to (if (mine) p.getInt("samplesNotKept_FULL", 0) else 0),

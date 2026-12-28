@@ -24,7 +24,7 @@ class StationarySummaryBuilder(val fromMs: Long, private val sessions: JSONArray
     }
 
     /** Null when no usable reading was taken at the stop (nothing to anchor: no summary is invented). */
-    fun build(eventId: String, toMs: Long, endReason: String, configVersion: Int): JSONObject? {
+    fun build(eventId: String, toMs: Long, endReason: String, configVersion: Int, episodeId: String? = null, rawCount: Int = 0): JSONObject? {
         if (usable.isEmpty() || sessions.length() == 0) return null
         val anchor = usable.minWith(compareBy<Observation> { it.accuracy }.thenBy { it.elapsedMs })
         val acc = usable.map { it.accuracy }.sorted()
@@ -43,6 +43,7 @@ class StationarySummaryBuilder(val fromMs: Long, private val sessions: JSONArray
             .put("endReason", endReason)
             .put("configVersion", configVersion)
             .put("sessionIds", sessions)
+            .apply { if (episodeId != null) put("episodeId", episodeId).put("rawCount", rawCount) } // config v4 only
     }
 
     companion object {

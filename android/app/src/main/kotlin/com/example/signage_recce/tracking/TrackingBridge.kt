@@ -49,6 +49,21 @@ class TrackingBridge(private val ctx: Context, messenger: BinaryMessenger) {
                     // Phase 4: the Flutter hand-over queue is sealed with the same Keystore key as the native queue (plain lines stay readable).
                     "sealLines" -> { val l = call.argument<List<String>>("lines") ?: emptyList(); offMain(result) { TrackingCrypto.ensure(); l.map { TrackingCrypto.seal(it) } } }
                     "openLines" -> { val l = call.argument<List<String>>("lines") ?: emptyList(); offMain(result) { TrackingCrypto.ensure(); l.map { TrackingCrypto.open(it) } } }
+                    // Config v4: evidence still waiting after End (offline) leaves with a fresh permission. Never while the service runs (it sends itself).
+                    "flushEvidence" -> {
+                        val u = call.argument<String>("userId") ?: ""
+                        val base = call.argument<String>("baseUrl") ?: ""
+                        val g = call.argument<String>("grant") ?: ""
+                        val dev = call.argument<String>("deviceId") ?: ""
+                        if (TrackingService.running || u.isEmpty() || g.isEmpty()) { result.success(false); return@setMethodCallHandler }
+                        val up = TrackingUploader(ctx, object : TrackingUploader.Listener {
+                            override fun onUploaded(ended: Set<String>) {}
+                            override fun onFailed(kind: String) {}
+                        })
+                        up.flush(u, base, g, dev, evidenceOnly = true)
+                        up.shutdown() // the queued upload still finishes
+                        result.success(true)
+                    }
                     "takeLaunchRoute" -> { val r = pendingRoute; pendingRoute = null; result.success(r) }
                     else -> result.notImplemented()
                 }

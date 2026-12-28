@@ -9,7 +9,7 @@ import org.json.JSONObject
  * back) loses it at the next answer.
  */
 object TrackingCapabilities {
-    val KNOWN = listOf("heartbeatGps", "heartbeatReading", "streamSeq", "stationarySummaryUpload", "offlineEnd", "recovery", "stationaryCheckpointUpload")
+    val KNOWN = listOf("heartbeatGps", "heartbeatReading", "streamSeq", "stationarySummaryUpload", "offlineEnd", "recovery", "stationaryCheckpointUpload", "stationaryRawUpload")
     private const val SERVER = "trackingCapsServer"
     private const val CAPS = "trackingCaps"
 

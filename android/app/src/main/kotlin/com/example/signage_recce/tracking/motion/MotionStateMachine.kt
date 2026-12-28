@@ -100,6 +100,11 @@ data class MotionConfig(
      * the most accurate reading of the window (see EvaluationWindow, applied by the service). Null = every reading is judged (v1/v2).
      */
     val evaluationIntervalMs: Long? = null,
+    /**
+     * Tracking config v4: every usable reading that did not become a point is kept as raw evidence (encrypted, uploaded in batches after
+     * the stop), and GPS / network readings of the same moment are reduced to one (see ReadingFilter).
+     */
+    val rawEvidence: Boolean = false,
 ) {
     init {
         require(stationaryRadiusM in 5.0..movementThresholdM) { "stationary radius must not exceed the movement threshold" }
@@ -128,8 +133,15 @@ data class MotionConfig(
             stationarySampleMs = 30_000L, stayUpdateMs = 120_000L, heartbeatIntervalMs = 300_000L, heartbeatAllStates = true,
         )
 
-        /** Profile for a server-issued tracking config version (unknown / older = v1; newer than 3 = v3). */
+        /**
+         * Tracking config v4: GPS every 10 s moving and stationary, every reading judged, movement beyond exactly 25 m (no margin). The
+         * second-reading check and the accuracy rule (a reading must be farther than its own reported error) are unchanged.
+         */
+        fun v4(): MotionConfig = v3().copy(evaluationIntervalMs = null, departureMarginM = 0.0, stationarySampleMs = 10_000L, rawEvidence = true)
+
+        /** Profile for a server-issued tracking config version (unknown / older = v1; newer than 4 = v4). */
         fun forVersion(version: Int): MotionConfig = when {
+            version >= 4 -> v4()
             version >= 3 -> v3()
             version == 2 -> v2()
             else -> MotionConfig()

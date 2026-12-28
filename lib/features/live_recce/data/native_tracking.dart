@@ -45,7 +45,13 @@ abstract class NativeTracking {
   void onRoute(void Function(String route) listener);
 }
 
-class MethodChannelNativeTracking implements NativeTracking {
+/// Config v4: sends stop evidence (checkpoints, summaries, raw readings) that was still on the phone when tracking ended.
+abstract class EvidenceUpload {
+  /// False when the service still runs (it sends its own evidence) or nothing could be started.
+  Future<bool> flushEvidence({required String userId, required String deviceId, required String baseUrl, required String grant});
+}
+
+class MethodChannelNativeTracking implements NativeTracking, EvidenceUpload {
   static const _ch = MethodChannel('adinn/tracking');
 
   /// The exact 'start' arguments (existing keys unchanged; 'captureMode' added).
@@ -116,6 +122,16 @@ class MethodChannelNativeTracking implements NativeTracking {
     try {
       await _ch.invokeMethod<bool>('ack', {'userId': userId});
     } catch (_) {}
+  }
+
+  @override
+  Future<bool> flushEvidence({required String userId, required String deviceId, required String baseUrl, required String grant}) async {
+    if (!supported) return false;
+    try {
+      return await _ch.invokeMethod<bool>('flushEvidence', {'userId': userId, 'deviceId': deviceId, 'baseUrl': baseUrl, 'grant': grant}) ?? false;
+    } catch (_) {
+      return false;
+    }
   }
 
   @override
