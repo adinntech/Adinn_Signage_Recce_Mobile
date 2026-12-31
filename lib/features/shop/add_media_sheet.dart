@@ -50,11 +50,35 @@ Set<String> existingMediaKeys(Shop shop) => {
   return null;
 }
 
+/// A media type Operations suggested for the shop (live shops; from the server). [optionKey] = the matching Add Media option, or
+/// null when this phone has no option for that media code (shown, but cannot be added from the list).
+class SuggestedMediaHint {
+  const SuggestedMediaHint({required this.label, required this.optionKey, this.serverAdded = false});
+  final String label;
+  final String? optionKey;
+  final bool serverAdded;
+}
+
+/// The Add Media option for a server media code + side (SINGLE / DOUBLE); matched by code, never by label. Null = no option.
+String? mediaOptionKeyFor(String? mediaCode, String? side) {
+  if (mediaCode == null || mediaCode.isEmpty) return null;
+  final code = mediaCode.toUpperCase();
+  final matches = SignageCatalog.mediaOptions.where((o) => o.mediaCode == code).toList();
+  if (matches.isEmpty) return null;
+  if (matches.length == 1 || side == null) return matches.first.key;
+  final dbl = side.toUpperCase() == 'DOUBLE';
+  for (final o in matches) {
+    if ((o.doubleSided == true) == dbl) return o.key;
+  }
+  return matches.first.key;
+}
+
 /// "+ Add media type": media selection straight away (no quantity / media
 /// count questions). Returns null when cancelled.
 Future<AddMediaResult?> showAddMediaSheet(
   BuildContext context, {
   Set<String> existing = const {},
+  List<String> preselect = const [],
 }) {
   return showModalBottomSheet<AddMediaResult>(
     context: context,
@@ -64,7 +88,7 @@ Future<AddMediaResult?> showAddMediaSheet(
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
     ),
-    builder: (_) => AddMediaSheet(existing: existing),
+    builder: (_) => AddMediaSheet(existing: existing, preselect: preselect),
   );
 }
 
@@ -74,13 +98,17 @@ Future<AddMediaResult?> showAddMediaSheet(
 Future<List<Board>> runAddMedia(
   BuildContext context,
   AppController c,
-  String shopId,
-) async {
+  String shopId, {
+  List<String> preselect = const [],
+}) async {
   final shop = c.shop(shopId);
   if (shop == null || !c.canEdit(shop)) return const [];
+  final existing = existingMediaKeys(shop);
   final result = await showAddMediaSheet(
     context,
-    existing: existingMediaKeys(shop),
+    existing: existing,
+    // Suggested media already in the shop are never preselected (the sheet blocks them anyway).
+    preselect: [for (final k in preselect) if (!existing.contains(k)) k],
   );
   if (result == null) return const [];
   try {
@@ -108,16 +136,22 @@ Future<List<Board>> runAddMedia(
 }
 
 class AddMediaSheet extends StatefulWidget {
-  const AddMediaSheet({super.key, this.existing = const {}});
+  const AddMediaSheet({super.key, this.existing = const {}, this.preselect = const []});
 
   final Set<String> existing;
+
+  /// Option keys selected when the sheet opens (suggested media); the person can still change the selection.
+  final List<String> preselect;
 
   @override
   State<AddMediaSheet> createState() => _AddMediaSheetState();
 }
 
 class _AddMediaSheetState extends State<AddMediaSheet> {
-  final List<String> _selected = []; // option keys, in tap order
+  late final List<String> _selected = [
+    for (final k in widget.preselect)
+      if (!widget.existing.contains(k) && SignageCatalog.mediaOptions.any((o) => o.key == k)) k,
+  ]; // option keys, in tap order
   bool _done = false; // a double tap never creates twice
   bool _otherOpen = false; // the "+ Other" dialog is open
 

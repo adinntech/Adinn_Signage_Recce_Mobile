@@ -77,7 +77,10 @@ String _unitNameL(BuildContext context, Board b, SignageUnit u) {
 }
 
 class ShopDetailScreen extends StatelessWidget {
-  const ShopDetailScreen({super.key, required this.shopId, this.afterDetails = const [], this.bottomExtra, this.topBanner});
+  const ShopDetailScreen({super.key, required this.shopId, this.afterDetails = const [], this.bottomExtra, this.topBanner, this.suggestedMedia = const []});
+
+  /// Live shops: media types Operations suggested for this shop (server). Empty = no card.
+  final List<SuggestedMediaHint> suggestedMedia;
 
   final String shopId;
 
@@ -108,9 +111,9 @@ class ShopDetailScreen extends StatelessWidget {
 
   /// "+ Add media type": board-count popup first; boards are created only
   /// after the vendor confirms the whole configuration.
-  Future<void> _addMedia(BuildContext context) async {
+  Future<void> _addMedia(BuildContext context, {List<String> preselect = const []}) async {
     final c = context.read<AppController>();
-    final created = await runAddMedia(context, c, shopId);
+    final created = await runAddMedia(context, c, shopId, preselect: preselect);
     if (created.isNotEmpty && context.mounted) {
       _openBoard(context, created.first.id, step: BoardEditorScreen.afterAddMediaStep(c, created));
     }
@@ -286,6 +289,10 @@ class ShopDetailScreen extends StatelessWidget {
           if (!c.reworkFlagsOf(shopId).isEmpty) ...[
             const SizedBox(height: 12),
             ReworkSummaryCard(shopId: shopId),
+          ],
+          if (suggestedMedia.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            SuggestedMediaCard(shop: shop, items: suggestedMedia, editable: editable, onAdd: (keys) => _addMedia(context, preselect: keys)),
           ],
           const SizedBox(height: 16),
           Row(
@@ -1044,6 +1051,55 @@ class _ProgressCard extends StatelessWidget {
           ],
         ],
       ),
+    );
+  }
+}
+
+/// "Suggested by Operations": the media types planned for this shop. Each row says Added (a board of that media + side exists on
+/// the phone or the server) or offers Add, which opens the normal Add Media sheet with that media preselected. Nothing is created
+/// without the person's confirmation; boards already made are never touched.
+class SuggestedMediaCard extends StatelessWidget {
+  const SuggestedMediaCard({super.key, required this.shop, required this.items, required this.editable, required this.onAdd});
+  final Shop shop;
+  final List<SuggestedMediaHint> items;
+  final bool editable;
+  final void Function(List<String> optionKeys) onAdd;
+
+  @override
+  Widget build(BuildContext context) {
+    final existing = existingMediaKeys(shop);
+    bool added(SuggestedMediaHint s) => s.serverAdded || (s.optionKey != null && existing.contains(s.optionKey));
+    final missing = [for (final s in items) if (!added(s) && s.optionKey != null) s.optionKey!].toSet().toList();
+    return SectionCard(
+      key: const Key('suggested_media'),
+      title: context.uf('Suggested by Operations ({0})', [items.length]),
+      icon: Icons.playlist_add_check,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        for (final s in items)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Row(children: [
+              Icon(added(s) ? Icons.check_circle : Icons.radio_button_unchecked, size: 20, color: added(s) ? AdinnColors.success : AdinnColors.muted),
+              const SizedBox(width: 8),
+              Expanded(child: Text(s.label, style: const TextStyle(fontWeight: FontWeight.w600))),
+              if (added(s))
+                Text(context.ui('Added'), style: const TextStyle(fontSize: 12, color: AdinnColors.success, fontWeight: FontWeight.w700))
+              else if (editable && s.optionKey != null)
+                TextButton(onPressed: () => onAdd([s.optionKey!]), child: Text(context.ui('Add')))
+              else if (s.optionKey == null)
+                Text(context.ui('Not available'), style: const TextStyle(fontSize: 12, color: AdinnColors.muted)),
+            ]),
+          ),
+        if (editable && missing.length > 1) ...[
+          const SizedBox(height: 6),
+          OutlinedButton.icon(
+            key: const Key('suggested_add_all'),
+            onPressed: () => onAdd(missing),
+            icon: const Icon(Icons.add),
+            label: Text(context.uf('Add all suggested ({0})', [missing.length])),
+          ),
+        ],
+      ]),
     );
   }
 }

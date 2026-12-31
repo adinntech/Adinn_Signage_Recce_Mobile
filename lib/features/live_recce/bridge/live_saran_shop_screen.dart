@@ -8,10 +8,12 @@ import '../../../state/app_controller.dart';
 import '../../live_auth/presentation/live_auth_controller.dart';
 import '../../shop/rework_ui.dart';
 import '../../report/report_service.dart';
+import '../../shop/add_media_sheet.dart';
 import '../../shop/shop_detail_screen.dart';
 import '../data/live_draft_cache.dart';
 import '../data/live_services.dart';
 import '../data/recce_controllers.dart';
+import '../data/recce_models.dart';
 import '../data/shop_contact_controller.dart';
 import '../data/shop_refusal_controller.dart';
 import '../presentation/board_review_banner.dart';
@@ -232,6 +234,10 @@ class _LiveSaranShopScreenState extends State<LiveSaranShopScreen> with WidgetsB
               shopId: widget.siteId,
               // An active refusal keeps its own banner; otherwise the board-wise review summary once a board is decided (2026-12-26).
               topBanner: refusalTopBannerFor(detail) ?? boardReviewBannerFor(_ctrl.boardReview),
+              suggestedMedia: [
+                for (final s in detail?.suggestedMedia ?? const <SuggestedMedia>[])
+                  SuggestedMediaHint(label: s.label.isEmpty ? (s.mediaCode ?? '-') : s.label, optionKey: mediaOptionKeyFor(s.mediaCode, s.side), serverAdded: s.added),
+              ],
               afterDetails: [
                 if (detail != null) ShopDirectionsCard(detail: detail),
                 if (detail?.refusal?.status != null) RefusalStatusCard(state: detail!.refusal),

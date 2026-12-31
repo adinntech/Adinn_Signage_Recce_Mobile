@@ -1153,7 +1153,11 @@ class ShopDetail {
     this.contact,
     this.sessionLock,
     this.refusal,
+    this.suggestedMedia = const [],
   });
+
+  /// Media types Operations / CS suggested for this shop (server `suggestedMedia`, hints only: no board until the person adds it).
+  final List<SuggestedMedia> suggestedMedia;
 
   /// Shop refusal with visit proof (server). [refusalActive] = a refusal is pending review or approved: no normal recce.
   final ShopRefusalState? refusal;
@@ -1431,6 +1435,7 @@ class ShopDetail {
       sessionLock: j['session'] is Map && (j['session'] as Map)['active'] == false ? (j['session'] as Map)['reason']?.toString() : null,
       contact: ShopContactState.fromJson(j['contact']),
       refusal: ShopRefusalState.fromJson(j['refusal']),
+      suggestedMedia: [for (final e in _ml(j['suggestedMedia'])) SuggestedMedia.fromJson(e)],
     );
   }
 }
@@ -1527,4 +1532,21 @@ class SalesManager {
       cardSize: c is Map ? ((c['size'] as num?)?.toInt() ?? 0) : 0,
     );
   }
+}
+
+/// One media type suggested for the shop (server `suggestedMedia[]`): master media code + side (SINGLE / DOUBLE) + label.
+/// [added] = the server already holds a board of this media + side.
+class SuggestedMedia {
+  const SuggestedMedia({required this.mediaCode, required this.side, required this.label, required this.added});
+  final String? mediaCode;
+  final String? side;
+  final String label;
+  final bool added;
+
+  factory SuggestedMedia.fromJson(Map<String, dynamic> j) => SuggestedMedia(
+        mediaCode: j['mediaCode']?.toString(),
+        side: j['side']?.toString(),
+        label: j['label']?.toString() ?? '',
+        added: j['added'] == true,
+      );
 }

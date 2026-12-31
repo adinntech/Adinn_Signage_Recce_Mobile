@@ -64,7 +64,8 @@ class SalesManagerController extends ChangeNotifier {
     if (loading || _disposed) return;
     loading = true;
     loadError = null;
-    _ping();
+    // load() is started from didChangeDependencies (during a build): listeners must not be told in the same frame.
+    scheduleMicrotask(_ping);
     try {
       saved = await _api.salesManager(siteId);
       loaded = true;
