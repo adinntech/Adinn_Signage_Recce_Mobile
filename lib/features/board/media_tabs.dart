@@ -5,6 +5,7 @@ import '../../core/theme/app_theme.dart';
 import '../../data/catalog/signage_catalog.dart';
 import '../../data/models/models.dart';
 import '../../state/app_controller.dart';
+import '../../state/live_link.dart' show shopOverviewPending;
 import '../shop/rework_ui.dart';
 
 /// Status shown on a media tab.
@@ -18,8 +19,10 @@ extension MediaTabStatusX on MediaTabStatus {
   };
 }
 
-MediaTabStatus mediaTabStatus(AppController c, Board b) {
-  if (c.boardIssues(b).isEmpty) return MediaTabStatus.completed;
+MediaTabStatus mediaTabStatus(AppController c, Board b, {String? shopId}) {
+  // A shop that still needs its Shop Overview Photo (server-held) is never "Completed" on any of its media types.
+  final overviewMissing = shopId != null && shopOverviewPending(c.liveLink(shopId));
+  if (c.boardIssues(b).isEmpty && !overviewMissing) return MediaTabStatus.completed;
   if (c.isDraftSaved(b)) return MediaTabStatus.draft;
   return MediaTabStatus.inProgress;
 }
@@ -162,7 +165,7 @@ class _MediaTabsState extends State<MediaTabs> {
           }
           final b = widget.boards[i];
           final sel = b.id == widget.currentId;
-          final st = mediaTabStatus(widget.controller, b);
+          final st = mediaTabStatus(widget.controller, b, shopId: widget.shopId);
           final rf = widget.shopId == null ? null : widget.controller.reworkFlagsOf(widget.shopId!);
           // An open server correction (photo and / or measurement) keeps "Rework Required" on this media group until it is sent
           // (2026-12-08); a saved draft never turns the flag into "done".

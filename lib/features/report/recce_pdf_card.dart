@@ -348,7 +348,7 @@ class _RecceReportCardState extends State<RecceReportCard>
                                     [b.name, b.quantity],
                                   )
                                 : context.uf('{0} – {1}', [
-                                    context.ui(mediaTabStatus(c, b).label),
+                                    context.ui(mediaTabStatus(c, b, shopId: widget.shopId).label),
                                     context.ui(
                                       recceReportBlockers(
                                             c,
