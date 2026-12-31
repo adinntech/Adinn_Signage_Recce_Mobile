@@ -21,12 +21,13 @@ import '../location/gps_widgets.dart';
 import '../review_comments/photo_comments_screen.dart';
 import '../live_recce/presentation/rework_sheet.dart' show replaceFlaggedPhoto;
 import '../live_recce/data/recce_models.dart' show shopOverviewCategory;
-import '../../state/live_link.dart' show LiveLinkShopOverview, ShopOverviewItem;
+import '../../state/live_link.dart' show LiveLinkShopOverview, ShopOverviewItem, ShopOverviewGpsProblem, shopOverviewFixProblem, shopOverviewGpsProblem, shopOverviewMaxAccuracyM;
 import '../shop/rework_ui.dart';
 import '../survey/markup_entry.dart';
 import '../survey/site_markup_controller.dart';
 import 'annotation_apply.dart';
 import '../../data/models/photo_requirement.dart';
+import 'package:intl/intl.dart' show DateFormat;
 import 'photo_meta.dart';
 import 'camera_gps.dart';
 import 'photo_confirm.dart';
@@ -34,72 +35,128 @@ import 'photo_workspace_screen.dart';
 import 'site_photo_view.dart';
 import '../../core/widgets/adinn_app_bar.dart';
 
-/// The shared shop-level overview (one per shop): shown on every media type's Site Photos once it exists, but it belongs to the SHOP.
-/// Captured with the normal Camera button (first angle "Shop overview"); never this board's own photo or marking. Nothing is shown
-/// while the shop has none (no reminder banner). States: uploaded (server holds it) / upload pending (saved on the phone) / failed.
+/// "Shop Overview Photo" (one per shop, shared by every media type; it belongs to the SHOP). Always shown on a live shop:
+/// - none yet: Required (or optional for an older shop), what it is, the GPS note and "Capture Shop Overview";
+/// - captured: thumbnail, device capture time, the photo's own GPS + accuracy, server receipt time and the upload state
+///   (uploaded / pending on the phone / failed + Retry upload). Only a photo the server holds counts as evidence.
 class _ShopOverviewCard extends StatelessWidget {
-  const _ShopOverviewCard({required this.link, required this.editable});
+  const _ShopOverviewCard({required this.link, required this.editable, required this.onCapture, required this.busy});
   final LiveLinkShopOverview link;
   final bool editable;
+  final bool busy;
+  final VoidCallback onCapture;
+
+  static String _time(DateTime? t) => t == null ? '—' : DateFormat('d MMM y, h:mm a').format(t.toLocal());
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
         listenable: link.shopOverviewChanges,
         builder: (context, _) {
           final items = link.shopOverviewItems;
-          if (items.isEmpty) return const SizedBox.shrink();
-          final done = items.any((i) => !i.uploading);
-          final failed = !done && items.any((i) => i.failed);
-          final tone = done ? AdinnColors.success : (failed ? AdinnColors.red : AdinnColors.warning);
-          final status = done
-              ? context.ui('Shop overview · uploaded')
-              : failed
-                  ? context.ui('Shop overview · upload failed')
-                  : context.ui('Shop overview · upload pending (saved on phone)');
-          final error = failed ? items.firstWhere((i) => i.failed).error : null;
+          final item = items.isEmpty ? null : items.firstWhere((i) => !i.uploading, orElse: () => items.first);
+          final done = item != null && !item.uploading;
+          final failed = item != null && item.failed;
+          final required = link.shopOverviewRequired;
+          if (item == null && !editable && !required) return const SizedBox.shrink();
+          final tone = done ? AdinnColors.success : (failed || (item == null && required) ? AdinnColors.red : AdinnColors.warning);
+          final chip = done
+              ? 'Captured'
+              : item == null
+                  ? (required ? 'Required' : 'Optional')
+                  : failed
+                      ? 'Upload failed'
+                      : 'Upload pending';
           return Container(
             key: const Key('shop_overview_card'),
             margin: const EdgeInsets.only(bottom: 8),
-            padding: const EdgeInsets.all(10),
+            padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: tone.withValues(alpha: 0.06),
+              color: tone.withValues(alpha: 0.05),
               border: Border.all(color: tone.withValues(alpha: 0.35)),
-              borderRadius: BorderRadius.circular(10),
+              borderRadius: BorderRadius.circular(12),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(children: [
-                  Icon(done ? Icons.check_circle : (failed ? Icons.error_outline : Icons.cloud_upload_outlined), size: 18, color: tone),
+                  Icon(Icons.storefront, size: 20, color: tone),
                   const SizedBox(width: 6),
-                  Expanded(child: Text(status, style: TextStyle(fontWeight: FontWeight.w700, color: tone))),
+                  Expanded(child: Text(context.ui('Shop Overview Photo'), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15))),
+                  Container(
+                    key: const Key('shop_overview_status'),
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    decoration: BoxDecoration(color: tone.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(20)),
+                    child: Text(context.ui(chip), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: tone)),
+                  ),
                 ]),
-                Padding(
-                  padding: const EdgeInsets.only(top: 2),
-                  child: Text(context.ui('Shared by every media type of this shop'), style: const TextStyle(fontSize: 12, color: AdinnColors.muted)),
-                ),
-                if (failed && (error ?? '').trim().isNotEmpty)
-                  Padding(
-                    key: const Key('shop_overview_error'),
-                    padding: const EdgeInsets.only(top: 4),
-                    child: Text(error!.trim(), style: const TextStyle(fontSize: 12, color: AdinnColors.red)),
-                  ),
-                const SizedBox(height: 8),
-                Wrap(spacing: 8, runSpacing: 8, children: [for (final i in items) _thumb(context, i)]),
-                if (failed && editable)
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton.icon(
-                      key: const Key('shop_overview_retry'),
-                      onPressed: () {
-                        for (final i in items.where((i) => i.failed)) {
-                          link.retryShopOverview(i.id);
-                        }
-                      },
-                      icon: const Icon(Icons.refresh),
-                      label: Text(context.ui('Retry upload')),
+                const SizedBox(height: 4),
+                if (item == null) ...[
+                  Text(context.ui('Capture one overview photo of the entire shop. This photo will be shared across all media types of this shop.'),
+                      style: const TextStyle(fontSize: 12.5, color: AdinnColors.muted)),
+                  const SizedBox(height: 6),
+                  Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    const Icon(Icons.location_on_outlined, size: 16, color: AdinnColors.muted),
+                    const SizedBox(width: 4),
+                    Expanded(child: Text(context.ui('Capture time and GPS location are required for shop overview evidence.'), style: const TextStyle(fontSize: 12, color: AdinnColors.muted))),
+                  ]),
+                  if (editable) ...[
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        key: const Key('shop_overview_capture'),
+                        onPressed: busy ? null : onCapture,
+                        icon: const Icon(Icons.photo_camera_outlined),
+                        label: Text(context.ui('Capture Shop Overview')),
+                      ),
                     ),
-                  ),
+                  ],
+                ] else ...[
+                  Text(context.ui('Shared by every media type of this shop'), style: const TextStyle(fontSize: 12, color: AdinnColors.muted)),
+                  const SizedBox(height: 8),
+                  Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    _thumb(context, item),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: DefaultTextStyle.merge(
+                        style: const TextStyle(fontSize: 12.5),
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text('${context.ui('Captured')}: ${_time(item.capturedAt)}', key: const Key('shop_overview_captured_at')),
+                          if (item.lat != null && item.lng != null)
+                            Text('GPS: ${item.lat!.toStringAsFixed(5)}, ${item.lng!.toStringAsFixed(5)}', key: const Key('shop_overview_gps')),
+                          if (item.accuracyM != null)
+                            Text('${context.ui('Accuracy')}: ${item.accuracyM!.round()} m'),
+                          if (done && item.uploadedAt != null) Text('${context.ui('Uploaded')}: ${_time(item.uploadedAt)}'),
+                          const SizedBox(height: 2),
+                          Text(
+                            context.ui(done
+                                ? 'Uploaded successfully'
+                                : failed
+                                    ? 'Upload failed'
+                                    : 'Upload pending (saved on phone)'),
+                            style: TextStyle(fontWeight: FontWeight.w700, color: tone),
+                          ),
+                        ]),
+                      ),
+                    ),
+                  ]),
+                  if (failed && (item.error ?? '').trim().isNotEmpty)
+                    Padding(
+                      key: const Key('shop_overview_error'),
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(item.error!.trim(), style: const TextStyle(fontSize: 12, color: AdinnColors.red)),
+                    ),
+                  if (failed && editable)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        key: const Key('shop_overview_retry'),
+                        onPressed: () => link.retryShopOverview(item.id),
+                        icon: const Icon(Icons.refresh),
+                        label: Text(context.ui('Retry upload')),
+                      ),
+                    ),
+                ],
               ],
             ),
           );
@@ -130,16 +187,7 @@ class _ShopOverviewCard extends StatelessWidget {
           ),
           child: ClipRRect(borderRadius: BorderRadius.circular(8), child: img),
         ),
-        if (i.uploading)
-          Positioned(
-            left: 4,
-            bottom: 4,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-              color: Colors.black54,
-              child: Text(context.ui(i.failed ? 'Upload failed' : 'Uploading'), style: const TextStyle(color: Colors.white, fontSize: 10)),
-            ),
-          ),
+        // Delete (then capture again = replace): only a draft the server has not taken into a submitted version, with a confirmation.
         if (editable && i.removable)
           Positioned(
             right: 0,
@@ -163,7 +211,6 @@ class _ShopOverviewCard extends StatelessWidget {
     );
   }
 }
-
 /// Capture, label, annotate and delete site photos of one board.
 class PhotoSection extends StatefulWidget {
   const PhotoSection({
@@ -479,7 +526,39 @@ class _PhotoSectionState extends State<PhotoSection> {
     return true;
   }
 
-  Future<void> _capture(ImageSource source, {SitePhoto? replacing}) async {
+  /// Asks until the overview's own fix is valid (accuracy, freshness) or the person cancels. Null = no valid location.
+  Future<GeoFix?> _overviewFix(ShutterGps gps, GeoFix? fix, DateTime shutterAt) async {
+    var current = fix;
+    while (mounted) {
+      final problem = shopOverviewFixProblem(current, shutterAt);
+      if (problem == null) return current;
+      final msg = switch (problem) {
+        ShopOverviewGpsProblem.missing => context.ui('GPS location is not available.'),
+        ShopOverviewGpsProblem.inaccurate => context.uf('GPS accuracy is {0} m. The shop overview needs {1} m or better.', [current!.accuracyM.round(), shopOverviewMaxAccuracyM.round()]),
+        ShopOverviewGpsProblem.stale => context.ui('The GPS reading is too old for this photo.'),
+      };
+      final retry = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => AlertDialog(
+          icon: const Icon(Icons.location_searching, color: AdinnColors.warning, size: 32),
+          title: Text(ctx.ui('Location Pending')),
+          content: Text('$msg\n\n${ctx.ui('Move to an open area and retry the location.')}'),
+          actions: [
+            TextButton(key: const Key('overview-gps-cancel'), onPressed: () => Navigator.pop(ctx, false), child: Text(ctx.ui('Cancel'))),
+            FilledButton(key: const Key('overview-gps-retry'), onPressed: () => Navigator.pop(ctx, true), child: Text(ctx.ui('Retry Location'))),
+          ],
+        ),
+      );
+      if (retry != true || !mounted) return null;
+      gps.retry();
+      final g = await gps.resolve(context, interactive: true);
+      current = g == null ? null : GeoFix(latitude: g.lat, longitude: g.lng, accuracyM: g.accuracy, capturedAt: g.fixAt, isMocked: g.mocked);
+    }
+    return null;
+  }
+
+  Future<void> _capture(ImageSource source, {SitePhoto? replacing, String? presetLabel}) async {
     if (_busy) return;
     // Site Photos & Annotation are camera-only (2026-12-08): live photo + GPS, never a gallery picture (new photo, retake or rework).
     if (source != ImageSource.camera) return;
@@ -491,7 +570,7 @@ class _PhotoSectionState extends State<PhotoSection> {
     if (fixture != null) {
       final base = await fixture(source);
       if (base == null || !mounted) return;
-      final label = replacing?.label ?? await _labelForNewPhoto();
+      final label = replacing?.label ?? presetLabel ?? await _labelForNewPhoto();
       if (label == null || !mounted) return;
       if (_isLive && (source != ImageSource.camera || base.geo == null)) {
         showSnack(context, context.ui('Photo not added: GPS location is not available. Turn on location, move to an open area and take it again.'), error: true);
@@ -508,6 +587,10 @@ class _PhotoSectionState extends State<PhotoSection> {
         unitIds: replacing?.unitIds ?? _newPhotoUnits,
         replacesId: replacing?.id,
       );
+      if (replacing == null && label == shopOverviewCategory.label && _overview != null && shopOverviewGpsProblem(photo) != null) {
+        showSnack(context, context.ui('Shop overview not saved: a valid GPS location is needed.'), error: true);
+        return;
+      }
       if (_routeToOverview(label, replacing, photo)) return;
       c.addPhoto(shopId, boardId, photo);
       await _startTileTour(photo);
@@ -560,7 +643,7 @@ class _PhotoSectionState extends State<PhotoSection> {
       final height = decoded.height;
       decoded.dispose();
       if (!mounted) return;
-      final label = replacing?.label ?? await _labelForNewPhoto();
+      final label = replacing?.label ?? presetLabel ?? await _labelForNewPhoto();
       if (label == null) {
         // No angle picked: the photo is dropped, never saved under a guessed angle.
         if (!kIsWeb) {
@@ -571,7 +654,21 @@ class _PhotoSectionState extends State<PhotoSection> {
         if (mounted) showSnack(context, context.ui('Photo not added. Pick the angle to save it.'));
         return;
       }
-      final geo = fix;
+      var geo = fix;
+      // Shop overview = location evidence: its own fresh fix within 50 m, read within a minute of the shutter. Retry location asks
+      // the phone again (never a tracking point or a cached one); Cancel drops the picture (nothing half-valid is kept).
+      if (replacing == null && label == shopOverviewCategory.label && _overview != null) {
+        geo = await _overviewFix(gps, geo, shutterAt);
+        if (geo == null || !mounted) {
+          if (!kIsWeb) {
+            try {
+              await File(path).delete();
+            } catch (_) {}
+          }
+          if (mounted) showSnack(context, context.ui('Shop overview not saved: a valid GPS location is needed.'), error: true);
+          return;
+        }
+      }
       if (_isLive && geo == null) {
         // A live recce can only be submitted when EVERY photo carries its latitude and longitude: no GPS, no photo.
         if (!kIsWeb) {
@@ -914,7 +1011,7 @@ class _PhotoSectionState extends State<PhotoSection> {
           const SizedBox(height: 4),
         ],
         if (widget.board.activeUnits.isNotEmpty) _evidenceStatus(),
-        if (_overview case final o?) _ShopOverviewCard(link: o, editable: widget.editable),
+        if (_overview case final o?) _ShopOverviewCard(link: o, editable: widget.editable, busy: _busy, onCapture: () => _capture(ImageSource.camera, presetLabel: shopOverviewCategory.label)),
         if (photos.isEmpty)
           Padding(
             padding: EdgeInsets.symmetric(vertical: 8),

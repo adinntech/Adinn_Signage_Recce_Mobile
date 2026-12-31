@@ -10,6 +10,7 @@ import 'package:signage_recce/features/live_recce/data/recce_models.dart';
 import 'package:signage_recce/features/live_recce/data/submit_validator.dart';
 import 'package:signage_recce/features/photos/photo_section.dart';
 import 'package:signage_recce/state/app_controller.dart';
+import 'package:signage_recce/state/live_link.dart';
 
 /// Shop overview photo (shop-level, one per shop), Board Details after "+ Add Media Type". The marking lock was removed (user, 2026-12-31). 2026-12-31. Mocked data only: no server, no device.
 ShopPhoto _photo(String id, {String media = 'm1', String category = 'SHOP_FRONT', String state = 'DRAFT', DateTime? removed}) => ShopPhoto.fromJson({
@@ -24,7 +25,52 @@ ShopPhoto _photo(String id, {String media = 'm1', String category = 'SHOP_FRONT'
 
 BoardItem _board(String key) => BoardItem(key: key, name: 'GSB', mediaType: 'GSB', seq: 1, quantity: 1, width: 6, height: 4);
 
+class _FakeOverview implements LiveLinkShopOverview {
+  _FakeOverview(this.shopOverviewRequired, this.shopOverviewItems);
+  @override
+  final bool shopOverviewRequired;
+  @override
+  final List<ShopOverviewItem> shopOverviewItems;
+  @override
+  Listenable get shopOverviewChanges => ChangeNotifier();
+  @override
+  bool addShopOverview(SitePhoto photo) => false;
+  @override
+  void retryShopOverview(String id) {}
+  @override
+  Future<String?> removeShopOverview(String id) async => null;
+}
+
+SitePhoto _ov({double lat = 9.92502, double lng = 78.09588, double acc = 12, Duration gap = Duration.zero}) {
+  final at = DateTime(2026, 12, 31, 14, 15);
+  return SitePhoto(id: 'ov', path: 'x', label: 'Shop overview', capturedAt: at, width: 10, height: 10, geo: GeoFix(latitude: lat, longitude: lng, accuracyM: acc, capturedAt: at.add(gap)));
+}
+
 void main() {
+  group('shop overview GPS evidence', () {
+    test('valid: real fix, accuracy <= 50 m, read with the shutter', () => expect(shopOverviewGpsProblem(_ov()), isNull));
+    test('50 m exactly is accepted, 80 m is inaccurate', () {
+      expect(shopOverviewGpsProblem(_ov(acc: 50)), isNull);
+      expect(shopOverviewGpsProblem(_ov(acc: 80)), ShopOverviewGpsProblem.inaccurate);
+    });
+    test('no fix or 0,0 is missing', () {
+      expect(shopOverviewGpsProblem(SitePhoto(id: 'x', path: 'x', label: 'Shop overview', capturedAt: DateTime(2026), width: 1, height: 1)), ShopOverviewGpsProblem.missing);
+      expect(shopOverviewGpsProblem(_ov(lat: 0, lng: 0)), ShopOverviewGpsProblem.missing);
+    });
+    test('a fix read minutes away from the shutter (e.g. an old tracking point) is stale', () {
+      expect(shopOverviewGpsProblem(_ov(gap: const Duration(minutes: -10))), ShopOverviewGpsProblem.stale);
+      expect(shopOverviewGpsProblem(_ov(gap: const Duration(seconds: 40))), isNull);
+    });
+    test('board readiness: only an UPLOADED overview satisfies a shop that needs one', () {
+      expect(shopOverviewPending(_FakeOverview(true, const [])), isTrue);
+      expect(shopOverviewPending(_FakeOverview(true, const [ShopOverviewItem(id: 'q', path: 'p', uploading: true)])), isTrue);
+      expect(shopOverviewPending(_FakeOverview(true, const [ShopOverviewItem(id: 'q', path: 'p', uploading: true, failed: true)])), isTrue);
+      expect(shopOverviewPending(_FakeOverview(true, const [ShopOverviewItem(id: 's', path: 'http://x')])), isFalse);
+      expect(shopOverviewPending(_FakeOverview(false, const [])), isFalse); // older / resubmitted shop
+      expect(shopOverviewPending(null), isFalse); // offline demo shop
+    });
+  });
+
   group('shop overview (submit check)', () {
     final five = [for (var i = 1; i <= 5; i++) _board('m$i')];
     final angles = [for (final b in five) _photo('p-${b.key}', media: b.key)];

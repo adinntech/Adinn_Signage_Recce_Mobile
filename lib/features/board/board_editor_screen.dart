@@ -15,6 +15,7 @@ import '../../data/models/models.dart';
 import '../../data/models/photo_requirement.dart';
 import '../../data/models/installation_poles.dart';
 import '../../state/app_controller.dart';
+import '../../state/live_link.dart' show shopOverviewPending, shopOverviewRequiredIssue;
 import '../live_recce/data/recce_models.dart' show CorrectionProgress, CorrectionTarget;
 import '../gsb/gsb_board.dart';
 import '../gsb/gsb_rules.dart';
@@ -902,7 +903,12 @@ class _BoardEditorScreenState extends State<BoardEditorScreen> {
     }
     final editable = c.canEdit(shop);
     final media = SignageCatalog.media(board.mediaCode);
-    final issueDetails = c.boardIssueDetails(board);
+    final issueDetails = [
+      ...c.boardIssueDetails(board),
+      // Shop-level evidence: a shop that needs its overview is never "ready" on any of its media types until the SERVER holds a
+      // valid one (saved on the phone / uploading / failed does not count). The server checks the same rule on submit.
+      if (shopOverviewPending(c.liveLink(widget.shopId))) const BoardIssue(shopOverviewRequiredIssue, IssueSection.photos),
+    ];
     final issues = [for (final i in issueDetails) i.text];
     final warnings = c.boardWarnings(board, shop.geo);
     // Site Questions are per physical board: its own installation + answers.

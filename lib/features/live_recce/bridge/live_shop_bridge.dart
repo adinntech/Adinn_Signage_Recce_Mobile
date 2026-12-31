@@ -1045,11 +1045,11 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink, LiveLinkPho
     final stored = d == null ? const <ShopPhoto>[] : d.shopOverviewPhotos.where((p) => (p.url ?? '').isNotEmpty).toList();
     final storedIds = {for (final p in stored) ...[p.id, ?p.clientId]};
     return [
-      for (final p in stored) ShopOverviewItem(id: p.id, path: p.url!, removable: p.isDraft && ctrl.canEdit),
+      for (final p in stored) ShopOverviewItem(id: p.id, path: p.url!, removable: p.isDraft && ctrl.canEdit, capturedAt: p.capturedAt, uploadedAt: p.uploadedAt, lat: p.lat, lng: p.lng, accuracyM: p.gpsAccuracy),
       // Still in the upload queue: shown, never counted. A photo the server already lists is not shown twice.
       for (final u in ctrl.pending)
         if (u.category == shopOverviewCategory.key && u.mediaKey.isEmpty && !storedIds.contains(u.id))
-          ShopOverviewItem(id: u.id, path: u.path, uploading: true, failed: u.status == UploadStatus.failed, error: u.status == UploadStatus.failed ? u.error : null, removable: true),
+          ShopOverviewItem(id: u.id, path: u.path, uploading: true, failed: u.status == UploadStatus.failed, error: u.status == UploadStatus.failed ? u.error : null, removable: true, capturedAt: u.capturedAt, lat: u.lat, lng: u.lng, accuracyM: u.accuracy),
     ];
   }
 
@@ -1063,6 +1063,8 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink, LiveLinkPho
     if (!ctrl.canEdit) return false; // a locked shop (review, round lock, session not started) never takes a new overview
     // One per shop: a second capture (another media type, a double tap) is refused while one is stored or still uploading.
     if (shopOverviewItems.isNotEmpty) return false;
+    // Location evidence: a fresh, accurate fix of its own (the screen asks to retry before this; this is the last guard).
+    if (shopOverviewGpsProblem(photo) != null) return false;
     // Same idempotent queue as every photo: the id is the clientId, so a retry is stored once (server side too).
     ctrl.queue.add(UploadItem(
       id: photo.id,

@@ -3,6 +3,24 @@
 const taUiLive = <String, String>{
   // Photo Editor size -> Board Details (2026-12-31).
   'Changes will also update Board Details.': 'இந்த மாற்றங்கள் பலகை விவரங்களிலும் புதுப்பிக்கப்படும்.',
+  // Shop Overview Photo card + GPS evidence (2026-12-31).
+  'Shop Overview Photo': 'கடையின் முழுத் தோற்றப் புகைப்படம்',
+  'Required': 'கட்டாயம்',
+  'Upload pending': 'பதிவேற்றம் நிலுவையில்',
+  'Capture one overview photo of the entire shop. This photo will be shared across all media types of this shop.':
+      'முழுக் கடையின் ஒரு தோற்றப் புகைப்படத்தை எடுக்கவும். இந்தப் புகைப்படம் இந்தக் கடையின் அனைத்து மீடியா வகைகளுக்கும் பகிரப்படும்.',
+  'Capture time and GPS location are required for shop overview evidence.': 'கடைத் தோற்றச் சான்றுக்கு எடுத்த நேரமும் GPS இருப்பிடமும் தேவை.',
+  'Capture Shop Overview': 'கடைத் தோற்றத்தைப் படமெடு',
+  'Uploaded': 'பதிவேற்றப்பட்டது',
+  'Uploaded successfully': 'வெற்றிகரமாகப் பதிவேற்றப்பட்டது',
+  'Upload pending (saved on phone)': 'பதிவேற்றம் நிலுவையில் (தொலைபேசியில் சேமிக்கப்பட்டது)',
+  'Location Pending': 'இருப்பிடம் நிலுவையில்',
+  'Shop overview photo required': 'கடைத் தோற்றப் புகைப்படம் தேவை',
+  'GPS location is not available.': 'GPS இருப்பிடம் கிடைக்கவில்லை.',
+  'GPS accuracy is {0} m. The shop overview needs {1} m or better.': 'GPS துல்லியம் {0} மீ. கடைத் தோற்றத்திற்கு {1} மீ அல்லது அதைவிடச் சிறந்தது தேவை.',
+  'The GPS reading is too old for this photo.': 'இந்தப் புகைப்படத்திற்கு GPS அளவீடு மிகவும் பழையது.',
+  'Move to an open area and retry the location.': 'திறந்த இடத்திற்குச் சென்று இருப்பிடத்தை மீண்டும் முயலவும்.',
+  'Shop overview not saved: a valid GPS location is needed.': 'கடைத் தோற்றம் சேமிக்கப்படவில்லை: சரியான GPS இருப்பிடம் தேவை.',
   // Shared shop overview photo (2026-12-31).
   'Shop overview': 'கடையின் முழுத் தோற்றம்',
   'Shop level · one per shop': 'கடை அளவில் · ஒரு கடைக்கு ஒன்று',

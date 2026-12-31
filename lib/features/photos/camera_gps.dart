@@ -186,6 +186,9 @@ class ShutterGps {
     }
   }
 
+  /// Asks the phone for a NEW fix (the shutter time stays): used when a reading is valid GPS but not good enough for the evidence.
+  void retry() => _retryRead();
+
   void _retryRead() {
     _gen++;
     _pending = null;

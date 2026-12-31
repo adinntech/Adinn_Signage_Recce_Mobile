@@ -4,6 +4,32 @@ import '../data/models/models.dart';
 import '../features/live_recce/data/recce_controllers.dart' show ShopDetailController;
 import '../features/live_recce/data/recce_models.dart' show CorrectionProgress, CorrectionTarget, ShopPhoto;
 
+/// Shop overview location policy (2026-12-31): the photo's OWN fix (never a tracking point), accuracy within 50 m (same default as the
+/// server's SHOP_OVERVIEW_MAX_ACCURACY_M) and read within [shopOverviewMaxFixGap] of the shutter.
+const shopOverviewMaxAccuracyM = 50.0;
+const shopOverviewMaxFixGap = Duration(seconds: 60);
+
+enum ShopOverviewGpsProblem { missing, inaccurate, stale }
+
+/// Why [p]'s location is not valid shop overview evidence (null = valid).
+ShopOverviewGpsProblem? shopOverviewGpsProblem(SitePhoto p) => shopOverviewFixProblem(p.geo, p.capturedAt);
+
+/// Same rule for a fix [g] read for a photo taken at [shutterAt].
+ShopOverviewGpsProblem? shopOverviewFixProblem(GeoFix? g, DateTime shutterAt) {
+  if (g == null || !g.latitude.isFinite || !g.longitude.isFinite || g.latitude.abs() > 90 || g.longitude.abs() > 180 || (g.latitude == 0 && g.longitude == 0)) {
+    return ShopOverviewGpsProblem.missing;
+  }
+  if (!g.accuracyM.isFinite || g.accuracyM < 0 || g.accuracyM > shopOverviewMaxAccuracyM) return ShopOverviewGpsProblem.inaccurate;
+  if (g.capturedAt.difference(shutterAt).abs() > shopOverviewMaxFixGap) return ShopOverviewGpsProblem.stale;
+  return null;
+}
+
+const shopOverviewRequiredIssue = 'Shop overview photo required';
+
+/// True when [link]'s shop needs its overview and the server does not hold one yet (only an uploaded photo counts).
+bool shopOverviewPending(Object? link) =>
+    link is LiveLinkShopOverview && link.shopOverviewRequired && !link.shopOverviewItems.any((i) => !i.uploading);
+
 /// What a shop that comes from the server (not from the device's own demo data) lets the usual screens do. The screens only know
 /// this small interface; the real work (saving the draft, uploading photos, submitting) is done by the live recce controllers.
 abstract class LiveShopLink {
@@ -67,7 +93,16 @@ class LiveSubmitResult {
 
 /// One shop overview photo as the screen shows it: stored on the server, or still in the upload queue (it does not count yet).
 class ShopOverviewItem {
-  const ShopOverviewItem({required this.id, required this.path, this.uploading = false, this.failed = false, this.error, this.removable = false});
+  const ShopOverviewItem({required this.id, required this.path, this.uploading = false, this.failed = false, this.error, this.removable = false, this.capturedAt, this.uploadedAt, this.lat, this.lng, this.accuracyM});
+
+  /// Device time of the shutter (never the upload time) and the server's receipt time (null until the server holds it).
+  final DateTime? capturedAt;
+  final DateTime? uploadedAt;
+
+  /// The photo's own fresh GPS fix (never a tracking point).
+  final double? lat;
+  final double? lng;
+  final double? accuracyM;
   final String id;
 
   /// Server link, or the phone's own file while it is queued.
