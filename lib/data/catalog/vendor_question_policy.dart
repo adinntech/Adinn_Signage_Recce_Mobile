@@ -48,6 +48,8 @@ class VendorQuestionPolicy {
   }) {
     if (!appliesTo(mediaCode)) return true; // legacy media keep every question
     if (commonSite.contains(id)) return true;
+    // Pole length (2026-12-31): asked for a single / double pole board only, as a Site Question.
+    if (id == 'pole_length' && (installationCode == 'single_pole' || installationCode == 'double_pole')) return true;
     if (id == 'wall_type' &&
         (mediaCode == 'FOAM_VINYL' || mediaCode == 'ACRYLIC') &&
         _wallMount(installationCode)) {

@@ -150,8 +150,12 @@ class _SiteQuestionsFormState extends State<SiteQuestionsForm> {
           ],
           decoration: InputDecoration(
             isDense: true,
-            hintText: q.hint ?? (context.isTamil ? 'மதிப்பை உள்ளிடவும்' : 'Enter value'),
+            hintText: q.hint != null ? context.ui(q.hint!) : (context.isTamil ? 'மதிப்பை உள்ளிடவும்' : 'Enter value'),
             suffixText: q.unit,
+            // A positive-only number (pole length): 0 is refused inline (letters / minus never get in through the formatter).
+            errorText: q.positive && _ctrl(q).text.trim().isNotEmpty && !((double.tryParse(_ctrl(q).text.trim()) ?? 0) > 0)
+                ? context.ui('Pole length must be greater than zero.')
+                : null,
           ),
           onChanged: (t) => widget.onChanged(q.id, double.tryParse(t)),
         );

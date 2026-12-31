@@ -133,7 +133,11 @@ class SiteQuestion {
     this.hint,
     this.showIfId,
     this.showIfValue,
+    this.positive = false,
   });
+
+  /// A number that must be greater than zero (e.g. pole length): 0 is not an answer.
+  final bool positive;
 
   final String id;
   final String label;
@@ -155,6 +159,10 @@ class SiteQuestion {
   bool isAnswered(Map<String, dynamic> answers) {
     final v = answers[id];
     if (v == null) return false;
+    if (positive) {
+      final n = v is num ? v.toDouble() : double.tryParse('$v');
+      return n != null && n.isFinite && n > 0;
+    }
     if (v is String) return v.trim().isNotEmpty;
     return true;
   }
@@ -1562,6 +1570,14 @@ class SignageCatalog {
     ],
     doublePole: [
       SiteQuestion(
+        id: 'pole_length',
+        label: 'Pole length',
+        type: QuestionType.number,
+        unit: 'ft',
+        hint: 'Enter the total pole length.',
+        positive: true,
+      ),
+      SiteQuestion(
         id: 'pole_height',
         label: 'Clear height below board (pole height)',
         type: QuestionType.number,
@@ -1599,6 +1615,14 @@ class SignageCatalog {
       ),
     ],
     singlePole: [
+      SiteQuestion(
+        id: 'pole_length',
+        label: 'Pole length',
+        type: QuestionType.number,
+        unit: 'ft',
+        hint: 'Enter the total pole length.',
+        positive: true,
+      ),
       SiteQuestion(
         id: 'pole_height',
         label: 'Clear height below board (pole height)',

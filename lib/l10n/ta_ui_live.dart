@@ -1,6 +1,9 @@
 // Hand-written Tamil wording for the logged-in (live) home screens.
 // Kept apart from the generated ta_ui_extra.dart so a regeneration never drops it.
 const taUiLive = <String, String>{
+  // Pole length Site Question (2026-12-31).
+  'Enter the total pole length.': 'கம்பத்தின் மொத்த நீளத்தை உள்ளிடவும்.',
+  'Pole length must be greater than zero.': 'கம்ப நீளம் பூஜ்ஜியத்தை விட அதிகமாக இருக்க வேண்டும்.',
   // Photo Editor size -> Board Details (2026-12-31).
   'Changes will also update Board Details.': 'இந்த மாற்றங்கள் பலகை விவரங்களிலும் புதுப்பிக்கப்படும்.',
   // Shop Overview Photo card + GPS evidence (2026-12-31).

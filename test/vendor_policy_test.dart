@@ -549,7 +549,7 @@ void main() {
     );
 
     testWidgets(
-      'editor shows Installation Measurements once, not in the list',
+      'editor shows no Installation Measurements card; pole length is a Site Question',
       (tester) async {
         tester.view.physicalSize = const Size(1080, 3200);
         tester.view.devicePixelRatio = 3;
@@ -576,12 +576,14 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(find.text('Installation Measurements'), findsOneWidget);
-        expect(find.text('Total poles'), findsOneWidget);
+        // 2026-12-31: the Installation Measurements summary card is gone; pole length is a Site Question of a pole board.
+        expect(find.text('Installation Measurements'), findsNothing);
+        expect(find.text('Total poles'), findsNothing);
         expect(find.byKey(const Key('q_pole_height')), findsNothing);
+        expect(find.byKey(const Key('q_pole_length')), findsOneWidget);
         expect(
           find.byKey(Key('pole_summary_${b.units.first.id}')),
-          findsOneWidget,
+          findsNothing,
         );
         expect(find.byKey(const Key('gst_field')), findsOneWidget);
         // Placement location / per-board notes are no longer part of Site

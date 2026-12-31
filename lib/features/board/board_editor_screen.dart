@@ -13,7 +13,6 @@ import '../../data/catalog/signage_catalog.dart';
 import '../../data/catalog/site_checklists.dart';
 import '../../data/models/models.dart';
 import '../../data/models/photo_requirement.dart';
-import '../../data/models/installation_poles.dart';
 import '../../state/app_controller.dart';
 import '../../state/live_link.dart' show shopOverviewPending, shopOverviewRequiredIssue;
 import '../live_recce/data/recce_models.dart' show CorrectionProgress, CorrectionTarget;
@@ -29,7 +28,6 @@ import '../preview_live/preview_gallery.dart';
 import 'media_type_grid.dart';
 import '../survey/checklist_form.dart';
 import 'installation_choice_card.dart';
-import 'installation_pole_summary.dart';
 import 'board_picker.dart';
 import 'installation_modes.dart';
 import '../shop/add_media_sheet.dart';
@@ -831,61 +829,7 @@ class _BoardEditorScreenState extends State<BoardEditorScreen> {
     return _step == index ? StepState.editing : StepState.indexed;
   }
 
-  /// "Installation Measurements": the geometry inputs of each physical board
-  /// for ITS installation (same answer keys / mirrors as before; shown here
-  /// instead of the Site Questions form).
-  List<Widget> _installationMeasurements(
-    AppController c,
-    Board board,
-    SignageUnit u,
-    bool editable,
-  ) {
-    final out = <Widget>[];
-    final multi = board.activeUnits.length > 1;
-    {
-      final qs = SignageCatalog.measurementQuestionsFor(board, u);
-      // Automatic ground-pole arrangement of THIS physical board only.
-      final poles = InstallationPoles.forUnit(
-        board.installationOf(u),
-        board.widthOf(u),
-        board.heightOf(u),
-        board.unit,
-      );
-      if (qs.isEmpty && !poles.applicable) return out;
-      out.add(
-        Padding(
-          padding: const EdgeInsets.only(top: 14, bottom: 10),
-          child: Text(
-            multi
-                ? context.uf('Installation Measurements – {0}', [
-                    _unitNameL(context, board, u),
-                  ])
-                : context.t.installationMeasurements,
-            key: Key('im_title_${u.id}'),
-            style: const TextStyle(
-              fontWeight: FontWeight.w800,
-              fontSize: 13,
-              color: AdinnColors.red,
-            ),
-          ),
-        ),
-      );
-      out.add(InstallationPoleSummary(poles: poles, unitKey: u.id));
-      if (qs.isNotEmpty) {
-        out.add(
-          SiteQuestionsForm(
-            key: ValueKey('im_${u.id}_${board.installationOf(u)}_$_copyTick'),
-            questions: qs,
-            answers: QuestionEquivalence.effectiveSiteAnswers(board, u),
-            enabled: editable,
-            onChanged: (id, v) =>
-                c.setUnitAnswer(widget.shopId, board, u, id, v),
-          ),
-        );
-      }
-    }
-    return out;
-  }
+
 
   @override
   Widget build(BuildContext context) {
@@ -1269,9 +1213,8 @@ class _BoardEditorScreenState extends State<BoardEditorScreen> {
                       ),
                     ),
                   const SizedBox(height: 6),
-                  // Geometry inputs of THIS board for its installation, kept out
-                  // of the Site Questions list below.
-                  ..._installationMeasurements(c, board, unit, editable),
+                  // The Installation Measurements summary card was removed (2026-12-31): pole length is now a Site Question
+                  // below; the automatic pole engine (InstallationPoles) still feeds drawings / PDF, nothing stored was removed.
                   GstField(
                     key: const Key('gst_shop'),
                     shop: shop,
