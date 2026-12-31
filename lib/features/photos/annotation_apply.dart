@@ -81,9 +81,13 @@ bool applyAnnotationResult(
     }
   }
   if (target == null) return false; // no silent first-board fallback
+  // A per-board size is stored in the GROUP's unit: convert what was typed (e.g. inches) so 48 in never becomes 48 ft.
+  final from = result.applyUnit ?? b.unit;
+  final cw = from == b.unit ? w : b.unit.fromMm(from.toMm(w));
+  final ch = from == b.unit ? h : b.unit.fromMm(from.toMm(h));
   target
-    ..width = w
-    ..height = h;
+    ..width = double.parse(cw.toStringAsFixed(3))
+    ..height = double.parse(ch.toStringAsFixed(3));
   c.touchBoard(
     shopId,
     b,

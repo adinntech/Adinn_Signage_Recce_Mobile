@@ -501,7 +501,18 @@ class _AnnotationEditorScreenState extends State<AnnotationEditorScreen> {
         final sel = _selected;
         final handle = _activeHandle;
         if (sel == null || handle == null) break;
-        if (handle.isCorner) {
+        final ratio = AnnotationGeometry.lockedRatio(sel);
+        if (handle.isCorner && ratio != null) {
+          // A measured signage marking keeps the board's W:H (4 × 2 ft = 2:1), never distorted.
+          AnnotationGeometry.resizeFromCornerLocked(
+            sel,
+            handle,
+            raw,
+            ratio,
+            minSize: math.max(8, 16 * _screenToImage),
+            image: _imageSize,
+          );
+        } else if (handle.isCorner) {
           AnnotationGeometry.resizeFromCorner(
             sel,
             handle,
@@ -560,6 +571,8 @@ class _AnnotationEditorScreenState extends State<AnnotationEditorScreen> {
                   ..measureW = unit.width
                   ..measureH = unit.height
                   ..unit = unit.unit;
+                final r = AnnotationGeometry.lockedRatio(d);
+                if (r != null) AnnotationGeometry.fitToRatio(d, r, image: _imageSize);
               }
             }
           }
@@ -747,11 +760,30 @@ class _AnnotationEditorScreenState extends State<AnnotationEditorScreen> {
       target.label = result.label;
       switch (mode) {
         case _SheetMode.rect:
+          final before = (target.measureW, target.measureH, target.unit);
           target
             ..measureW = result.width
             ..measureH = result.height
             ..unit = result.unit
             ..itemId = result.itemId;
+          // The marking takes the board's proportions (centre and size kept as far as possible).
+          final ratio = AnnotationGeometry.lockedRatio(target);
+          final oldRatio = (before.$1 ?? 0) > 0 && (before.$2 ?? 0) > 0 ? before.$1! / before.$2! : null;
+          if (ratio != null && (isNew || oldRatio == null || (ratio - oldRatio).abs() > 1e-9)) {
+            AnnotationGeometry.fitToRatio(target, ratio, image: _imageSize);
+          }
+          // A size saved for a linked board also becomes that board's size in Board Details (applied by the caller on Save,
+          // through the existing "Use as board size" path: only THIS board, never another one).
+          if (result.width != null && result.height != null && result.itemId != null) {
+            final linked = _unitOption(result.itemId);
+            final same = linked != null && linked.hasSize && linked.width == result.width && linked.height == result.height && linked.unit == result.unit;
+            if (!same) {
+              _applyW = result.width;
+              _applyH = result.height;
+              _applyUnit = result.unit;
+              _applyUnitId = result.itemId;
+            }
+          }
         case _SheetMode.value:
           target
             ..measureW = result.width
@@ -2104,6 +2136,14 @@ class _DetailsSheetState extends State<_DetailsSheet> {
                     _unitDropdown(),
                   ],
                 ),
+                if (_itemId != null) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    context.ui('Changes will also update Board Details.'),
+                    key: const ValueKey('measure-syncs-board'),
+                    style: TextStyle(fontSize: 12, color: AdinnColors.muted),
+                  ),
+                ],
               ],
               if (_isValue) ...[
                 const SizedBox(height: 12),

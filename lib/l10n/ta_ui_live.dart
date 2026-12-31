@@ -1,6 +1,8 @@
 // Hand-written Tamil wording for the logged-in (live) home screens.
 // Kept apart from the generated ta_ui_extra.dart so a regeneration never drops it.
 const taUiLive = <String, String>{
+  // Photo Editor size -> Board Details (2026-12-31).
+  'Changes will also update Board Details.': 'இந்த மாற்றங்கள் பலகை விவரங்களிலும் புதுப்பிக்கப்படும்.',
   // Shared shop overview photo (2026-12-31).
   'Shop overview': 'கடையின் முழுத் தோற்றம்',
   'Shop level · one per shop': 'கடை அளவில் · ஒரு கடைக்கு ஒன்று',

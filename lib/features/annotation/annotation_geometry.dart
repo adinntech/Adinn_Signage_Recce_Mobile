@@ -249,6 +249,66 @@ class AnnotationGeometry {
       ..y = newCentre.dy;
   }
 
+  /// Width / height ratio a signage marking must keep: the physical board size typed for it (W × H, same unit, so the unit
+  /// cancels out). Null = no measurement (older markings, skipped size): the marking resizes freely as before.
+  static double? lockedRatio(Annotation a) {
+    if (a.type != AnnotationType.rectangle) return null;
+    final w = a.measureW, h = a.measureH;
+    if (w == null || h == null || !w.isFinite || !h.isFinite || w <= 0 || h <= 0) return null;
+    return w / h;
+  }
+
+  /// Corner resize that keeps [ratio] (width / height). The opposite corner stays fixed; the finger drives whichever side
+  /// gives the larger box, the other follows. With no rotation the box also stays inside [image] (shrunk, never distorted).
+  static void resizeFromCornerLocked(
+    Annotation a,
+    AnnotationHandle corner,
+    Offset pointer,
+    double ratio, {
+    double minSize = 8,
+    Size? image,
+  }) {
+    final sign = _cornerSign(corner);
+    if (sign == Offset.zero || !(ratio > 0) || !ratio.isFinite) return;
+    final opposite = toWorld(a, Offset(-sign.dx * a.w / 2, -sign.dy * a.h / 2));
+    final d = rotatePoint(pointer - opposite, -a.rotation);
+    // Smallest box that keeps both sides >= minSize at this ratio.
+    final minW = math.max(minSize, minSize * ratio);
+    var w = math.max(minW, math.max(d.dx * sign.dx, d.dy * sign.dy * ratio));
+    if (image != null && a.rotation == 0) {
+      final maxW = sign.dx > 0 ? image.width - opposite.dx : opposite.dx;
+      final maxH = sign.dy > 0 ? image.height - opposite.dy : opposite.dy;
+      final limit = math.min(maxW, maxH * ratio);
+      if (limit > 0) w = math.min(w, limit); // near an edge the box may end below minW, never zero / negative
+    }
+    final h = w / ratio;
+    final newCentre = opposite + rotatePoint(Offset(sign.dx * w / 2, sign.dy * h / 2), a.rotation);
+    a
+      ..w = w
+      ..h = h
+      ..x = newCentre.dx
+      ..y = newCentre.dy;
+  }
+
+  /// Gives a marking the board's [ratio] keeping its centre and (about) its area, then keeps it inside [image] when it is
+  /// not rotated (shrinks, then moves back in). Used once when the size is set / changed in the measurement sheet.
+  static void fitToRatio(Annotation a, double ratio, {Size? image}) {
+    if (!(ratio > 0) || !ratio.isFinite || a.w <= 0 || a.h <= 0) return;
+    final area = a.w * a.h;
+    var w = math.sqrt(area * ratio);
+    var h = w / ratio;
+    if (image != null && a.rotation == 0 && image.width > 0 && image.height > 0) {
+      final s = math.min(1.0, math.min(image.width / w, image.height / h));
+      w *= s;
+      h *= s;
+      a.x = a.x.clamp(w / 2, image.width - w / 2).toDouble();
+      a.y = a.y.clamp(h / 2, image.height - h / 2).toDouble();
+    }
+    a
+      ..w = w
+      ..h = h;
+  }
+
   /// Rotation that puts the rotate handle (above the top edge) under
   /// [pointer]. 0 when the pointer is straight above the centre.
   static double rotationFromPointer(Offset centre, Offset pointer) =>
