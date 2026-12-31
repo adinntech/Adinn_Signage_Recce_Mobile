@@ -391,6 +391,7 @@ const taUiLive = <String, String>{
   'Voice remarks (optional)': 'குரல் குறிப்புகள் (விருப்பம்)',
   'Submit & Hold Shop': 'சமர்ப்பித்து கடையை நிறுத்தி வை',
   'Confirm & Continue': 'உறுதி செய்து தொடரவும்',
+  'Confirming...': 'உறுதி செய்யப்படுகிறது...',
   'Choose Yes or No': 'ஆம் அல்லது இல்லை என்பதைத் தேர்வு செய்யவும்',
   'For "Other", explain the reason in the remarks or add a voice note': '"மற்றவை" என்றால், குறிப்பில் காரணத்தை எழுதவும் அல்லது குரல் குறிப்பைச் சேர்க்கவும்',
   'Contact confirmed. You can start the recce.': 'தொடர்பு உறுதி செய்யப்பட்டது. ரெக்கியைத் தொடங்கலாம்.',

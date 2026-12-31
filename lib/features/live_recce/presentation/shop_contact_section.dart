@@ -291,7 +291,7 @@ class _ShopContactVerificationCardState extends State<ShopContactVerificationCar
                 ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                 : Icon(c.attended == false ? Icons.pause_circle_outline : Icons.check_circle_outline),
             label: Text(
-              context.ui(c.attended == false ? 'Submit & Hold Shop' : 'Confirm & Continue'),
+              context.ui(c.attended == false ? 'Submit & Hold Shop' : busy ? 'Confirming...' : 'Confirm & Continue'),
               maxLines: 2,
               textAlign: TextAlign.center,
             ),

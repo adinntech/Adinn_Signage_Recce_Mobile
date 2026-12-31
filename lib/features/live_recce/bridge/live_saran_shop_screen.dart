@@ -157,6 +157,16 @@ class _LiveSaranShopScreenState extends State<LiveSaranShopScreen> with WidgetsB
   Future<void> _afterConfirmed() async {
     await _ctrl.load();
     if (!mounted) return;
+    // load() keeps the OLD (locked) detail when the automatic start or its second read fails, so the gate stayed until the person
+    // refreshed. Read the shop once more (no start) so the server's confirmed state replaces the stale one; never unlocked locally.
+    if (_ctrl.detail?.contactLocked ?? true) {
+      await _ctrl.refresh();
+      if (!mounted) return;
+      final err = _ctrl.loadError;
+      if ((_ctrl.detail?.contactLocked ?? true) && err != null) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(err)));
+      }
+    }
     _bridge.hydrate();
     unawaited(_contact.load(silent: true));
     _refreshLists();
