@@ -20,6 +20,8 @@ import '../compare/comparison_screen.dart';
 import '../location/gps_widgets.dart';
 import '../review_comments/photo_comments_screen.dart';
 import '../live_recce/presentation/rework_sheet.dart' show replaceFlaggedPhoto;
+import '../live_recce/data/recce_models.dart' show shopOverviewCategory;
+import '../../state/live_link.dart' show LiveLinkShopOverview, ShopOverviewItem;
 import '../shop/rework_ui.dart';
 import '../survey/markup_entry.dart';
 import '../survey/site_markup_controller.dart';
@@ -31,6 +33,136 @@ import 'photo_confirm.dart';
 import 'photo_workspace_screen.dart';
 import 'site_photo_view.dart';
 import '../../core/widgets/adinn_app_bar.dart';
+
+/// The shared shop-level overview (one per shop): shown on every media type's Site Photos once it exists, but it belongs to the SHOP.
+/// Captured with the normal Camera button (first angle "Shop overview"); never this board's own photo or marking. Nothing is shown
+/// while the shop has none (no reminder banner). States: uploaded (server holds it) / upload pending (saved on the phone) / failed.
+class _ShopOverviewCard extends StatelessWidget {
+  const _ShopOverviewCard({required this.link, required this.editable});
+  final LiveLinkShopOverview link;
+  final bool editable;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: link.shopOverviewChanges,
+        builder: (context, _) {
+          final items = link.shopOverviewItems;
+          if (items.isEmpty) return const SizedBox.shrink();
+          final done = items.any((i) => !i.uploading);
+          final failed = !done && items.any((i) => i.failed);
+          final tone = done ? AdinnColors.success : (failed ? AdinnColors.red : AdinnColors.warning);
+          final status = done
+              ? context.ui('Shop overview · uploaded')
+              : failed
+                  ? context.ui('Shop overview · upload failed')
+                  : context.ui('Shop overview · upload pending (saved on phone)');
+          final error = failed ? items.firstWhere((i) => i.failed).error : null;
+          return Container(
+            key: const Key('shop_overview_card'),
+            margin: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: tone.withValues(alpha: 0.06),
+              border: Border.all(color: tone.withValues(alpha: 0.35)),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(children: [
+                  Icon(done ? Icons.check_circle : (failed ? Icons.error_outline : Icons.cloud_upload_outlined), size: 18, color: tone),
+                  const SizedBox(width: 6),
+                  Expanded(child: Text(status, style: TextStyle(fontWeight: FontWeight.w700, color: tone))),
+                ]),
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Text(context.ui('Shared by every media type of this shop'), style: const TextStyle(fontSize: 12, color: AdinnColors.muted)),
+                ),
+                if (failed && (error ?? '').trim().isNotEmpty)
+                  Padding(
+                    key: const Key('shop_overview_error'),
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(error!.trim(), style: const TextStyle(fontSize: 12, color: AdinnColors.red)),
+                  ),
+                const SizedBox(height: 8),
+                Wrap(spacing: 8, runSpacing: 8, children: [for (final i in items) _thumb(context, i)]),
+                if (failed && editable)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      key: const Key('shop_overview_retry'),
+                      onPressed: () {
+                        for (final i in items.where((i) => i.failed)) {
+                          link.retryShopOverview(i.id);
+                        }
+                      },
+                      icon: const Icon(Icons.refresh),
+                      label: Text(context.ui('Retry upload')),
+                    ),
+                  ),
+              ],
+            ),
+          );
+        },
+      );
+
+  Widget _thumb(BuildContext context, ShopOverviewItem i) {
+    final Widget img = i.path.startsWith('http')
+        ? Image.network(i.path, fit: BoxFit.cover, errorBuilder: (_, _, _) => const Icon(Icons.broken_image_outlined))
+        : kIsWeb
+            ? const Icon(Icons.photo_outlined)
+            : Image.file(File(i.path), fit: BoxFit.cover, errorBuilder: (_, _, _) => const Icon(Icons.photo_outlined));
+    return SizedBox(
+      key: Key('shop_overview_${i.id}'),
+      width: 96,
+      height: 72,
+      child: Stack(fit: StackFit.expand, children: [
+        InkWell(
+          onTap: () => showDialog<void>(
+            context: context,
+            builder: (ctx) => Dialog(
+              insetPadding: const EdgeInsets.all(12),
+              child: Stack(children: [
+                InteractiveViewer(child: img),
+                Positioned(right: 4, top: 4, child: IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.pop(ctx))),
+              ]),
+            ),
+          ),
+          child: ClipRRect(borderRadius: BorderRadius.circular(8), child: img),
+        ),
+        if (i.uploading)
+          Positioned(
+            left: 4,
+            bottom: 4,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+              color: Colors.black54,
+              child: Text(context.ui(i.failed ? 'Upload failed' : 'Uploading'), style: const TextStyle(color: Colors.white, fontSize: 10)),
+            ),
+          ),
+        if (editable && i.removable)
+          Positioned(
+            right: 0,
+            top: 0,
+            child: InkWell(
+              key: Key('shop_overview_remove_${i.id}'),
+              onTap: () async {
+                final ok = await confirmDialog(context, title: 'Delete photo?', message: 'The Shop overview photo will be removed.', confirmText: 'Delete', destructive: true);
+                if (!ok) return;
+                final err = await link.removeShopOverview(i.id);
+                if (err != null && context.mounted) showSnack(context, err, error: true);
+              },
+              child: Container(
+                decoration: const BoxDecoration(color: Colors.black54, shape: BoxShape.circle),
+                padding: const EdgeInsets.all(3),
+                child: const Icon(Icons.close, size: 14, color: Colors.white),
+              ),
+            ),
+          ),
+      ]),
+    );
+  }
+}
 
 /// Capture, label, annotate and delete site photos of one board.
 class PhotoSection extends StatefulWidget {
@@ -193,8 +325,22 @@ class _PhotoSectionState extends State<PhotoSection> {
 
   bool get _isLive => context.read<AppController>().isLiveShop(widget.shopId);
 
+  /// The shop-level overview capability of a live shop (null for a device-only shop).
+  LiveLinkShopOverview? get _overview {
+    final l = context.read<AppController>().liveLink(widget.shopId);
+    if (l case final LiveLinkShopOverview o) return o;
+    return null;
+  }
+
+  /// The angle sheet offers "Shop overview" only where it can be stored: a live shop that may be edited now.
+  bool get _offersOverview => widget.editable && _overview != null;
+
   Future<String?> _pickLabel({String? current}) {
     final options = _angleOptions(current: current);
+    // Offered FIRST, and only while the shop has no overview yet (stored, uploading or failed-but-kept): one per shop, so a second
+    // media type never offers it again and a duplicate capture cannot start.
+    final candidate = _offersOverview && current == null ? _overview : null;
+    final overview = candidate != null && candidate.shopOverviewItems.isEmpty ? candidate : null;
     if (options.isEmpty) {
       showSnack(context, context.ui('Every angle of this board already has a photo'), error: true);
       return Future.value();
@@ -219,6 +365,23 @@ class _PhotoSectionState extends State<PhotoSection> {
                   ),
                 ),
               ),
+              if (overview != null) ...[
+                ListTile(
+                  key: const Key('angle_shop_overview'),
+                  leading: Icon(shopOverviewCategory.icon, color: AdinnColors.red),
+                  title: Text(ctx.ui(shopOverviewCategory.label)),
+                  subtitle: Text(ctx.ui('Shop level · one per shop')),
+                  trailing: overview.shopOverviewRequired
+                      ? Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                          decoration: BoxDecoration(color: AdinnColors.red.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(10)),
+                          child: Text(ctx.ui('Required'), style: const TextStyle(color: AdinnColors.red, fontSize: 12, fontWeight: FontWeight.w700)),
+                        )
+                      : null,
+                  onTap: () => Navigator.pop(ctx, shopOverviewCategory.label),
+                ),
+                const Divider(height: 8),
+              ],
               for (final l in options)
                 ListTile(
                   leading: Icon(
@@ -298,6 +461,24 @@ class _PhotoSectionState extends State<PhotoSection> {
     await showReworkFeedbackSheet(context, flag, onOpenEditor: () => _capture(ImageSource.camera, replacing: p), openLabel: 'Replace photo');
   }
 
+  /// A new photo labelled "Shop overview" goes to the SHOP (upload queue, no board, no unit, no marking tour), never into this board's
+  /// photos. Returns true when it was taken care of here.
+  bool _routeToOverview(String label, SitePhoto? replacing, SitePhoto photo) {
+    if (replacing != null || label != shopOverviewCategory.label) return false;
+    final overview = _overview;
+    if (overview == null || !widget.editable) return false;
+    final added = overview.addShopOverview(photo);
+    if (mounted) {
+      showSnack(
+        context,
+        context.ui(added ? 'Shop overview photo saved for this shop' : 'This shop already has a Shop overview photo'),
+        error: !added,
+      );
+    }
+    setState(() {});
+    return true;
+  }
+
   Future<void> _capture(ImageSource source, {SitePhoto? replacing}) async {
     if (_busy) return;
     // Site Photos & Annotation are camera-only (2026-12-08): live photo + GPS, never a gallery picture (new photo, retake or rework).
@@ -327,6 +508,7 @@ class _PhotoSectionState extends State<PhotoSection> {
         unitIds: replacing?.unitIds ?? _newPhotoUnits,
         replacesId: replacing?.id,
       );
+      if (_routeToOverview(label, replacing, photo)) return;
       c.addPhoto(shopId, boardId, photo);
       await _startTileTour(photo);
       return;
@@ -419,6 +601,7 @@ class _PhotoSectionState extends State<PhotoSection> {
         unitIds: replacing?.unitIds ?? _newPhotoUnits,
         replacesId: replacing?.id,
       );
+      if (_routeToOverview(label, replacing, photo)) return;
       c.addPhoto(shopId, boardId, photo);
       // Verify the tag against the shop's address location on the map (a warning, the photo is kept).
       final shopAt = c.liveLink(shopId)?.shopMapLocation;
@@ -731,6 +914,7 @@ class _PhotoSectionState extends State<PhotoSection> {
           const SizedBox(height: 4),
         ],
         if (widget.board.activeUnits.isNotEmpty) _evidenceStatus(),
+        if (_overview case final o?) _ShopOverviewCard(link: o, editable: widget.editable),
         if (photos.isEmpty)
           Padding(
             padding: EdgeInsets.symmetric(vertical: 8),

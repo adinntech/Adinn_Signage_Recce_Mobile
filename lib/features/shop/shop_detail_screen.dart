@@ -90,16 +90,17 @@ class ShopDetailScreen extends StatelessWidget {
   /// Takes the place of the recce status banner (live shops: the shop refusal banner while the refusal is current). Null = [StatusBanner].
   final Widget? topBanner;
 
-  void _openBoard(BuildContext context, String boardId, {BoardIssue? issue}) {
+  void _openBoard(BuildContext context, String boardId, {BoardIssue? issue, int? step}) {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => BoardEditorScreen(
           shopId: shopId,
           boardId: boardId,
           initialUnitId: issue?.unitId,
-          initialStep: issue == null
-              ? null
-              : BoardEditorScreen.stepFor(issue.section),
+          initialStep: step ??
+              (issue == null
+                  ? null
+                  : BoardEditorScreen.stepFor(issue.section)),
         ),
       ),
     );
@@ -111,7 +112,7 @@ class ShopDetailScreen extends StatelessWidget {
     final c = context.read<AppController>();
     final created = await runAddMedia(context, c, shopId);
     if (created.isNotEmpty && context.mounted) {
-      _openBoard(context, created.first.id);
+      _openBoard(context, created.first.id, step: BoardEditorScreen.afterAddMediaStep(c, created));
     }
   }
 

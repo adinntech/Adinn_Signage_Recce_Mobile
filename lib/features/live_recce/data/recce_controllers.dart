@@ -1020,6 +1020,7 @@ class ShopDetailController extends ChangeNotifier {
         boardLabels: {for (final b in boards) b.key: b.label},
         serverMissing: detail?.missing ?? const [],
         photoCategoriesFor: detail?.photoCategoriesFor,
+        shopOverviewRequired: detail?.shopOverviewRequired ?? false,
       );
 
   /// Validates locally, saves the draft, then submits the next version.

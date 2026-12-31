@@ -136,6 +136,16 @@ class BoardEditorScreen extends StatefulWidget {
 
   static const stepCount = 8;
 
+  /// The step a media type opens at right after "+ Add Media Type" created [created] (2026-12-31): Board Details, expanded, for every
+  /// user (vendor and in-house). A step remembered for an earlier board with the same id is forgotten, so a new media type never
+  /// opens at Site Photos. A group that still has no media type opens at Media Type. Nothing is saved or skipped here.
+  static int afterAddMediaStep(AppController c, List<Board> created) {
+    for (final b in created) {
+      c.editorStep.remove(b.id);
+    }
+    return created.firstOrNull?.mediaCode == null ? mediaTypeStep : boardDetailsStep;
+  }
+
   @override
   State<BoardEditorScreen> createState() => _BoardEditorScreenState();
 }
@@ -395,6 +405,8 @@ class _BoardEditorScreenState extends State<BoardEditorScreen> {
           pageBuilder: (_, _, _) => BoardEditorScreen(
             shopId: widget.shopId,
             boardId: created.first.id,
+            // A new media type always opens at Board Details (never a step remembered for an earlier board with the same id).
+            initialStep: BoardEditorScreen.afterAddMediaStep(_ctl, created),
           ),
           transitionDuration: Duration.zero,
         ),

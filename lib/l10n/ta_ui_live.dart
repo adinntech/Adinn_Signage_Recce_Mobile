@@ -1,6 +1,20 @@
 // Hand-written Tamil wording for the logged-in (live) home screens.
 // Kept apart from the generated ta_ui_extra.dart so a regeneration never drops it.
 const taUiLive = <String, String>{
+  // Shared shop overview photo (2026-12-31).
+  'Shop overview': 'கடையின் முழுத் தோற்றம்',
+  'Shop level · one per shop': 'கடை அளவில் · ஒரு கடைக்கு ஒன்று',
+  'Shop overview photo saved for this shop': 'இந்தக் கடைக்கான முழுத் தோற்றப் புகைப்படம் சேமிக்கப்பட்டது',
+  'This shop already has a Shop overview photo': 'இந்தக் கடைக்கு ஏற்கனவே முழுத் தோற்றப் புகைப்படம் உள்ளது',
+  'Shop overview · uploaded': 'கடையின் முழுத் தோற்றம் · பதிவேற்றப்பட்டது',
+  'Shop overview · upload failed': 'கடையின் முழுத் தோற்றம் · பதிவேற்றம் தோல்வி',
+  'Shop overview · upload pending (saved on phone)': 'கடையின் முழுத் தோற்றம் · பதிவேற்றம் நிலுவையில் (கைபேசியில் சேமிக்கப்பட்டது)',
+  'Shared by every media type of this shop': 'இந்தக் கடையின் அனைத்து மீடியா வகைகளுக்கும் பொதுவானது',
+  'Retry upload': 'மீண்டும் பதிவேற்று',
+  'Capture one Shop overview photo for this shop': 'இந்தக் கடைக்கு ஒரு முழுத் தோற்றப் புகைப்படம் எடுக்கவும்',
+  'The Shop overview photo will be removed.': 'கடையின் முழுத் தோற்றப் புகைப்படம் நீக்கப்படும்.',
+  'Uploading': 'பதிவேற்றப்படுகிறது',
+  'Upload failed': 'பதிவேற்றம் தோல்வி',
   // Project Start: Skeleton Handoff Loader.
   'Active Project Sessions': 'செயலில் உள்ள திட்ட அமர்வுகள்',
   'You have active project sessions. End all active projects before signing out.': 'உங்களிடம் செயலில் உள்ள திட்ட அமர்வுகள் உள்ளன. வெளியேறும் முன் அனைத்தையும் முடிக்கவும்.',

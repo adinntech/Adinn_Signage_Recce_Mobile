@@ -3,6 +3,9 @@ import 'recce_models.dart';
 /// How many of a board's angle photos must be taken (any of them). The others are optional.
 const minAnglesPerBoard = 1;
 
+/// The submit line when the shop has no overview photo yet.
+const shopOverviewMissingMessage = 'Capture one Shop overview photo for this shop';
+
 /// Local check before "Submit Version N". The server validates again and its error text is shown if it disagrees.
 /// Returns human-readable problems; an empty list means the shop can be submitted.
 ///
@@ -29,8 +32,15 @@ List<String> validateForSubmit({
   bool shopInstallationRequired = true,
   List<PhotoCategoryDef> Function(BoardItem board)? photoCategoriesFor,
   Map<String, String> boardLabels = const {},
+  bool shopOverviewRequired = false,
 }) {
   final problems = <String>[];
+
+  // Shop level: ONE overview photo for the whole shop (never one per board). Only a photo the server holds counts: one still
+  // uploading is reported by the "still uploading" line below, a removed or replaced one never counts.
+  if (shopOverviewRequired && !photos.any(isShopOverview)) {
+    problems.add(shopOverviewMissingMessage);
+  }
 
   // Every physical board needs its own seven photos. A photo with no board (taken before boards had their own) counts for all.
   // With one board the lines read "Front view photo is missing"; with several they name the board: "GSB-02: Front view photo is missing".

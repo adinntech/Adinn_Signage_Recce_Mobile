@@ -296,6 +296,13 @@ const legacyBoardPhotoCategories = <PhotoCategoryDef>[
   PhotoCategoryDef('ACCESS_PATH', 'Access Path', Icons.alt_route),
 ];
 
+/// The shop overview (2026-12-31): ONE picture of the whole shop, stored shop-level (no board key, no unit). One is enough for the
+/// shop however many boards it has; it is never a board's own photo and never a place for a signage marking. Server key `SHOP_OVERVIEW`.
+const shopOverviewCategory = PhotoCategoryDef('SHOP_OVERVIEW', 'Shop overview', Icons.storefront);
+
+/// A live (not removed, not replaced) shop-level overview photo.
+bool isShopOverview(ShopPhoto p) => p.category == shopOverviewCategory.key && p.mediaKey.isEmpty && p.removedAt == null && p.supersededBy == null;
+
 /// The categories only the new seven have: a board that holds a submitted photo of one of them is on the new set.
 const _newOnlyPhotoCategories = {'BACK_VIEW', 'CLOSE_UP', 'SURROUNDINGS'};
 
@@ -313,7 +320,7 @@ class PhotoSlot {
 /// The name the PHONE gives a photo category it knows (the new seven, the previous seven and the old six), or null for any other
 /// key. It wins over the server's own label, so a photo reads the same on every screen whatever wording the server sends.
 String? localPhotoLabel(String key) {
-  for (final c in [...boardPhotoCategories, ...legacyBoardPhotoCategories, ...requiredPhotoCategories]) {
+  for (final c in [...boardPhotoCategories, ...legacyBoardPhotoCategories, ...requiredPhotoCategories, shopOverviewCategory]) {
     if (c.key == key) return c.label;
   }
   return null;
@@ -1219,6 +1226,12 @@ class ShopDetail {
   final List<ReworkEntry> reworks;
 
   String get title => shopName ?? siteCode;
+
+  /// The shop overview is required only for a shop's FIRST submit (version 0): a rework / resubmit is never blocked by this newer rule.
+  bool get shopOverviewRequired => version == 0;
+
+  /// The shop's live overview photos (shop-level, stored on the server; uploads still queued are not here).
+  List<ShopPhoto> get shopOverviewPhotos => [for (final p in photos) if (isShopOverview(p)) p];
 
   /// Newest photo of a category (the list is ordered oldest first).
   ShopPhoto? photoFor(String category) {

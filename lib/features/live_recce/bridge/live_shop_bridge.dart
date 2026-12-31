@@ -35,7 +35,7 @@ const otherMediaVoiceMarker = 'Voice note';
 ///  * screens -> server: a local edit ([localChanged]) is copied into the controller's boards and saved as the server draft
 ///    after a short pause; a photo taken on the phone goes through the upload queue into the first free photo place of its board.
 ///  * submit goes through [ShopDetailController.submit], so the server's own checks apply.
-class LiveShopBridge extends ChangeNotifier implements LiveShopLink, LiveLinkPhotoRefresh, LiveLinkCorrection, LiveLinkRetake {
+class LiveShopBridge extends ChangeNotifier implements LiveShopLink, LiveLinkPhotoRefresh, LiveLinkCorrection, LiveLinkRetake, LiveLinkShopOverview {
   LiveShopBridge({required this.app, required this.ctrl, required this.userId, required this.userName, this.userPhone = '', this.cache, this.renderMarked = _renderMarked, this.renderReport, this.reportMarks}) {
     ctrl.pruneAnswersOnSave = false;
     ctrl.localInstallation = _hasLocalInstallation;
@@ -1029,6 +1029,67 @@ class LiveShopBridge extends ChangeNotifier implements LiveShopLink, LiveLinkPho
     final old = d.photos.where((p) => (p.id == localPhotoId || p.clientId == localPhotoId) && !p.isDraft && p.supersededBy == null && p.needsRework).firstOrNull;
     if (old == null || !(ctrl.canEdit || ctrl.canCorrectPhoto(old))) return null;
     return (ctrl, old);
+  }
+
+  /* ------------------------------------------------------------------ shop overview (shop-level, 2026-12-31) */
+
+  @override
+  bool get shopOverviewRequired => ctrl.detail?.shopOverviewRequired ?? false;
+
+  @override
+  Listenable get shopOverviewChanges => Listenable.merge([ctrl, ctrl.queue]);
+
+  @override
+  List<ShopOverviewItem> get shopOverviewItems {
+    final d = ctrl.detail;
+    final stored = d == null ? const <ShopPhoto>[] : d.shopOverviewPhotos.where((p) => (p.url ?? '').isNotEmpty).toList();
+    final storedIds = {for (final p in stored) ...[p.id, ?p.clientId]};
+    return [
+      for (final p in stored) ShopOverviewItem(id: p.id, path: p.url!, removable: p.isDraft && ctrl.canEdit),
+      // Still in the upload queue: shown, never counted. A photo the server already lists is not shown twice.
+      for (final u in ctrl.pending)
+        if (u.category == shopOverviewCategory.key && u.mediaKey.isEmpty && !storedIds.contains(u.id))
+          ShopOverviewItem(id: u.id, path: u.path, uploading: true, failed: u.status == UploadStatus.failed, error: u.status == UploadStatus.failed ? u.error : null, removable: true),
+    ];
+  }
+
+  @override
+  void retryShopOverview(String id) {
+    if (ctrl.pending.any((u) => u.id == id && u.category == shopOverviewCategory.key)) ctrl.queue.retry(id);
+  }
+
+  @override
+  bool addShopOverview(SitePhoto photo) {
+    if (!ctrl.canEdit) return false; // a locked shop (review, round lock, session not started) never takes a new overview
+    // One per shop: a second capture (another media type, a double tap) is refused while one is stored or still uploading.
+    if (shopOverviewItems.isNotEmpty) return false;
+    // Same idempotent queue as every photo: the id is the clientId, so a retry is stored once (server side too).
+    ctrl.queue.add(UploadItem(
+      id: photo.id,
+      siteId: siteId,
+      path: photo.path,
+      category: shopOverviewCategory.key,
+      caption: shopOverviewCategory.label,
+      capturedAt: photo.capturedAt,
+      lat: photo.geo?.latitude,
+      lng: photo.geo?.longitude,
+      accuracy: photo.geo?.accuracyM,
+      width: photo.width,
+      height: photo.height,
+    ));
+    return true;
+  }
+
+  @override
+  Future<String?> removeShopOverview(String id) async {
+    if (ctrl.pending.any((u) => u.id == id)) {
+      ctrl.queue.cancel(id);
+      return null;
+    }
+    final p = ctrl.detail?.shopOverviewPhotos.where((x) => x.id == id).firstOrNull;
+    if (p == null) return null;
+    if (!p.isDraft || !ctrl.canEdit) return 'A submitted Shop overview photo cannot be removed';
+    return ctrl.deletePhoto(p);
   }
 
   @override

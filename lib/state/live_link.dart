@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart' show Listenable;
+
 import '../data/models/models.dart';
 import '../features/live_recce/data/recce_controllers.dart' show ShopDetailController;
 import '../features/live_recce/data/recce_models.dart' show CorrectionProgress, CorrectionTarget, ShopPhoto;
@@ -61,6 +63,50 @@ class LiveSubmitResult {
   /// Set when the version WAS submitted but something after it still needs attention (the report PDF did not reach the server yet).
   final String? note;
   bool get ok => problems.isEmpty;
+}
+
+/// One shop overview photo as the screen shows it: stored on the server, or still in the upload queue (it does not count yet).
+class ShopOverviewItem {
+  const ShopOverviewItem({required this.id, required this.path, this.uploading = false, this.failed = false, this.error, this.removable = false});
+  final String id;
+
+  /// Server link, or the phone's own file while it is queued.
+  final String path;
+
+  /// Saved on the phone, still in the upload queue (not on the server yet).
+  final bool uploading;
+
+  /// The upload stopped; the photo is kept on the phone and can be sent again.
+  final bool failed;
+
+  /// Why a queued upload stopped (null while it is going / waiting).
+  final String? error;
+
+  /// A queued photo or a server DRAFT may be removed; a submitted one never.
+  final bool removable;
+}
+
+/// Optional capability of a [LiveShopLink] (2026-12-31): the ONE shop-level overview photo of the whole shop. It is never stored with
+/// a board, never one board's own photo and never marked. Only a photo the server holds counts for submit.
+abstract interface class LiveLinkShopOverview {
+  /// The overview is needed for submit (the shop was never submitted).
+  bool get shopOverviewRequired;
+
+  /// Stored overview photos first, then the ones still uploading.
+  List<ShopOverviewItem> get shopOverviewItems;
+
+  /// Fires when [shopOverviewItems] may have changed (shop read, upload progress).
+  Listenable get shopOverviewChanges;
+
+  /// Queues a captured overview photo (same idempotent upload queue as every photo: its id is the clientId). False = refused because
+  /// the shop already has one (stored or still uploading): one per shop, never a second record.
+  bool addShopOverview(SitePhoto photo);
+
+  /// Sends a failed overview upload again (same clientId, so the server stores it once).
+  void retryShopOverview(String id);
+
+  /// Removes one overview photo: a queued one is cancelled, a server draft is deleted. Null on success, else the text to show.
+  Future<String?> removeShopOverview(String id);
 }
 
 /// Optional capability of a [LiveShopLink]: the server photo behind a reviewer-flagged photo card (the card's id may be the phone's
